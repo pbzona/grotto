@@ -33,18 +33,31 @@ export class MeshBuilder {
   setOwner(key: string) { const i = this.owners.indexOf(key); if (i >= 0) { this.owner = i; return; } this.owner = this.owners.length; this.owners.push(key); }
   paint(c: V3, m: number) { this.c = c; this.m = m; return this; }
 
-  private v(p: V3, n: V3, u: number, w: number) {
-    const q = this.xf ? this.xf(p) : p;
+  private v(q: V3, n: V3, u: number, w: number) {
     this.pos.push(q[0], q[1], q[2]); this.nrm.push(n[0], n[1], n[2]);
     this.col.push(this.c[0], this.c[1], this.c[2]); this.mat.push(this.m); this.uv.push(u, w);
+  }
+  /**
+   * Carry a face through `xf`: the normal is taken from the transformed corners, so a rotated prop is lit from
+   * where it now faces. A mirroring transform turns the winding inside out; it is put back so the face keeps
+   * pointing the way it was built.
+   */
+  private placed(p: V3[], n: V3, uv: [number, number][], last: number): { p: V3[]; n: V3; uv: [number, number][] } {
+    const xf = this.xf;
+    if (!xf) return { p, n, uv };
+    let q = p.map(xf);
+    let m = norm(cross(sub(q[1], q[0]), sub(q[last], q[0])));
+    if (dot(m, sub(xf(add(p[0], n)), q[0])) < 0) { q = [q[0], ...q.slice(1).reverse()]; uv = [uv[0], ...uv.slice(1).reverse()]; m = scl(m, -1); }
+    return { p: q, n: m, uv };
   }
   /** Quad p0..p3 (any winding); faces `out` if given. uv defaults to world-unit planar mapping. */
   quad(p: V3[], out?: V3, uv?: [number, number][]) {
     let n = norm(cross(sub(p[1], p[0]), sub(p[3], p[0])));
     if (out && dot(n, out) < 0) { p = [p[0], p[3], p[2], p[1]]; if (uv) uv = [uv[0], uv[3], uv[2], uv[1]]; n = scl(n, -1); }
     if (!uv) uv = planarUV(p, n);
+    const f = this.placed(p, n, uv, 3);
     const b = this.pos.length / 3;
-    for (let i = 0; i < 4; i++) this.v(p[i], n, uv[i][0], uv[i][1]);
+    for (let i = 0; i < 4; i++) this.v(f.p[i], f.n, f.uv[i][0], f.uv[i][1]);
     this.idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     this.triOwner.push(this.owner, this.owner);
   }
@@ -52,8 +65,9 @@ export class MeshBuilder {
     let n = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
     if (out && dot(n, out) < 0) { p = [p[0], p[2], p[1]]; if (uv) uv = [uv[0], uv[2], uv[1]]; n = scl(n, -1); }
     if (!uv) uv = planarUV(p, n);
+    const f = this.placed(p, n, uv, 2);
     const b = this.pos.length / 3;
-    for (let i = 0; i < 3; i++) this.v(p[i], n, uv[i][0], uv[i][1]);
+    for (let i = 0; i < 3; i++) this.v(f.p[i], f.n, f.uv[i][0], f.uv[i][1]);
     this.idx.push(b, b + 1, b + 2);
     this.triOwner.push(this.owner);
   }
