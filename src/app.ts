@@ -19,6 +19,12 @@ function readCrowd() {
   return DEFAULT_CROWD;
 }
 
+/** Soft contact shading is on unless it was switched off on this machine. */
+export const SHADING_KEY = "grotto.shading";
+function readShading() {
+  try { return localStorage.getItem(SHADING_KEY) !== "off"; } catch { return true; }
+}
+
 export interface AppDeps {
   renderer: THREE.WebGPURenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls;
   world: World; terrain: Terrain; mats: Materials; lightMap: LightMap; water: THREE.Mesh; pipeline: THREE.RenderPipeline;
@@ -29,7 +35,7 @@ export class App {
   hour = 16.4;
   playing = false;
   speed = 1;
-  settings = { fps: 60, crowd: readCrowd() };
+  settings = { fps: 60, crowd: readCrowd(), shading: readShading() };
   time = 0;
   structures: THREE.Mesh;
   boats: Boat[] = [];

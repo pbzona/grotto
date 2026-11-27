@@ -1,5 +1,5 @@
 import type { Ambience } from "./sound.ts";
-import type { App } from "./app.ts";
+import { SHADING_KEY, type App } from "./app.ts";
 import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
 import { PALETTES } from "./houses.ts";
 import { PROP_INFO, isGreenery } from "./props.ts";
@@ -240,6 +240,14 @@ export class UI {
     });
     const soundBtn = this.menu.lastElementChild as HTMLElement;
     soundBtn.setAttribute("title", "Surf, wind, gulls and whatever else lives near where you're looking");
+    const shadingLabel = () => `Soft shading: ${app.settings.shading ? "on" : "off"}`;
+    mbtn(shadingLabel(), () => {
+      app.settings.shading = !app.settings.shading;
+      try { localStorage.setItem(SHADING_KEY, app.settings.shading ? "on" : "off"); } catch { /* no storage */ }
+      shadingBtn.textContent = shadingLabel(); this.toast(app.settings.shading ? "Soft shading on" : "Soft shading off");
+    });
+    const shadingBtn = this.menu.lastElementChild as HTMLElement;
+    shadingBtn.setAttribute("title", "Darkens corners, eaves and the water under docks. Switch it off if the cove runs slowly.");
     mbtn("Toggle 30 / 60 fps cap", () => { app.settings.fps = app.settings.fps === 60 ? 30 : 60; this.toast(`Frame cap: ${app.settings.fps} fps`); });
 
     this.panel = el(`<div id="panel" class="ui card"></div>`);
