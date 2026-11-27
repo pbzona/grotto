@@ -68,7 +68,8 @@ from a CPU-baked light map rather than dynamic lights.
 Soft shading (ambient occlusion under eaves, docks and in corners) runs at half resolution from a
 flat depth-and-normal pre-pass, then two depth-aware blur passes. It is on by default; "Soft
 shading" in the cove menu switches it off, which skips those passes entirely, and the choice is
-remembered per browser.
+remembered per browser. Roof tiles, boards and stonework get their relief from the same patterns
+that colour them, so it costs no textures or geometry.
 
 ## Tests
 

@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import {
   Fn, float, vec2, vec3, vec4, color, uniform, attribute, positionWorld, positionLocal, normalWorld, time, mix, smoothstep, sin, cos,
   fract, floor, dot, texture, clamp, max, min, abs, pow, step, length, cameraPosition, normalize, positionWorldDirection,
-  mx_noise_float, mx_worley_noise_float, transformNormalToView, select, hash, exp,
+  mx_noise_float, mx_worley_noise_float, transformNormalToView, select, hash, exp, normalView, positionView,
 } from "three/tsl";
 import { N, WATER_Y } from "./world.ts";
 
@@ -33,6 +33,19 @@ export const cloudShade = (p: Node): Node => {
 /** Warm glow from lanterns/windows at night: a low-res light map sampled in world XZ. */
 export function lightGlow(lightTex: THREE.Texture, p: Node): Node {
   return texture(lightTex, p.xz.div(N)).r;
+}
+
+/**
+ * Bump mapping for a procedural height (Mikkelsen's surface gradient): tilts the view-space normal by the height's
+ * slope across the screen. `dh` is that slope (per pixel, in x and y) for a height in world units, and `sx`, `sy`
+ * are the view position's screen derivatives, so the relief keeps its depth at any zoom.
+ */
+function relief(dh: Node, sx: Node, sy: Node): Node {
+  const n = normalView;
+  const r1 = sy.cross(n), r2 = n.cross(sx);
+  const det = sx.dot(r1);
+  const grad = det.sign().mul(dh.x.mul(r1).add(dh.y.mul(r2)));
+  return det.abs().mul(n).sub(grad).normalize();
 }
 
 export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Texture; light: THREE.Texture }) {
@@ -174,6 +187,11 @@ export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Textur
   const aMat = attribute("mat", "float");
   const aUv = attribute("uv", "vec2");
   const isM = (id: number) => step(abs(aMat.sub(id)), 0.5);
+  // the patterns that have relief as well as colour: plank gaps, barrel-tile ridges and courses, mortar joints
+  const plankRow = aUv.y.div(0.21), tileCourse = fract(aUv.y.div(0.3));
+  const plankGap = smoothstep(0.0, 0.07, fract(plankRow)).mul(smoothstep(1.0, 0.93, fract(plankRow)));
+  const tileRidge = sin(aUv.x.mul(Math.PI * 2 / 0.24)).mul(0.5).add(0.5);
+  const stoneCell = mx_worley_noise_float(vec3(aUv.x.mul(3.4), aUv.y.mul(4.2), 0.5));
   building.colorNode = Fn(() => {
     const p = positionWorld;
     const base = aCol.toVar();
@@ -182,18 +200,17 @@ export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Textur
     // 1 plaster: mottled, weathered darker toward the ground
     const plaster = base.mul(mix(0.9, 1.05, n1)).mul(mix(0.93, 1.03, n4));
     // 2 planks: board lines along uv.y, each board a slightly different tone
-    const bi = floor(uv.y.div(0.21));
+    const bi = floor(plankRow);
     const bt = hash(bi.add(floor(uv.x.div(2.3)).mul(17.0)));
-    const gap = smoothstep(0.0, 0.07, fract(uv.y.div(0.21))).mul(smoothstep(1.0, 0.93, fract(uv.y.div(0.21))));
+    const gap = plankGap;
     const grain = n3(vec3(uv.x.mul(0.8), uv.y.mul(14), bi));
     const plank = base.mul(mix(0.86, 1.08, bt)).mul(mix(0.68, 1, gap)).mul(mix(0.92, 1.04, grain));
     // 4 roof tiles: barrel ridges across, courses down the slope
-    const ridge = sin(uv.x.mul(Math.PI * 2 / 0.24)).mul(0.5).add(0.5);
-    const course = fract(uv.y.div(0.3));
+    const ridge = tileRidge, course = tileCourse;
     const tv = hash(floor(uv.x.div(0.24)).add(floor(uv.y.div(0.3)).mul(31.0)));
     const tile = base.mul(mix(0.72, 1.05, ridge)).mul(mix(0.7, 1, smoothstep(0.0, 0.18, course))).mul(mix(0.86, 1.1, tv)).mul(mix(0.9, 1.04, n1));
     // 5 stone: cells with mortar
-    const cell = mx_worley_noise_float(vec3(uv.x.mul(3.4), uv.y.mul(4.2), 0.5));
+    const cell = stoneCell;
     const stone = mix(base.mul(0.55), base.mul(mix(0.85, 1.1, n4)), smoothstep(0.05, 0.22, cell));
     // 11 sandstone rock
     const band = fract(p.y.mul(0.9).add(n1.mul(1.4)));
@@ -216,7 +233,26 @@ export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Textur
     c.assign(mix(c, c.mul(vec3(0.7, 0.75, 0.7)), damp.mul(0.6)));
     return c.mul(cloudShade(p));
   })();
-  building.roughnessNode = Fn(() => mix(float(0.88), float(0.25), isM(6).add(isM(12))).sub(isM(9).mul(0.4)))();
+  // relief: the same patterns as a height in world units, so the sun rakes across tiles, boards and stonework.
+  // It fades out once a pixel is wider than the detail, where it would only shimmer.
+  building.normalNode = Fn(() => {
+    const sx = positionView.dFdx(), sy = positionView.dFdy();
+    // Each pattern is a smooth wave in step with its painted lines. Its slope is worked out exactly from the wave
+    // and how fast the pattern crosses the screen (constant over a flat face); differencing the height between
+    // neighbouring pixels instead comes out in 2x2 blocks, which shows as a braided stipple along every board.
+    // A wave fades out as its period nears a few pixels (far away, or on the thin edge of a board).
+    const slope = (phase: Node, depth: number) => {
+      const k = sin(phase.mul(Math.PI * 2)).mul(depth * Math.PI).mul(smoothstep(0.35, 0.1, phase.fwidth()));
+      return vec2(phase.dFdx(), phase.dFdy()).mul(k);
+    };
+    const tile = slope(aUv.x.div(0.24).add(0.25), 0.022).add(slope(aUv.y.div(0.3), 0.014));
+    const plank = slope(plankRow, 0.009);
+    // stonework has no formula to differentiate, so it keeps the pixel difference and only shows close up
+    const stoneH = smoothstep(0.03, 0.3, stoneCell).mul(0.02).mul(smoothstep(0.03, 0.008, max(length(sx), length(sy))));
+    const stone = vec2(stoneH.dFdx(), stoneH.dFdy());
+    return relief(tile.mul(isM(4)).add(plank.mul(isM(2))).add(stone.mul(isM(5))), sx, sy);
+  })();
+  building.roughnessNode = Fn(() => mix(float(0.88), float(0.25), isM(6).add(isM(12))).sub(isM(9).mul(0.4)).sub(isM(4).mul(0.22)))();
   building.metalnessNode = Fn(() => isM(9).mul(0.5))();
   building.emissiveNode = Fn(() => {
     const p = positionWorld;
