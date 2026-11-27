@@ -84,10 +84,48 @@ export function buildWalks(world: World, mb: MeshBuilder, out: WalkBuild) {
     mb.setOwner(`w:e:${e.id}`);
     edgeMesh(world, mb, e, a, b, out);
   }
+  const seats = platformSeats(world);
   for (const n of world.nodes.values()) {
     mb.setOwner(`w:n:${n.id}`);
-    nodeMesh(world, mb, n, out);
+    nodeMesh(world, mb, n, out, seats.get(n.id) ?? 0);
   }
+}
+
+/**
+ * Two decks overlapping at exactly the same height flicker (z-fighting). A post's own decking (platform,
+ * landing, corner or door threshold) therefore sits a hair below the boards of the walkways that run onto it
+ * and below a house's floor rim, and platforms that overlap each other take different levels. The steps are
+ * a centimetre or so: enough for the depth buffer at any zoom, too small to see.
+ */
+const SEAT = 0.012, SEAT_STEP = 0.008;
+function platformSeats(world: World) {
+  const placed: { n: WalkNode; r: number; level: number }[] = [];
+  const seats = new Map<string, number>();
+  for (const n of world.nodes.values()) {
+    const r = platformReach(world, n);
+    if (r <= 0) continue;
+    const taken = new Set<number>();
+    for (const p of placed) if (Math.abs(p.n.y - n.y) < 0.1 && Math.hypot(p.n.x - n.x, p.n.z - n.z) < p.r + r) taken.add(p.level);
+    let level = 0;
+    while (taken.has(level)) level++;
+    placed.push({ n, r, level });
+    seats.set(n.id, SEAT + level * SEAT_STEP);
+  }
+  return seats;
+}
+/** How far a post's own decking reaches from it; 0 when it lays none. Mirrors the cases in `nodeMesh`. */
+function platformReach(world: World, n: WalkNode) {
+  const es = world.edgesOf(n.id);
+  if ((!es.length && n.pad <= 0) || grottoTieAt(world, n.x, n.z)) return 0;
+  if (n.pad > 0) return n.pad * Math.SQRT2;
+  if (groundRopeJoint(world, n)) return 0;
+  const joint = jointOf(world, n);
+  if (joint === "through") return 0;
+  if (joint === "bend") return Math.max(...bendKite(world, n).pts.map(([x, z]) => Math.hypot(x - n.x, z - n.z)));
+  if (joint === "square") return jointHalf(world, n) * Math.SQRT2;
+  if (joint === "landing") return landingRadius(world, n);
+  const door = es.length === 1 ? doorOf(world, n) : null;
+  return door ? Math.hypot(Math.max(0.05, door.hit.d), jointHalf(world, n)) : 0;
 }
 
 /** Where the deck from n toward `to` reaches the edge of a grotto quay n sits on (null if n isn't on one). */
@@ -265,7 +303,8 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   }
 }
 
-function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
+function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat = 0) {
+  const top = n.y - seat;   // the surface of this post's own decking; see `platformSeats`
   const es = world.edgesOf(n.id);
   if (!es.length && n.pad <= 0) return;
   // tied on to a grotto quay: the quay is the landing
@@ -281,7 +320,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
     for (let i = 0; i < nb; i++) {
       const d = -P + (i + 0.5) * (2 * P / nb);
       mb.paint(hexRGB(DECK, 0.8 + hsh(i * 3.1 + n.x) * 0.3), M.plank);
-      mb.beam([n.x + c * d - s * -P, n.y - 0.03, n.z + s * d + c * -P], [n.x + c * d - s * P, n.y - 0.03, n.z + s * d + c * P], [c, 0, s], P / nb - 0.012, 0.03);
+      mb.beam([n.x + c * d - s * -P, top - 0.03, n.z + s * d + c * -P], [n.x + c * d - s * P, top - 0.03, n.z + s * d + c * P], [c, 0, s], P / nb - 0.012, 0.03);
     }
     for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
       if ((i === 0 || j === 0) && P < 1.4) continue;
@@ -294,11 +333,11 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
   const joint = jointOf(world, n);
   if (joint === "through") return;
   if (joint === "bend") {
-    const k = bendKite(world, n).pts, y = n.y;
+    const k = bendKite(world, n).pts, y = top;
     mb.paint(hexRGB(DECK, 0.92), M.plank);
     mb.quad(k.map(([x, z]) => [x, y, z] as V3), [0, 1, 0]);
     mb.paint(hexRGB("#6b4a33"), M.plank);
-    for (let i = 0; i < 4; i++) { const [a, b] = [k[i], k[(i + 1) % 4]]; mb.quad([[a[0], y, a[1]], [b[0], y, b[1]], [b[0], y - 0.06, b[1]], [a[0], y - 0.06, a[1]]], [(a[0] + b[0]) / 2 - n.x, 0, (a[1] + b[1]) / 2 - n.z]); }
+    for (let i = 0; i < 4; i++) { const [a, b] = [k[i], k[(i + 1) % 4]]; mb.quad([[a[0], y, a[1]], [b[0], y, b[1]], [b[0], n.y - 0.06, b[1]], [a[0], n.y - 0.06, a[1]]], [(a[0] + b[0]) / 2 - n.x, 0, (a[1] + b[1]) / 2 - n.z]); }
     for (const i of [0, 2]) { const dx = n.x - k[i][0], dz = n.z - k[i][1], d = Math.hypot(dx, dz); post(world, mb, k[i][0] + dx / d * 0.08, k[i][1] + dz / d * 0.08, n.y - 0.06, out); }
     return;
   }
@@ -309,7 +348,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
     for (let i = 0; i < nb; i++) {
       const d = -P + (i + 0.5) * (2 * P / nb);
       mb.paint(hexRGB(DECK, 0.8 + hsh(i * 3.1 + n.x) * 0.3), M.plank);
-      mb.beam([n.x + c * d - s * -P, n.y - 0.03, n.z + s * d + c * -P], [n.x + c * d - s * P, n.y - 0.03, n.z + s * d + c * P], [c, 0, s], P / nb - 0.012, 0.03);
+      mb.beam([n.x + c * d - s * -P, top - 0.03, n.z + s * d + c * -P], [n.x + c * d - s * P, top - 0.03, n.z + s * d + c * P], [c, 0, s], P / nb - 0.012, 0.03);
     }
     for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) post(world, mb, n.x + c * i * (P - 0.02) - s * j * (P - 0.02), n.z + s * i * (P - 0.02) + c * j * (P - 0.02), n.y - 0.06, out);
     return;
@@ -318,7 +357,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
     // an octagonal landing, big enough that the decks coming in at sharp angles all reach it
     const R = landingRadius(world, n);
     mb.paint(hexRGB(DECK, 0.95), M.plank);
-    mb.cyl(n.x, n.z, n.y - 0.06, n.y, R, R, 8, true, ang + Math.PI / 8);
+    mb.cyl(n.x, n.z, n.y - 0.06, top, R, R, 8, true, ang + Math.PI / 8);
     mb.paint(hexRGB("#6b4a33"), M.plank);
     mb.cyl(n.x, n.z, n.y - 0.2, n.y - 0.06, R * 0.92, R * 0.92, 8, false, ang + Math.PI / 8);
     const np = R > 1.1 ? 8 : 4;
@@ -345,7 +384,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild) {
         const o = (i + 0.5) * bw;
         const cx = n.x - nx * o, cz = n.z - nz * o;
         mb.paint(hexRGB(DECK, 0.8 + hsh(i * 4.3 + n.x * 2.1 + n.z) * 0.3), M.plank);
-        mb.beam([cx - tx * w / 2, n.y - 0.03, cz - tz * w / 2], [cx + tx * w / 2, n.y - 0.03, cz + tz * w / 2], [nx, 0, nz], bw / 2 - 0.012, 0.03);
+        mb.beam([cx - tx * w / 2, top - 0.03, cz - tz * w / 2], [cx + tx * w / 2, top - 0.03, cz + tz * w / 2], [nx, 0, nz], bw / 2 - 0.012, 0.03);
       }
     } else if (g < WATER_Y - 0.2) {
       // pier end: bollards, a ladder down to the water, often a lantern

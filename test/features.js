@@ -88,6 +88,21 @@
     t.select({ kind: 'node', id: mid.id }); t.deleteSelection();
     ok('removing a mid-run post bridges the walkway', w.nodes.size === n1 - 1 && w.edges.size === e1 - 1, `${n1 - w.nodes.size} ${e1 - w.edges.size}`);
   }
+  // --- a post's own decking (landing, corner, door threshold) never shares a height with the boards that overlap it
+  {
+    a.rebuildAll();
+    const geo = a.structures.geometry, P = geo.getAttribute('position').array, Nm = geo.getAttribute('normal').array, I = geo.index.array;
+    const owners = a.structures.userData.owners, tri = a.structures.userData.triOwner;
+    let flush = 0, seated = 0;
+    for (let k = 0; k < tri.length; k++) {
+      const key = owners[tri[k]]; if (!key || !key.startsWith('w:n:')) continue;
+      const n = w.nodes.get(key.slice(4)); if (!n || Nm[I[k * 3] * 3 + 1] < 0.9) continue;   // walking surfaces only
+      const ys = [0, 1, 2].map(j => P[I[k * 3 + j] * 3 + 1]);
+      if (ys.every(y => Math.abs(y - n.y) < 1e-4)) flush++;
+      else if (ys.every(y => n.y - y > 0.005 && n.y - y < 0.05)) seated++;
+    }
+    ok('junction decking sits just below the walkway boards', flush === 0 && seated > 0, `${flush} flush, ${seated} seated`);
+  }
   t.setTool('select');
   return R.join('\n');
 })()
