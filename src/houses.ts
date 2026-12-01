@@ -1,6 +1,6 @@
 import { World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3 } from "./mesh.ts";
-import { PALETTES, sideLine, houseLayout, inside, vkind, type Layout, type Bay } from "./house-model.ts";
+import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, awningRect, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Layout, type Bay } from "./house-model.ts";
 export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf, nodeWall, villagerHomes, lookoutLanterns, houseLayout, makeHouse, SIDES, MAX_SITE_DROP, DOOR_REACH, type Palette, type Bay, type Layout } from "./house-model.ts";
 
 /**
@@ -99,7 +99,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
   h.volumes.forEach((v, vi) => {
     mb.setOwner(`h:${h.id}:${vi}`);
     const kind = vkind(v);
-    const wallFloors = kind === "lookout" ? Math.max(1, v.floors - 1) : v.floors;
+    const wallFloors = walledFloors(v);
     const topY = base + wallFloors * FLOOR_H;
     const tc = kind === "tower" ? stone : h.style === "plank" ? hexRGB(pal.trim, 0.9) : wood;
     mb.paint(tc, kind === "tower" ? M.stone : M.plank);
@@ -218,11 +218,10 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const w = v.x1 - v.x0, d = v.z1 - v.z0;
   const alongX = v.ridgeX ?? w >= d;
   const span = alongX ? d : w;
-  const pitch = kind === "tower" ? Math.max(1.4, v.pitch) : v.pitch;
   const ov = v.overhang;
   const roofType = kind === "tower" ? "hip" : v.roof;
   if (roofType === "flat") { flatRoof(mb, v, yb, h, wall, trim, wood, r); return; }
-  const H = (roofType === "shed" ? span * 0.42 : span * 0.5) * 0.95 * pitch;
+  const H = ridgeRise(v);
   const half = span / 2;
   const drop = Math.min(0.2, ov * H / (roofType === "shed" ? span : half));
   const yE = yb + 0.06 - drop;
@@ -314,7 +313,7 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     if (ridgeHalf > 0.05) mb.beam(W(-ridgeHalf, 0, ridgeY + 0.02), W(ridgeHalf, 0, ridgeY + 0.02), C, 0.08, 0.06);
     if (kind === "tower") {
       mb.paint(hexRGB("#3a3430"), M.metal);
-      mb.cyl(cx, cz, ridgeY, ridgeY + 0.5, 0.03, 0.01, 5);
+      mb.cyl(cx, cz, ridgeY, ridgeY + SPIRE, 0.03, 0.01, 5);
     }
   }
   // chimney
@@ -357,18 +356,18 @@ function flatRoof(mb: MeshBuilder, v: Volume, yb: number, h: House, wall: V3, tr
   }
   if (h.awning) {
     // a canvas awning on four poles over part of the terrace
-    const x0 = v.x0 + 0.15, x1 = Math.min(v.x1 - 0.15, x0 + 1.8), z0 = v.z0 + 0.15, z1 = Math.min(v.z1 - 0.15, z0 + 1.4);
+    const { x0, z0, x1, z1 } = awningRect(v), ya = yb + AWNING_TOP;
     mb.paint(wood, M.plank);
-    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) mb.cyl(x, z, yb + 0.08, yb + 1.0, 0.035, 0.035, 5);
+    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) mb.cyl(x, z, yb + 0.08, ya, 0.035, 0.035, 5);
     mb.paint(trim, M.cloth);
-    mb.quad([[x0, yb + 1.0, z0], [x1, yb + 1.0, z0], [x1, yb + 0.9, z1], [x0, yb + 0.9, z1]], [0, 1, 0]);
-    mb.quad([[x0, yb + 1.0, z0], [x1, yb + 1.0, z0], [x1, yb + 0.9, z1], [x0, yb + 0.9, z1]], [0, -1, 0]);
+    mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, 1, 0]);
+    mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, -1, 0]);
   }
 }
 
 function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number, trim: V3, wood: V3, roofC: V3, h: House, out: HouseBuild) {
   const y = base + wallFloors * FLOOR_H;
-  const o = 0.35;
+  const o = LOOKOUT_DECK;
   const x0 = v.x0 - o, x1 = v.x1 + o, z0 = v.z0 - o, z1 = v.z1 + o;
   mb.paint(wood, M.plank);
   mb.box([x0, y - 0.1, z0], [x1, y + 0.05, z1]);
@@ -377,7 +376,7 @@ function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number
     const dx = Math.sign(x - (v.x0 + v.x1) / 2), dz = Math.sign(z - (v.z0 + v.z1) / 2);
     mb.beam([x, y - 0.7, z], [x + dx * o * 0.9, y - 0.08, z + dz * o * 0.9], [dz, 0, -dx], 0.04, 0.04);
   }
-  const yt = y + FLOOR_H * 1.1;
+  const top = lookoutRoof(v), yt = y + top.posts;
   for (const [x, z] of [[x0 + 0.08, z0 + 0.08], [x1 - 0.08, z0 + 0.08], [x1 - 0.08, z1 - 0.08], [x0 + 0.08, z1 - 0.08]]) mb.box([x - 0.06, y, z - 0.06], [x + 0.06, yt, z + 0.06]);
   // rail + rope
   mb.paint(hexRGB("#b89a70"), M.cloth);
@@ -388,7 +387,7 @@ function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number
     mb.tube(pts, 0.022, 4);
   }
   // pyramid roof on posts
-  const ov = 0.2, H = Math.max(x1 - x0, z1 - z0) * 0.55;
+  const ov = 0.2, H = top.rise;
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const E = [[x0 - ov, z0 - ov], [x1 + ov, z0 - ov], [x1 + ov, z1 + ov], [x0 - ov, z1 + ov]];
   mb.paint(roofC, M.tile);
@@ -399,10 +398,11 @@ function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number
     mb.tri([[ax, yt - 0.06, az], [bx, yt - 0.06, bz], [cx, yt + H - 0.06, cz]], [0, -1, 0]);
   }
   // pennant
-  mb.paint(hexRGB("#3a3430"), M.metal); mb.cyl(cx, cz, yt + H - 0.1, yt + H + 0.9, 0.025, 0.02, 5);
+  const yp = yt + H + PENNANT;
+  mb.paint(hexRGB("#3a3430"), M.metal); mb.cyl(cx, cz, yt + H - 0.1, yp, 0.025, 0.02, 5);
   mb.paint(trim, M.cloth);
-  mb.tri([[cx, yt + H + 0.88, cz], [cx, yt + H + 0.6, cz], [cx + 0.55, yt + H + 0.76, cz + 0.08]], [0, 0, 1]);
-  mb.tri([[cx, yt + H + 0.88, cz], [cx, yt + H + 0.6, cz], [cx + 0.55, yt + H + 0.76, cz + 0.08]], [0, 0, -1]);
+  mb.tri([[cx, yp - 0.02, cz], [cx, yp - 0.3, cz], [cx + 0.55, yp - 0.14, cz + 0.08]], [0, 0, 1]);
+  mb.tri([[cx, yp - 0.02, cz], [cx, yp - 0.3, cz], [cx + 0.55, yp - 0.14, cz + 0.08]], [0, 0, -1]);
   // a hanging lantern
   mb.paint(hexRGB("#ffd08a"), M.lamp); mb.box([cx - 0.07, yt - 0.45, cz - 0.07], [cx + 0.07, yt - 0.25, cz + 0.07]);
   out.lights.push({ x: cx, y: yt - 0.35, z: cz, r: 3, i: 0.8 });

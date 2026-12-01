@@ -28,6 +28,27 @@ export function sideLine(v: Volume, s: number): { a: [number, number]; b: [numbe
 export const inside = (v: Volume, x: number, z: number) => x > v.x0 + 1e-3 && x < v.x1 - 1e-3 && z > v.z0 + 1e-3 && z < v.z1 - 1e-3;
 export const vkind = (v: Volume) => v.kind ?? "room";
 
+/** Storeys that have walls: a lookout's top storey is its open deck. */
+export const walledFloors = (v: Volume) => vkind(v) === "lookout" ? Math.max(1, v.floors - 1) : v.floors;
+/** How far a pitched roof climbs from its seat on the walls to the ridge. A tower always wears a steep hip. */
+export function ridgeRise(v: Volume) {
+  const tower = vkind(v) === "tower", w = v.x1 - v.x0, d = v.z1 - v.z0;
+  const span = (v.ridgeX ?? w >= d) ? d : w;
+  return span * (v.roof === "shed" && !tower ? 0.42 : 0.5) * 0.95 * (tower ? Math.max(1.4, v.pitch) : v.pitch);
+}
+/** How far a lookout's deck oversails its walls. */
+export const LOOKOUT_DECK = 0.35;
+/** A lookout's pyramid roof: the posts that carry it above the deck, and its rise from their tops to the apex. */
+export const lookoutRoof = (v: Volume) => ({ posts: FLOOR_H * 1.1, rise: (Math.max(v.x1 - v.x0, v.z1 - v.z0) + LOOKOUT_DECK * 2) * 0.55 });
+/** Poles standing on an apex: a lookout's pennant and a tower's spire. */
+export const PENNANT = 0.9, SPIRE = 0.5;
+/** The canvas awning in one corner of a flat roof, and the height of its poles above the wall top. */
+export const AWNING_TOP = 1;
+export function awningRect(v: Volume) {
+  const x0 = v.x0 + 0.15, z0 = v.z0 + 0.15;
+  return { x0, z0, x1: Math.min(v.x1 - 0.15, x0 + 1.8), z1: Math.min(v.z1 - 0.15, z0 + 1.4) };
+}
+
 export function houseGround(world: World, h: House) {
   let gmin = Infinity, gmax = -Infinity, over = false;
   for (const v of h.volumes) for (let z = v.z0 + 0.1; z <= v.z1 - 0.1 + 1e-6; z += Math.max(0.3, (v.z1 - v.z0 - 0.2) / Math.ceil((v.z1 - v.z0) / 0.5)))
@@ -118,7 +139,7 @@ export function lookoutLanterns(world: World): { house: string; x: number; y: nu
     for (const v of h.volumes) {
       if (vkind(v) !== "lookout") continue;
       base ??= houseLayout(world, h).base;
-      const y = base + Math.max(1, v.floors - 1) * FLOOR_H + FLOOR_H * 1.1 - 0.35;
+      const y = base + walledFloors(v) * FLOOR_H + lookoutRoof(v).posts - 0.35;
       out.push({ house: h.id, x: (v.x0 + v.x1) / 2, y, z: (v.z0 + v.z1) / 2 });
     }
   }
@@ -148,7 +169,7 @@ export function houseLayout(world: World, h: House): Layout {
   let top = base;
   h.volumes.forEach((v, vi) => {
     const kind = vkind(v);
-    const wallFloors = kind === "lookout" ? Math.max(1, v.floors - 1) : v.floors;
+    const wallFloors = walledFloors(v);
     top = Math.max(top, base + v.floors * FLOOR_H);
     for (let f = 0; f < wallFloors; f++) for (let s = 0; s < 4; s++) {
       const L = sideLine(v, s);
