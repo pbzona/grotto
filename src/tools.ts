@@ -4,8 +4,8 @@ import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType,
 import { MeshBuilder } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
 import { roofTop } from "./house-model.ts";
-import { defaultDeckY, landingRadius, WALK_W, clampStair } from "./walks.ts";
-import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces } from "./props.ts";
+import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit } from "./walks.ts";
+import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
 import { doorEnds, type DoorEnd, type HouseEdit } from "./house-ops.ts";
@@ -192,6 +192,14 @@ export class Tools {
     }
     return g;
   }
+  /** Where a pointer lands for standing a prop: the boards of a walkway under it, else the terrain or the sea. */
+  private standing(): THREE.Vector3 | null {
+    const s = this.surface(), r = this.ray.ray;
+    const d = deckHit(this.world, r.origin, r.direction);
+    return d && (!s || d.t < s.distanceTo(r.origin)) ? new THREE.Vector3(d.x, d.y, d.z) : s;
+  }
+  /** The pointer's spot for whatever is being placed. */
+  private placeSpot() { return this.tool === "prop" && !isLandmark(this.placingType) ? this.standing() : this.surface(); }
   private pick(): { owner: string; point: THREE.Vector3; normal: THREE.Vector3 } | null {
     for (const b of this.app.boats) b.mesh.updateMatrixWorld();
     const objs: THREE.Object3D[] = [this.app.structures, ...this.app.boats.map(b => b.mesh)];
@@ -308,7 +316,7 @@ export class Tools {
     if (d && d.t !== "walk" && d.t !== "rect") this.app.interacting = true;
     if (!d) {
       if (this.tool === "select") { this.hoverHandles(); return; }
-      this.hover = this.tool === "walk" || this.tool === "prop" || this.placingSpecial ? this.surface() : this.ground();
+      this.hover = this.tool === "walk" || this.tool === "prop" || this.placingSpecial ? this.placeSpot() : this.ground();
       this.updateGhost();
       return;
     }
@@ -1036,7 +1044,7 @@ export class Tools {
 
   // ---------- props + erase ----------
   private placeProp() {
-    const p = this.hover ?? this.surface(); if (!p) return;
+    const p = this.hover ?? this.placeSpot(); if (!p) return;
     const type = this.placingType;
     if (isLandmark(type)) {
       const f = this.fitAt(type, p.x, p.z);
@@ -1049,10 +1057,12 @@ export class Tools {
       this.onChange?.();
       return;
     }
-    const chk = this.propCheck(type, p.x, p.z);
+    // check the spot it will be saved at, which is the one the ghost shows
+    const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10;
+    const chk = this.propCheck(type, x, z);
     if (!chk.ok) { this.toast(chk.why ?? "Won't fit there"); return; }
     this.app.begin();
-    this.app.addProp(type, Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10, this.propRot, this.propSeed);
+    this.app.addProp(type, x, z, this.propRot, this.propSeed);
     this.propSeed = Math.random();
     this.app.changed({ structures: true });
   }
@@ -1128,7 +1138,7 @@ export class Tools {
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
         return setG(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
       }
-      const p = { id: "ghost", type, x: this.hover.x, z: this.hover.z, rot: this.propRot, seed: this.propSeed };
+      const p = { id: "ghost", type, x: Math.round(this.hover.x * 10) / 10, z: Math.round(this.hover.z * 10) / 10, rot: this.propRot, seed: this.propSeed };
       if (PROP_INFO[type].water) {
         const b = buildBoat(p, this.app.d.mats.ghost);
         const g = b.mesh.geometry;
@@ -1138,7 +1148,9 @@ export class Tools {
       }
       const mb = new MeshBuilder();
       buildOneProp(w, mb, p, { lights: [], foam: [] });
-      return setG(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, PROP_INFO[p.type].r] });
+      // on a walkway the ring lies on its boards, not on the ground or sea beneath
+      const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.height(p.x, p.z), WATER_Y) + 0.05;
+      return setG(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, PROP_INFO[p.type].r], y: raised ? top + 0.06 : undefined });
     }
     if (this.tool === "walk" && this.hover) {
       const mb = new MeshBuilder();
@@ -1232,7 +1244,7 @@ export class Tools {
       if (type === "palm" && palmPierces(w, { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed })) return { ok: false, why: "It would lean through the walkway — turn it (R)" };
       return { ok: true };
     }
-    if (water && !this.onDeck(x, z)) return { ok: false, why: "That would sink — put it on land or a deck" };
+    if (surfaceAt(w, x, z) < WATER_Y - 0.25) return { ok: false, why: "That would sink — put it on land or a deck" };
     if (w.houseAt(x, z, 0.05)) return { ok: false, why: "A house is in the way" };
     return { ok: true };
   }

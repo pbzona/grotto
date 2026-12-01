@@ -139,5 +139,39 @@
       ok(`handles clear a ${name} roof`, applied && !bad.length, applied ? bad.join(' ') : 'edit refused');
     }
   }
+  // --- a prop lands where the pointer is: on the boards of a dock under it, not on the sea behind them
+  {
+    const { propBase } = await import('/src/props.ts');
+    const { deckAt } = await import('/src/walks.ts');
+    let spot = null;
+    for (const e of w.edges.values()) {
+      const p = w.nodes.get(e.a), q = w.nodes.get(e.b), L = Math.hypot(q.x - p.x, q.z - p.z);
+      if (e.style !== 'deck' || L < 3 || Math.abs(p.y - q.y) > 1e-3) continue;
+      const mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2, sx = -(q.z - p.z) / L, sz = (q.x - p.x) / L;
+      // open water on both sides, and nothing else standing nearby
+      if ([-2, -1, 0, 1, 2].some(k => w.height(mx + sx * k, mz + sz * k) > -0.5 || deckAt(w, mx + sx * k * 1.2, mz + sz * k * 1.2) > -1 && k)) continue;
+      if ([...w.props.values()].some(o => Math.hypot(o.x - mx, o.z - mz) < 2) || w.houseAt(mx, mz, 2)) continue;
+      spot = { e, mx, mz, sx, sz, y: p.y }; break;
+    }
+    ok('found a dock over open water', !!spot);
+    if (spot) {
+      const { e, mx, mz, sx, sz, y } = spot, off = e.width * 0.36;
+      // look across the dock and point at its far edge: the sea under the pointer is well clear of the boards
+      g.camera.position.set(mx + sx * 8, y + 5, mz + sz * 8); g.controls.target.set(mx, y, mz); g.controls.update(); a.update(0);
+      const tx = mx - sx * off, tz = mz - sz * off;
+      t.setTool('prop'); t.propType = 'crane'; t.propRot = 0;
+      const at = scr(tx, y, tz), before = new Set(w.props.keys());
+      ev('pointermove', at, { buttons: 0 });
+      ok('prop ghost follows the pointer onto the dock', t.hover && Math.hypot(t.hover.x - tx, t.hover.z - tz) < 0.05 && Math.abs(t.hover.y - y) < 0.05, t.hover ? `${t.hover.x.toFixed(2)},${t.hover.y.toFixed(2)},${t.hover.z.toFixed(2)} for ${tx.toFixed(2)},${y},${tz.toFixed(2)}` : 'no hover');
+      ev('pointerdown', at); ev('pointerup', at); a.update(0);
+      const placed = [...w.props.values()].filter(p => !before.has(p.id));
+      ok('prop placed on the dock under the pointer', placed.length === 1 && Math.hypot(placed[0].x - tx, placed[0].z - tz) < 0.08 && Math.abs(propBase(w, placed[0]) - y) < 0.02, placed.map(p => `${p.type} ${p.x},${p.z} base ${propBase(w, p).toFixed(2)}`).join(' ') || 'nothing placed');
+      // on the water in front of the boards it is refused rather than stood on the seabed
+      const wet = scr(mx + sx * (e.width / 2 + 0.6), 0.2, mz + sz * (e.width / 2 + 0.6)), n1 = w.props.size;
+      ev('pointermove', wet, { buttons: 0 }); ev('pointerdown', wet); ev('pointerup', wet); a.update(0);
+      ok('prop over open water is refused', w.props.size === n1);
+      t.setTool('select');
+    }
+  }
   return R.join('\n');
 })()

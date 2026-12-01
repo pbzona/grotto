@@ -128,6 +128,95 @@ function platformReach(world: World, n: WalkNode) {
   return door ? Math.hypot(Math.max(0.05, door.hit.d), jointHalf(world, n)) : 0;
 }
 
+/**
+ * The outline, seen from above, of the decking a post lays itself, or null when it lays none (the
+ * walkways running through it carry the deck). Mirrors the cases in `nodeMesh`.
+ */
+export function platformOutline(world: World, n: WalkNode): [number, number][] | null {
+  const es = world.edgesOf(n.id);
+  if (!es.length && n.pad <= 0) return null;
+  const turned = (cx: number, cz: number, half: number, c: number, s: number): [number, number][] =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [cx + (c * i - s * j) * half, cz + (s * i + c * j) * half]);
+  // tied on to a grotto quay: the quay is the landing
+  const tie = grottoTieAt(world, n.x, n.z);
+  if (tie) return turned(tie.x, tie.z, tie.half, Math.cos(tie.rot), Math.sin(tie.rot));
+  const o = es.map(e => world.nodes.get(e.a === n.id ? e.b : e.a)).find(Boolean);
+  const ang = o ? Math.atan2(o.z - n.z, o.x - n.x) : 0, c = Math.cos(ang), s = Math.sin(ang);
+  if (n.pad > 0) return turned(n.x, n.z, n.pad, c, s);
+  if (groundRopeJoint(world, n)) return null;
+  const joint = jointOf(world, n);
+  if (joint === "through") return null;
+  if (joint === "bend") return bendKite(world, n).pts as [number, number][];
+  if (joint === "square") return turned(n.x, n.z, jointHalf(world, n), c, s);
+  if (joint === "landing") {
+    const R = landingRadius(world, n);
+    return Array.from({ length: 8 }, (_, k) => { const a = ang + Math.PI / 8 + k * Math.PI / 4; return [n.x + Math.cos(a) * R, n.z + Math.sin(a) * R] as [number, number]; });
+  }
+  const door = es.length === 1 ? doorOf(world, n) : null;
+  if (!door) return null;
+  // the threshold a walkway lays up to a door
+  const [nx, nz] = door.line.n, hw = es[0].width / 2, d = Math.max(0.05, door.hit.d);
+  return [[n.x + nz * hw, n.z - nx * hw], [n.x - nz * hw, n.z + nx * hw], [n.x - nx * d - nz * hw, n.z - nz * d + nx * hw], [n.x - nx * d + nz * hw, n.z - nz * d - nx * hw]];
+}
+
+/** A piece of walkway something can stand on: its outline from above, and the plane of its top (height `y` at (x, z), sloping by gx, gz). */
+export interface Deck { pts: [number, number][]; x: number; z: number; y: number; gx: number; gz: number }
+const within = (pts: [number, number][], x: number, z: number) => {
+  let hit = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[j];
+    if (az > z !== bz > z && x < ax + (bx - ax) * (z - az) / (bz - az)) hit = !hit;
+  }
+  return hit;
+};
+const deckY = (d: Deck, x: number, z: number) => d.y + d.gx * (x - d.x) + d.gz * (z - d.z);
+/**
+ * The boards of the walkways as flat pieces: every stretch of decking and every post's platform.
+ * Rope bridges and stairs carry people but nothing stands on them. `near` skips whatever is too
+ * far from that point to matter.
+ */
+export function decks(world: World, near?: { x: number; z: number }): Deck[] {
+  const out: Deck[] = [];
+  for (const n of world.nodes.values()) {
+    if (near && Math.max(Math.abs(n.x - near.x), Math.abs(n.z - near.z)) > Math.max(6, n.pad * 1.5)) continue;
+    const pts = platformOutline(world, n);
+    if (pts) out.push({ pts, x: n.x, z: n.z, y: n.y, gx: 0, gz: 0 });
+  }
+  for (const e of world.edges.values()) {
+    const A = world.nodes.get(e.a), B = world.nodes.get(e.b);
+    if (!A || !B || e.style === "rope" || isStairs(A, B)) continue;
+    const reach = e.width / 2 + 1;
+    if (near && (near.x < Math.min(A.x, B.x) - reach || near.x > Math.max(A.x, B.x) + reach || near.z < Math.min(A.z, B.z) - reach || near.z > Math.max(A.z, B.z) + reach)) continue;
+    const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz);
+    if (L < 0.05) continue;
+    const ux = dx / L, uz = dz / L, hw = e.width / 2, s0 = trimFor(world, A, e.width, e), s1 = L - trimFor(world, B, e.width, e);
+    if (s1 - s0 < 0.02) continue;
+    const at = (d: number, off: number): [number, number] => [A.x + ux * d - uz * off, A.z + uz * d + ux * off];
+    const k = (B.y - A.y) / L;
+    out.push({ pts: [at(s0, -hw), at(s1, -hw), at(s1, hw), at(s0, hw)], x: A.x, z: A.z, y: A.y, gx: k * ux, gz: k * uz });
+  }
+  return out;
+}
+/** The top of the highest deck over (x, z), or -Infinity where there is none. */
+export function deckAt(world: World, x: number, z: number) {
+  let y = -Infinity;
+  for (const d of decks(world, { x, z })) if (within(d.pts, x, z)) y = Math.max(y, deckY(d, x, z));
+  return y;
+}
+/** Where a ray from `o` along `dir` first comes down onto a deck, with its distance `t` along the ray. */
+export function deckHit(world: World, o: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }) {
+  let best: { x: number; y: number; z: number; t: number } | null = null;
+  for (const d of decks(world)) {
+    const fall = dir.y - d.gx * dir.x - d.gz * dir.z;
+    if (fall > -1e-6) continue;   // level with the boards, or looking up at them from below
+    const t = (deckY(d, o.x, o.z) - o.y) / fall;
+    if (t <= 0 || (best && t >= best.t)) continue;
+    const x = o.x + dir.x * t, z = o.z + dir.z * t;
+    if (within(d.pts, x, z)) best = { x, y: o.y + dir.y * t, z, t };
+  }
+  return best;
+}
+
 /** Where the deck from n toward `to` reaches the edge of a grotto quay n sits on (null if n isn't on one). */
 function quayTrim(world: World, n: WalkNode, to: WalkNode | undefined) {
   const t = grottoTieAt(world, n.x, n.z); if (!t) return null;

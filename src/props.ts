@@ -5,25 +5,13 @@ import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, norm, sub, type V3 }
 import type { Light, Anchor, Face } from "./houses.ts";
 import { houseLayout, sideLine } from "./houses.ts";
 import { FLOOR_H } from "./world.ts";
-import { landingRadius, isStairs, lanternPost } from "./walks.ts";
+import { landingRadius, lanternPost, deckAt } from "./walks.ts";
 import { buildHullTavern, buildGrotto, buildLighthouseBase } from "./landmarks.ts";
 import { buildShop } from "./shops.ts";
 
 /** Where a prop stands: the ground, or the deck of a walkway it sits on. */
 export function surfaceAt(world: World, x: number, z: number) {
-  let y = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
-  for (const n of world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < landingRadius(world, n) * 0.9 && n.y > y) y = n.y;
-  for (const e of world.edges.values()) {
-    const a = world.nodes.get(e.a), b = world.nodes.get(e.b);
-    if (!a || !b || e.style === "rope" || isStairs(a, b)) continue;
-    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz;
-    if (L2 < 1e-4) continue;
-    const t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
-    if (t < 0 || t > 1) continue;
-    const d = Math.abs((x - a.x) * dz - (z - a.z) * dx) / Math.sqrt(L2);
-    if (d < e.width / 2) { const dy = a.y + (b.y - a.y) * t; if (dy > y) y = dy; }
-  }
-  return y;
+  return Math.max(world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), deckAt(world, x, z));
 }
 
 /** Local points a prop stands on: posts for the lines, a small ring for heaps, the centre for the rest. */
