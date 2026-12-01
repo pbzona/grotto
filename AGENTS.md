@@ -13,6 +13,6 @@ Keep the saved world and the player-facing editor stable while changing the game
 
 ## Verify
 
-Run `npm run check` after code changes. Run `npm run test:browser` after changes to tools, UI, generation, geometry, saves or rendering; it exercises both forced WebGL and automatic backend selection. Add Node tests in `test/*.test.ts` for model rules and browser assertions in `test/*.js` for pointer, preview and visual behavior. Generated-world tests should use representative seeds and check invariants rather than generated IDs.
+Run `pnpm run check` after code changes. Run `pnpm run test:browser` after changes to tools, UI, generation, geometry, saves or rendering; it exercises both forced WebGL and automatic backend selection. Add Node tests in `test/*.test.ts` for model rules and browser assertions in `test/*.js` for pointer, preview and visual behavior. Generated-world tests should use representative seeds and check invariants rather than generated IDs.
 
 Leave unrelated files alone. Keep commits small, with short messages and no coauthor lines.

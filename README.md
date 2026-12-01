@@ -11,10 +11,10 @@ warm lanterns against a teal night.
 
 ## Run
 
-    npm ci             # Node.js 24+ (native TypeScript model tests)
-    npm run dev        # http://localhost:5173
-    npm run check      # typecheck, model regressions, production build
-    npm run build      # static site in dist/
+    pnpm install       # Node.js 24+ (native TypeScript model tests)
+    pnpm dev           # http://localhost:5173
+    pnpm run check     # typecheck, model regressions, production build
+    pnpm build         # static site in dist/
 
 URL flags: `?webgl` forces the WebGL backend, `?dpr=1` caps the pixel ratio, `?fresh` ignores the
 saved cove and loads the starter village.
@@ -73,12 +73,12 @@ that colour them, so it costs no textures or geometry.
 
 ## Tests
 
-`npm test` runs model regressions without a browser: generation, placement and editing rules,
+`pnpm test` runs model regressions without a browser: generation, placement and editing rules,
 atomic loading, edit history, edge splitting, grotto modifiers, legacy migration and terrain
 edits through undo/redo.
 
 For browser checks, install [agent-browser](https://github.com/vercel-labs/agent-browser) and
-its browser, then run `npm run test:browser`. The runner starts Vite on port 5175, runs the
+its browser, then run `pnpm run test:browser`. The runner starts Vite on port 5175, runs the
 interaction suites on fresh worlds with forced WebGL and automatic backend selection, and
 renders an on-demand frame after each suite. Any failed assertion exits nonzero. The output
 names the actual backend (automatic selection can fall back to WebGL) and reports warmed

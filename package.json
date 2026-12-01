@@ -12,7 +12,7 @@
     "typecheck": "tsc -p .",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "pnpm run typecheck && pnpm test && pnpm run build"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
