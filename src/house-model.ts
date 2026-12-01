@@ -48,6 +48,20 @@ export function awningRect(v: Volume) {
   const x0 = v.x0 + 0.15, z0 = v.z0 + 0.15;
   return { x0, z0, x1: Math.min(v.x1 - 0.15, x0 + 1.8), z1: Math.min(v.z1 - 0.15, z0 + 1.4) };
 }
+/**
+ * Height above the house base of whatever its mesh builds over the middle of a volume: the ridge
+ * or apex, a lookout's pennant, a tower's spire, a flat roof's deck or the awning shading it.
+ * Anything placed over a roof (edit handles) starts from here, so it is never buried in it.
+ */
+export function roofTop(h: House, v: Volume) {
+  const kind = vkind(v), walls = walledFloors(v) * FLOOR_H;
+  if (kind === "lookout") { const r = lookoutRoof(v); return walls + r.posts + r.rise + PENNANT; }
+  if (kind === "tower" || v.roof !== "flat") return walls + 0.06 + ridgeRise(v) + (kind === "tower" ? SPIRE : 0);
+  // an awning near the middle shades it from most camera angles, so count its reach generously
+  const a = awningRect(v), cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2, m = 0.6;
+  const shaded = h.awning && cx > a.x0 - m && cx < a.x1 + m && cz > a.z0 - m && cz < a.z1 + m;
+  return walls + (shaded ? AWNING_TOP : 0.2);
+}
 
 export function houseGround(world: World, h: House) {
   let gmin = Infinity, gmax = -Infinity, over = false;

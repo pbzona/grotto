@@ -104,5 +104,40 @@
     ok('junction decking sits just below the walkway boards', flush === 0 && seated > 0, `${flush} flush, ${seated} seated`);
   }
   t.setTool('select');
+  // --- the move and floors handles float clear of every kind of roof, near and far
+  {
+    const V = g.camera.position.constructor, ray = new t.ray.constructor();
+    const hh = [...w.houses.values()].find(h => h.volumes.length === 1 && h.volumes[0].x1 - h.volumes[0].x0 <= 3.5 && h.volumes[0].z1 - h.volumes[0].z0 <= 3 && (h.volumes[0].kind ?? 'room') === 'room');
+    const v0 = hh.volumes[0], cx = (v0.x0 + v0.x1) / 2, cz = (v0.z0 + v0.z1) / 2;
+    t.select({ kind: 'house', id: hh.id, vi: 0 });
+    // how much of a handle's disc the buildings cover, from where the camera stands
+    const covered = (m) => {
+      const fwd = new V(0, 0, 1).applyQuaternion(g.camera.quaternion), r = m.scale.x; let n = 0;
+      for (const [x, y] of [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) {
+        const p = new V(x * r, y * r, 0).applyQuaternion(g.camera.quaternion).add(m.position).addScaledVector(fwd, 0.6 * r);
+        const dist = p.distanceTo(g.camera.position);
+        ray.set(g.camera.position, p.clone().sub(g.camera.position).normalize());
+        const hit = ray.intersectObject(a.structures, false)[0];
+        if (hit && hit.distance < dist - 1e-3) n++;
+      }
+      return n;
+    };
+    const set = (roof, kind, awning) => {
+      const cur = () => w.houses.get(hh.id);
+      if (cur().volumes[0].roof !== roof) t.houseEdit('roof', roof);
+      if ((cur().volumes[0].kind ?? 'room') !== kind) t.houseEdit('kind', kind);
+      if (cur().awning !== awning) t.houseEdit('toggle', 'awning');
+      const c = cur(); return c.volumes[0].roof === roof && (c.volumes[0].kind ?? 'room') === kind && c.awning === awning;
+    };
+    for (const [name, roof, kind, awning] of [['gable', 'gable', 'room', false], ['hip', 'hip', 'room', false], ['shed', 'shed', 'room', false], ['flat', 'flat', 'room', false], ['shaded flat', 'flat', 'room', true], ['tower', 'hip', 'tower', false], ['lookout', 'hip', 'lookout', false]]) {
+      const applied = set(roof, kind, awning), bad = [];
+      const y = hs().find(m => m.userData.handle.t === 'move').userData.at.y;
+      for (const [dx, dy, dz] of [[5, 9, 10], [-2.5, 3, 2], [3, 3.5, -2.5]]) {
+        g.camera.position.set(cx + dx, y + dy, cz + dz); g.controls.target.set(cx, y, cz); g.controls.update(); a.update(0); t.refreshHandles();
+        for (const m of hs()) if (m.userData.handle.t === 'move' || m.userData.handle.t === 'floors') { const n = covered(m); if (n) bad.push(`${m.userData.handle.t}@${dx},${dy},${dz}:${n}/5`); }
+      }
+      ok(`handles clear a ${name} roof`, applied && !bad.length, applied ? bad.join(' ') : 'edit refused');
+    }
+  }
   return R.join('\n');
 })()

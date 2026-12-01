@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove, newVolume, DECK_Y, type Prop } from "../src/world.ts";
+import { World, carveCove, newVolume, DECK_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
 import { WorldOps } from "../src/world-ops.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
-import { villagerHomes, houseLayout, makeHouse } from "../src/house-model.ts";
+import { villagerHomes, houseLayout, makeHouse, roofTop } from "../src/house-model.ts";
 import { doorEnds } from "../src/house-ops.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
@@ -233,4 +233,25 @@ test("generation runs in Node against world rules, without App or a renderer", (
       assert.ok(Math.abs(p.x - q.x) < 1e-6 || Math.abs(p.z - q.z) < 1e-6, `${kind} ${seed}: diagonal seeded walkway`);
     }
   }
+});
+
+test("roofTop clears what each kind of volume builds over its middle", () => {
+  const house = (v: Volume, awning = false) => ({ ...makeHouse("h", 0.2, [v]), awning });
+  const top = (v: Volume, awning = false) => roofTop(house(v, awning), v);
+  const hip = newVolume(0, 0, 2, 2, 3, "hip"), ridge = 3 * FLOOR_H + 0.06 + 2 * 0.5 * 0.95;
+  assert.ok(Math.abs(top(hip) - ridge) < 1e-9);
+  assert.ok(Math.abs(top({ ...hip, roof: "gable", pitch: 1.6 }) - (3 * FLOOR_H + 0.06 + 2 * 0.5 * 0.95 * 1.6)) < 1e-9);
+  assert.ok(top({ ...hip, roof: "shed" }) < ridge);
+  // a tower is always a steep hip with a spire, whatever roof it was given
+  assert.ok(Math.abs(top({ ...hip, kind: "tower", roof: "flat" }) - (3 * FLOOR_H + 0.06 + 2 * 0.5 * 0.95 * 1.4 + 0.5)) < 1e-9);
+  // a lookout's pyramid stands on posts over its deck, a storey above the walls, and carries a pennant
+  const lookout: Volume = { ...hip, kind: "lookout" };
+  assert.ok(Math.abs(top(lookout) - (2 * FLOOR_H + FLOOR_H * 1.1 + 2.7 * 0.55 + 0.9)) < 1e-9);
+  assert.ok(top(lookout) > ridge + 1);
+  assert.ok(top({ ...lookout, floors: 1 }) > top({ ...hip, floors: 1 }) + FLOOR_H);
+  // only an awning near the middle of a flat roof lifts it
+  const flat = newVolume(0, 0, 3, 2.5, 1, "flat"), wide = newVolume(0, 0, 6, 6, 1, "flat");
+  assert.ok(Math.abs(top(flat) - (FLOOR_H + 0.2)) < 1e-9);
+  assert.ok(Math.abs(top(flat, true) - (FLOOR_H + 1)) < 1e-9);
+  assert.equal(top(wide, true), top(wide));
 });

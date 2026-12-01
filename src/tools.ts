@@ -3,6 +3,7 @@ import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
 import { MeshBuilder } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
+import { roofTop } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair } from "./walks.ts";
 import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
@@ -645,11 +646,8 @@ export class Tools {
           L.add(alongX ? V(c, eave + 0.25, near) : V(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "updown", color: C.lift, px: 9 });
         }
       }
-      // move and floors sit just over the roof
-      const kind = v.kind ?? "room", w = v.x1 - v.x0, d = v.z1 - v.z0;
-      const span = (v.ridgeX ?? w >= d) ? d : w, pitch = kind === "tower" ? Math.max(1.4, v.pitch) : v.pitch;
-      const rise = v.roof === "flat" && kind !== "tower" ? 0.2 : span * (v.roof === "shed" && kind !== "tower" ? 0.42 : 0.5) * 0.95 * pitch + 0.06;
-      const top = V((v.x0 + v.x1) / 2, eave + rise + 0.3, (v.z0 + v.z1) / 2);
+      // move and floors sit just over the roof and whatever stands on it
+      const top = V((v.x0 + v.x1) / 2, base + roofTop(h, v) + 0.3, (v.z0 + v.z1) / 2);
       L.add(top, { t: "move" }, { glyph: "move", color: C.move });
       L.add(top, { t: "floors" }, { glyph: "floors", color: C.height, slot: 1 });
     } else if (s.kind === "node") {
