@@ -173,5 +173,54 @@
       t.setTool('select');
     }
   }
+  // --- the remove tool tints what a click would take before it is taken
+  {
+    const { houseLayout, roofTop } = await import('/src/house-model.ts');
+    const { DECK_Y } = await import('/src/world.ts');
+    const look = (x, y, z) => { g.camera.position.set(x + 5, y + 7, z + 8); g.controls.target.set(x, y, z); g.controls.update(); a.update(0); };
+    const tint = () => t.ghostBad.visible ? t.ghostBad.geometry : null;
+    const box = geo => { geo.computeBoundingBox(); return geo.boundingBox; };
+    t.setTool('erase');
+    ok('nothing is tinted until the pointer is over something', !tint());
+    // a house: every part of it lights up, and nothing else
+    const H = [...w.houses.values()].find(h => (h.volumes[0].kind ?? 'room') === 'room' && h.volumes[0].roof !== 'flat');
+    const hv = H.volumes[0], hx = (hv.x0 + hv.x1) / 2, hz = (hv.z0 + hv.z1) / 2, hy = houseLayout(w, H).base + roofTop(H, hv) - 0.25;
+    look(hx, hy, hz);
+    const saved = JSON.stringify(w.save());
+    ev('pointermove', scr(hx, hy, hz), { buttons: 0 });
+    const hb = tint() && box(tint());
+    ok('hovering a house aims the remove tool at it', t.eraseAim?.kind === 'house' && t.eraseAim.id === H.id, JSON.stringify(t.eraseAim));
+    // the main part takes the whole house with it, a wing only itself
+    const part = t.eraseAim && a.ops.removalOf(t.eraseAim)?.house, vs = part ? (part.vi === null ? H.volumes : [H.volumes[part.vi]]) : [hv];
+    const x0 = Math.min(...vs.map(v => v.x0)), x1 = Math.max(...vs.map(v => v.x1)), z0 = Math.min(...vs.map(v => v.z0)), z1 = Math.max(...vs.map(v => v.z1));
+    ok('the aimed house is tinted, all of it and only it', !!hb && hb.min.x > x0 - 1 && hb.max.x < x1 + 1 && hb.min.z > z0 - 1 && hb.max.z < z1 + 1 && hb.max.x - hb.min.x > x1 - x0 - 0.1 && hb.max.z - hb.min.z > z1 - z0 - 0.1 && hb.max.y > hy - 0.3, hb ? JSON.stringify([hb.min, hb.max].map(p => [p.x, p.y, p.z].map(n => +n.toFixed(2)))) : 'no tint');
+    ok('hovering removes nothing', JSON.stringify(w.save()) === saved);
+    // out over open sea the tint goes
+    let sea = null;
+    for (let z = 44; z > 2 && !sea; z--) for (let x = 2; x < 46 && !sea; x++) if (w.height(x, z) < -1.5 && !w.houseAt(x, z, 3) && ![...w.nodes.values()].some(n => Math.hypot(n.x - x, n.z - z) < 4) && ![...w.props.values()].some(p => Math.hypot(p.x - x, p.z - z) < 5)) sea = [x, z];
+    g.camera.position.set(sea[0] + 3, 9, sea[1] + 5); g.controls.target.set(sea[0], 0, sea[1]); g.controls.update(); a.update(0);
+    ev('pointermove', scr(sea[0], 0.2, sea[1]), { buttons: 0 });
+    ok('the tint clears over open water', !tint() && !t.eraseAim);
+    // a stretch of dock: the tint is that stretch, and the click takes exactly it
+    let E = null;
+    for (const e of w.edges.values()) {
+      const p = w.nodes.get(e.a), q = w.nodes.get(e.b), L = Math.hypot(q.x - p.x, q.z - p.z), mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
+      if (e.style === 'deck' && L > 3 && Math.abs(p.y - q.y) < 1e-3 && w.height(mx, mz) < -0.5 && !w.houseAt(mx, mz, 2.5) && ![...w.props.values()].some(o => Math.hypot(o.x - mx, o.z - mz) < 2.5)) { E = { e, p, q, mx, mz }; break; }
+    }
+    look(E.mx, E.p.y, E.mz);
+    ev('pointermove', scr(E.mx, E.p.y, E.mz), { buttons: 0 });
+    const plan = a.ops.removalOf(t.eraseAim), eb = tint() && box(tint());
+    ok('hovering a dock aims at that stretch', t.eraseAim?.kind === 'edge' && t.eraseAim.id === E.e.id, JSON.stringify(t.eraseAim));
+    ok('the stretch is tinted along its length', !!eb && Math.hypot(eb.max.x - eb.min.x, eb.max.z - eb.min.z) > Math.hypot(E.q.x - E.p.x, E.q.z - E.p.z) * 0.6 && Math.abs(eb.max.y - E.p.y) < 1);
+    const nodes0 = new Set(w.nodes.keys()), edges0 = new Set(w.edges.keys());
+    ev('pointerdown', scr(E.mx, E.p.y, E.mz)); ev('pointerup', scr(E.mx, E.p.y, E.mz));
+    const goneN = [...nodes0].filter(id => !w.nodes.has(id)).sort(), goneE = [...edges0].filter(id => !w.edges.has(id)).sort();
+    ok('the click takes what was tinted', goneE.join() === [...plan.edges].sort().join() && goneN.join() === [...plan.nodes].sort().join(), `${goneE.length} stretches ${goneN.length} posts`);
+    ok('the tint goes with what was removed', !tint());
+    a.update(0); t.frame();
+    ok('the pointer aims again once the dock is rebuilt', t.eraseAim?.id !== E.e.id, JSON.stringify(t.eraseAim));
+    t.setTool('select');
+    ok('leaving the remove tool clears the tint', !tint() && !t.eraseAim);
+  }
   return R.join('\n');
 })()

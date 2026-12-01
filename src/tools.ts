@@ -98,6 +98,10 @@ export class Tools {
   private ndc = new THREE.Vector2();
   private drag: Drag | null = null;
   private hover: THREE.Vector3 | null = null;
+  /** With the remove tool: what a click would take right now, shown tinted before it goes. */
+  private eraseAim: Selection | null = null;
+  private eraseKey = "";
+  private eraseStale = false;
   private ghost: THREE.Mesh;
   private ghostBad: THREE.Mesh;
   private ghostX: THREE.Mesh;
@@ -134,7 +138,7 @@ export class Tools {
     dom.addEventListener("pointermove", e => this.move(e));
     dom.addEventListener("pointerup", e => this.up(e));
     dom.addEventListener("pointercancel", () => this.cancelDrag());
-    dom.addEventListener("pointerleave", () => { if (!this.drag) { this.hover = null; this.updateGhost(); } });
+    dom.addEventListener("pointerleave", () => { if (!this.drag) { this.hover = null; this.eraseAim = null; this.eraseStale = false; this.updateGhost(); } });
     dom.addEventListener("dblclick", () => { if (this.tool === "walk") this.endChain(); });
     dom.addEventListener("wheel", e => this.wheel(e), { passive: false });
     dom.addEventListener("contextmenu", e => { if (this.tool === "walk" && this.chain) { e.preventDefault(); this.endChain(); } });
@@ -161,7 +165,7 @@ export class Tools {
   setTool(t: ToolId) {
     if (this.drag) this.cancelDrag();
     if (this.tool === "walk" && t !== "walk") this.endChain();
-    this.tool = t;
+    this.tool = t; this.eraseAim = null; this.eraseStale = false;
     if (t !== "select") this.select(null);
     this.updateGhost(); this.onChange?.();
   }
@@ -317,6 +321,7 @@ export class Tools {
     if (!d) {
       if (this.tool === "select") { this.hoverHandles(); return; }
       this.hover = this.tool === "walk" || this.tool === "prop" || this.placingSpecial ? this.placeSpot() : this.ground();
+      if (this.tool === "erase") this.eraseAim = this.aimErase();
       this.updateGhost();
       return;
     }
@@ -593,6 +598,11 @@ export class Tools {
   frame() {
     const c = this.app.d.camera as THREE.PerspectiveCamera;
     this.layer.frame(c, this.dom.clientHeight || window.innerHeight, this.dom.clientWidth || window.innerWidth);
+    if (this.tool !== "erase") return;
+    // once a removal has been rebuilt, aim again at whatever is now under the resting pointer
+    if (this.eraseStale && !this.app.dirty.structures) { this.eraseStale = false; this.eraseAim = this.aimErase(); this.updateGhost(); }
+    // a boat bobs under its tint: keep the tint riding with it
+    else if (this.eraseAim?.kind === "prop" && this.app.boats.some(b => b.id === this.eraseAim!.id)) { this.eraseKey = ""; this.updateGhost(); }
   }
   refreshHandles() {
     const L = this.layer;
@@ -1088,11 +1098,50 @@ export class Tools {
     }
     return false;
   }
+  /** What the remove tool is pointing at: the same pick a click uses. */
+  private aimErase(): Selection | null { const p = this.pick(); return p ? this.ownerToSel(p.owner) : null; }
   private eraseAt() {
-    const p = this.pick(); if (!p) return;
-    const s = this.ownerToSel(p.owner); if (!s) return;
+    const s = this.aimErase(); if (!s) return;
     this.sel = s;
     this.deleteSelection();
+    this.eraseAim = null; this.eraseStale = true; this.updateGhost();
+  }
+  /** Everything a removal would take, as its own triangles lifted a hair off their surfaces so a tint can lie over them. */
+  private removalGeometry(s: Selection): THREE.BufferGeometry | null {
+    const r = this.app.ops.removalOf(s); if (!r) return null;
+    const keys = new Set([...r.nodes.map(id => `w:n:${id}`), ...[...r.edges, ...r.relaid].map(id => `w:e:${id}`), ...r.props.map(id => `p:${id}`)]);
+    if (r.house && r.house.vi !== null) keys.add(`h:${r.house.id}:${r.house.vi}`);
+    const whole = r.house && r.house.vi === null ? `h:${r.house.id}:` : null;
+    const takes = (k: string) => keys.has(k) || (whole !== null && k.startsWith(whole));
+    const pos: number[] = [], nrm: number[] = [], col: number[] = [];
+    const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+    const take = (mesh: THREE.Mesh) => {
+      const g = mesh.geometry, P = g.getAttribute("position"), Nm = g.getAttribute("normal"), C = g.getAttribute("color"), I = g.index;
+      const owners = mesh.userData.owners as string[] | undefined, tri = mesh.userData.triOwner as ArrayLike<number> | undefined;
+      if (!P || !Nm || !C || !I || !owners || !tri) return;
+      const hit = owners.map(takes); if (!hit.some(Boolean)) return;
+      mesh.updateMatrixWorld(); nm.getNormalMatrix(mesh.matrixWorld);
+      for (let t = 0; t < tri.length; t++) {
+        if (!hit[tri[t]]) continue;
+        for (let j = 0; j < 3; j++) {
+          const i = I.getX(t * 3 + j);
+          n.fromBufferAttribute(Nm, i).applyMatrix3(nm).normalize();
+          v.fromBufferAttribute(P, i).applyMatrix4(mesh.matrixWorld).addScaledVector(n, 0.015);
+          pos.push(v.x, v.y, v.z); nrm.push(n.x, n.y, n.z); col.push(C.getX(i), C.getY(i), C.getZ(i));
+        }
+      }
+    };
+    take(this.app.structures);
+    for (const b of this.app.boats) take(b.mesh);
+    if (!pos.length) return null;
+    // the same attributes as every other ghost, so the ghost materials need no second variant
+    const g = new THREE.BufferGeometry(), count = pos.length / 3;
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute("mat", new THREE.Float32BufferAttribute(new Float32Array(count), 1));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+    return g;
   }
 
   // ---------- ghost previews ----------
@@ -1116,6 +1165,14 @@ export class Tools {
       for (const old of prev) if (!now.has(old)) old.dispose();
     };
     const w = this.world;
+    if (this.tool === "erase") {
+      // rebuilt only when the aim or the buildings change, not on every pointer move
+      const key = this.eraseAim ? JSON.stringify(this.eraseAim) + this.app.structures.geometry.uuid : "";
+      if (key && key === this.eraseKey) return;
+      this.eraseKey = key;
+      return setG(this.eraseAim ? this.removalGeometry(this.eraseAim) : null, true);
+    }
+    this.eraseKey = "";
     if (this.tool === "house" && !this.placingSpecial) {
       const d = this.drag;
       let r: ReturnType<Tools["rectFrom"]> | null = null;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
-import { WorldOps } from "../src/world-ops.ts";
+import { WorldOps, type RemoveTarget } from "../src/world-ops.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
 import { villagerHomes, houseLayout, makeHouse, roofTop } from "../src/house-model.ts";
@@ -275,4 +275,54 @@ test("a rope bridge sags with its length but keeps its deck clear of the sea", (
   assert.ok(ropeSag(16, DECK_Y, DECK_Y + 5) > ropeSag(16, DECK_Y, DECK_Y));
   // posts already at the waterline leave nothing to give
   assert.equal(ropeSag(10, WATER_Y, WATER_Y), 0);
+});
+
+test("removalOf names exactly what each removal takes, without changing the world", () => {
+  const setup = () => {
+    const { world, ops } = blank();
+    const node = (id: string, x: number, z: number, pad = 0) => world.nodes.set(id, { id, x, z, y: 8.2, pad });
+    const edge = (id: string, a: string, b: string) => world.edges.set(id, { id, a, b, width: 1.1, style: "deck", rail: false });
+    node("a", 10, 10); node("b", 14, 10); node("c", 18, 10); node("d", 18, 14); edge("ab", "a", "b"); edge("bc", "b", "c"); edge("cd", "c", "d");
+    node("p", 30, 10, 1.2); node("q", 34, 10); edge("pq", "p", "q");
+    world.houses.set("h", makeHouse("h", 0.3, [newVolume(20, 20, 23, 23), newVolume(23, 20, 25, 22)]));
+    world.props.set("crate", { id: "crate", type: "crates", x: 5, z: 5, rot: 0, seed: 0.1 });
+    return { world, ops };
+  };
+  const ids = (world: World) => ({ nodes: [...world.nodes.keys()], edges: [...world.edges.keys()], props: [...world.props.keys()], parts: [...world.houses.values()].flatMap(h => h.volumes.map(v => `${h.id}:${v.x0},${v.z0}`)) });
+  const gone = (before: string[], after: string[]) => before.filter(id => !after.includes(id)).sort();
+  const cases: [RemoveTarget, (ops: WorldOps) => unknown][] = [
+    [{ kind: "node", id: "a" }, ops => ops.removePost("a")],
+    [{ kind: "node", id: "c" }, ops => ops.removePost("c")],          // a corner is bridged: one stretch goes, the other is re-laid
+    [{ kind: "node", id: "d" }, ops => ops.removePost("d")],          // a pier end takes its stretch with it
+    [{ kind: "node", id: "p" }, ops => ops.removePost("p")],          // a platform goes with its walkway and the far post
+    [{ kind: "edge", id: "cd" }, ops => ops.removeEdge("cd")],        // a stretch takes the post it leaves bare
+    [{ kind: "edge", id: "pq" }, ops => ops.removeEdge("pq")],        // …but never a platform
+    [{ kind: "edge", id: "bc" }, ops => ops.removeEdge("bc")],
+    [{ kind: "prop", id: "crate" }, ops => ops.removeProp("crate")],
+  ];
+  for (const [target, remove] of cases) {
+    const { world, ops } = setup(), saved = world.save(), before = ids(world);
+    const r = ops.removalOf(target)!;
+    assert.deepEqual(world.save(), saved, "previewing changes nothing");
+    remove(ops);
+    const after = ids(world), label = JSON.stringify(target);
+    assert.deepEqual([...r.nodes].sort(), gone(before.nodes, after.nodes), `${label} posts`);
+    assert.deepEqual([...r.edges].sort(), gone(before.edges, after.edges), `${label} stretches`);
+    assert.deepEqual([...r.props].sort(), gone(before.props, after.props), `${label} props`);
+    assert.equal(r.house, null);
+  }
+  const { world, ops } = setup();
+  assert.deepEqual(ops.removalOf({ kind: "node", id: "p" })!.nodes.sort(), ["p", "q"]);
+  assert.deepEqual(ops.removalOf({ kind: "edge", id: "pq" })!.nodes, ["q"]);
+  // a mid-run post is bridged: it goes with one stretch, and the other is re-laid across the gap
+  assert.deepEqual(ops.removalOf({ kind: "node", id: "b" }), { house: null, nodes: ["b"], edges: ["bc"], relaid: ["ab"], props: [] });
+  ops.removePost("b");
+  assert.ok(!world.nodes.has("b") && !world.edges.has("bc") && [world.edges.get("ab")!.a, world.edges.get("ab")!.b].sort().join() === "a,c");
+  // a wing goes alone; the main part, or the only part, takes the whole house
+  assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 1 })!.house, { id: "h", vi: 1 });
+  assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 0 })!.house, { id: "h", vi: null });
+  ops.removeHouse("h", 1);
+  assert.equal(world.houses.get("h")!.volumes.length, 1);
+  assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 1 })!.house, { id: "h", vi: null });
+  for (const target of [{ kind: "house", id: "x", vi: 0 }, { kind: "node", id: "x" }, { kind: "edge", id: "x" }, { kind: "prop", id: "x" }] as RemoveTarget[]) assert.equal(ops.removalOf(target), null);
 });

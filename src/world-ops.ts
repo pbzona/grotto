@@ -12,6 +12,13 @@ export type WalkTarget =
   | { kind: "edge"; id: string; t: number }
   | { kind: "new"; x: number; z: number; y: number; pad: number };
 export type EditResult<T> = { ok: true; value: T; change: WorldChange } | { ok: false; why: string };
+/** Something a player can remove: a house or one of its parts, a post, a stretch of walkway or a prop. */
+export type RemoveTarget = { kind: "house"; id: string; vi: number } | { kind: "node" | "edge" | "prop"; id: string };
+/**
+ * The records a removal takes with it. `house.vi` is the one part that goes, or null for the whole
+ * house. `relaid` are stretches that survive but leave where they lie now, to bridge a removed post.
+ */
+export type Removal = { house: { id: string; vi: number | null } | null; nodes: string[]; edges: string[]; relaid: string[]; props: string[] };
 const propChange = (type: PropType): WorldChange => type === "grotto" ? { terrain: true, structures: true } : { structures: true };
 
 /** Three-free editing rules shared by gestures and cove generation. Does not own history or rendering. */
@@ -233,23 +240,57 @@ export class WorldOps {
     return changed;
   }
   /** take a post out of a walkway; a post in the middle of a run is bridged over rather than leaving a gap */
+  /** A mid-run post can go without breaking its walkway: the stretch that takes over, and the posts it will join. */
+  private bridgeOver(id: string) {
+    const w = this.world, es = w.edgesOf(id);
+    if (es.length !== 2 || es[0].style !== es[1].style) return null;
+    const [e1, e2] = es, a = e1.a === id ? e1.b : e1.a, b = e2.a === id ? e2.b : e2.a;
+    const A = w.nodes.get(a), B = w.nodes.get(b);
+    if (!A || !B || a === b || w.edgesOf(a).some(e => e.a === b || e.b === b) || Math.hypot(B.x - A.x, B.z - A.z) > 14) return null;
+    return { keep: e1, drop: e2, a, b };
+  }
   removePost(id: string): WorldChange | null {
     const w = this.world;
     if (!w.nodes.has(id)) return null;
-    const es = w.edgesOf(id);
-    if (es.length === 2 && es[0].style === es[1].style) {
-      const [e1, e2] = es, a = e1.a === id ? e1.b : e1.a, b = e2.a === id ? e2.b : e2.a;
-      const A = w.nodes.get(a), B = w.nodes.get(b);
-      if (A && B && a !== b && !w.edgesOf(a).some(e => e.a === b || e.b === b) && Math.hypot(B.x - A.x, B.z - A.z) <= 14) {
-        w.removeNode(id);
-        w.edges.set(e1.id, { ...e1, a, b });
-        this.easeStairs(new Set([a, b]));
-        this.settleWalks(new Set([a, b]));
-        return { structures: true };
-      }
+    const bridge = this.bridgeOver(id);
+    if (bridge) {
+      w.removeNode(id);
+      w.edges.set(bridge.keep.id, { ...bridge.keep, a: bridge.a, b: bridge.b });
+      this.easeStairs(new Set([bridge.a, bridge.b]));
+      this.settleWalks(new Set([bridge.a, bridge.b]));
+      return { structures: true };
     }
     w.removeNode(id); w.pruneNodes();
     return { structures: true };
+  }
+  /**
+   * What removing `target` would take, without changing the world: the same rules as `removeHouse`,
+   * `removePost`, `removeEdge` and `removeProp`, so a preview can show exactly what a click will do.
+   */
+  removalOf(target: RemoveTarget): Removal | null {
+    const w = this.world, out: Removal = { house: null, nodes: [], edges: [], relaid: [], props: [] };
+    // posts left with no walkway go too, unless they carry a platform
+    const orphaned = (gone: WalkEdge[], except?: string) => {
+      const ids = new Set(gone.map(e => e.id)), ends = new Set(gone.flatMap(e => [e.a, e.b]));
+      return [...ends].filter(n => n !== except && (w.nodes.get(n)?.pad ?? 1) <= 0 && w.edgesOf(n).every(e => ids.has(e.id)));
+    };
+    if (target.kind === "house") {
+      const h = w.houses.get(target.id); if (!h) return null;
+      out.house = { id: h.id, vi: target.vi > 0 && h.volumes.length > 1 ? target.vi : null };
+    } else if (target.kind === "node") {
+      if (!w.nodes.has(target.id)) return null;
+      out.nodes.push(target.id);
+      const bridge = this.bridgeOver(target.id);
+      if (bridge) { out.edges.push(bridge.drop.id); out.relaid.push(bridge.keep.id); }
+      else { const es = w.edgesOf(target.id); out.edges.push(...es.map(e => e.id)); out.nodes.push(...orphaned(es, target.id)); }
+    } else if (target.kind === "edge") {
+      const e = w.edges.get(target.id); if (!e) return null;
+      out.edges.push(e.id); out.nodes.push(...orphaned([e]));
+    } else {
+      if (!w.props.has(target.id)) return null;
+      out.props.push(target.id);
+    }
+    return out;
   }
 
   /** Update an extension preview. The pointer provides a target; model rules set its grade and inherited style. */
