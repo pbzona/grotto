@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove, newVolume, DECK_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
+import { World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
 import { WorldOps } from "../src/world-ops.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
 import { villagerHomes, houseLayout, makeHouse, roofTop } from "../src/house-model.ts";
 import { doorEnds } from "../src/house-ops.ts";
+import { ropeSag, ROPE_CLEAR } from "../src/walkway-rules.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
 
@@ -254,4 +255,24 @@ test("roofTop clears what each kind of volume builds over its middle", () => {
   assert.ok(Math.abs(top(flat) - (FLOOR_H + 0.2)) < 1e-9);
   assert.ok(Math.abs(top(flat, true) - (FLOOR_H + 1)) < 1e-9);
   assert.equal(top(wide, true), top(wide));
+});
+
+test("a rope bridge sags with its length but keeps its deck clear of the sea", () => {
+  const lowest = (L: number, ay: number, by: number) => {
+    const sag = ropeSag(L, ay, by); let y = Infinity;
+    for (let i = 0; i <= 200; i++) { const t = i / 200; y = Math.min(y, ay + (by - ay) * t - Math.sin(Math.PI * t) * sag); }
+    return y;
+  };
+  // short spans and high ones hang as they always did
+  assert.ok(Math.abs(ropeSag(5, DECK_Y, DECK_Y) - 0.35) < 1e-9);
+  assert.ok(Math.abs(ropeSag(20, 6, 7) - 0.9) < 1e-9);
+  // long spans at dock height are held up, level or climbing
+  for (const [L, ay, by] of [[12, DECK_Y, DECK_Y], [16, DECK_Y, DECK_Y], [30, DECK_Y, DECK_Y], [14, DECK_Y, DECK_Y + 0.6], [16, DECK_Y + 5, DECK_Y]]) {
+    assert.ok(ropeSag(L, ay, by) > 0.3, `still sags at ${L}`);
+    assert.ok(lowest(L, ay, by) >= WATER_Y + ROPE_CLEAR - 0.01, `${L} long from ${ay} to ${by} dips to ${lowest(L, ay, by)}`);
+  }
+  // a climbing span may hang lower than a level one from its low post
+  assert.ok(ropeSag(16, DECK_Y, DECK_Y + 5) > ropeSag(16, DECK_Y, DECK_Y));
+  // posts already at the waterline leave nothing to give
+  assert.equal(ropeSag(10, WATER_Y, WATER_Y), 0);
 });

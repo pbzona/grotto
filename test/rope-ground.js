@@ -37,5 +37,19 @@
   w.edges.set('second', { id: 'second', a: mid.id, b: b.id, width: 0.9, style: 'rope', rail: false });
   const junction = vertices();
   if (junction.some(([x, , z, mat, red]) => Math.abs(x - 16) < 0.25 && Math.abs(z - 20) < 0.25 && mat === M.plank && red > 0.2)) throw new Error('ground-level rope junction still has a buried landing');
-  return 'PASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing';
+  // a long span at dock height over open water: nothing hung between the posts reaches the sea
+  const { WATER_Y, DECK_Y } = await import('/src/world.ts');
+  w.heights.fill(0); w.nodes.delete(mid.id); w.edges.delete('second'); w.edges.get('bridge').b = b.id;
+  a.x = 6; b.x = 22; a.y = b.y = DECK_Y;
+  const hung = pts => pts.filter(([x, , z, mat, red]) => x > 6.5 && x < 21.5 && (mat === M.cloth || mat === M.plank && red > 0.2));
+  const low = pts => Math.min(...hung(pts).map(p => p[1]));
+  const long = vertices();
+  if (w.height(14, 20) > WATER_Y - 0.5) throw new Error('test seabed is not under water');
+  if (!slats(long).some(([x]) => x > 13 && x < 15)) throw new Error('long rope span lost its slats over water');
+  if (low(long) < WATER_Y + 0.15) throw new Error(`long rope span dips to ${low(long).toFixed(2)}, the sea is at ${WATER_Y}`);
+  b.x = 11;
+  if (low(vertices()) > DECK_Y - 0.3) throw new Error('short rope span no longer sags');
+  a.x = 6; b.x = 22; b.y = DECK_Y + 5;
+  if (low(vertices()) < WATER_Y + 0.15) throw new Error('rope span climbing from a dock dips into the sea');
+  return 'PASS long rope span stays clear of the water\nPASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing';
 })()

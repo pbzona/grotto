@@ -1,4 +1,5 @@
 import { DECK_Y, grottoTieAt, grottoDockWalk, isShop, shopEntrance, shopBase, hullDims, HULL_OPTS, propOpt, type World, type WalkNode, type WalkEdge } from "./world.ts";
+import { ropeSag } from "./walkway-rules.ts";
 
 /** The walkable network: walkway nodes and edges, plus any grotto docks they tie on to. */
 export type Paths = Pick<World, "nodes" | "edges"> & Partial<Pick<World, "height">>;
@@ -295,7 +296,7 @@ export class Villagers {
     v.x = a.x + dx * t - uz * lane; v.z = a.z + dz * t + ux * lane;
     v.y = a.y + (b.y - a.y) * t;
     if (e?.style === "rope") {
-      v.y -= Math.sin(Math.PI * t) * Math.min(0.9, 0.06 * L + 0.05);
+      v.y -= Math.sin(Math.PI * t) * ropeSag(L, a.y, b.y);
       if (world.height) v.y = Math.max(v.y, world.height(v.x, v.z) + 0.05);
     }
     v.heading = Math.atan2(ux, uz);

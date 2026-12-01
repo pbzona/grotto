@@ -10,6 +10,7 @@
 //   landing, no lookout:                               nobody comes
 import { World, WATER_Y, DECK_Y, grottoDims, grottoDocks, grottoTieAt, type Prop } from "./world.ts";
 import { seaRoute } from "./voyages.ts";
+import { ropeSag } from "./walkway-rules.ts";
 import { route, edgeBetween, walkGraph, type Home, type Paths } from "./villagers.ts";
 
 type Pt = [number, number];
@@ -208,7 +209,7 @@ function walkAt(plan: RunPlan, s: number, lane: number) {
   const ux = (g.bx - g.ax) / (g.L || 1), uz = (g.bz - g.az) / (g.L || 1), off = lane * Math.min(1, Math.sin(Math.PI * t) * 3);
   const x = g.ax + (g.bx - g.ax) * t - uz * off, z = g.az + (g.bz - g.az) * t + ux * off;
   let y = g.ay + (g.by - g.ay) * t;
-  if (g.rope) y = Math.max(y - Math.sin(Math.PI * t) * Math.min(0.9, 0.06 * g.L + 0.05), plan.ground(x, z) + 0.05);
+  if (g.rope) y = Math.max(y - Math.sin(Math.PI * t) * ropeSag(g.L, g.ay, g.by), plan.ground(x, z) + 0.05);
   return { x, y, z, ux, uz };
 }
 

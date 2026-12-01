@@ -9,7 +9,7 @@ import { doorOf, type Light } from "./houses.ts";
  * water get bollards, a ladder and often a lantern.
  */
 
-import { WALK_W, isStairs } from "./walkway-rules.ts";
+import { WALK_W, isStairs, ropeSag } from "./walkway-rules.ts";
 export { WALK_W, defaultDeckY, slopeOf, isStairs, MAX_STAIR, clampStair } from "./walkway-rules.ts";
 const DECK = "#a58461", TAR = "#4c3b2e";
 export interface WalkBuild { lights: Light[]; foam: { x: number; z: number; r: number }[] }
@@ -180,7 +180,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   const r0 = hsh(e.id.length * 7.1 + A.x * 3.3 + B.z * 1.7);
 
   if (e.style === "rope") {
-    const sag = Math.min(0.9, 0.06 * L + 0.05);
+    const sag = ropeSag(L, A.y, B.y);
     const deckY = (d: number) => yAt(d) - Math.sin(Math.PI * (d - s0) / (s1 - s0)) * sag;
     const ground = (d: number, off: number) => {
       const p = P(d, off, 0);
