@@ -294,7 +294,8 @@ export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Textur
   const handle = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   handle.colorNode = attribute("color", "vec3");
   const handleHot = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  handleHot.colorNode = mix(attribute("color", "vec3"), vec3(1, 1, 1), 0.3);
+  // Brighten the painted face without washing out the dark glyph and rim.
+  handleHot.colorNode = attribute("color", "vec3").mul(1.25);
   const handleLine = new THREE.LineBasicNodeMaterial({ transparent: true, depthWrite: false });
   handleLine.colorNode = hex("#fff1c9"); handleLine.opacityNode = float(0.85);
   const handleWash = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });

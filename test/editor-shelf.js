@@ -1,0 +1,86 @@
+(() => {
+  const { app, tools, world, renderer, camera, controls } = window.__grotto;
+  const canvas = renderer.domElement, log = [];
+  function assert(name, pass) {
+    if (!pass) throw new Error(name);
+    log.push(`PASS ${name}`);
+  }
+  const toolbar = document.querySelector('#toolbar');
+  const tool = name => toolbar.querySelector(`button[aria-label="${name}"]`).click();
+  const shelf = () => document.querySelector('#panel.shelf');
+  const item = key => shelf()?.querySelector(`button.catalog-item[data-item="${key}"]`);
+  const shown = el => !!el?.checkVisibility({ visibilityProperty: true });
+  function browse(group, key) {
+    const tab = shelf()?.querySelector(`button[data-group="${group}"]`);
+    if (tab) {
+      tab.focus(); tab.click();
+      const current = shelf().querySelector(`button[data-group="${group}"]`);
+      assert(`${group} category is focused and pressed`, document.activeElement === current && current.getAttribute('aria-pressed') === 'true');
+    }
+    assert(`${group} offers ${key}`, shown(item(key)));
+  }
+  function pressed(key) {
+    const buttons = [...shelf().querySelectorAll('button.catalog-item')].filter(shown);
+    return buttons.includes(item(key)) && buttons.every(b => b.getAttribute('aria-pressed') === String(b === item(key)));
+  }
+  function choose(key) {
+    // A keyboard activation starts with focus on the button. A panel rebuild
+    // must not lose it to <body>, even if the button itself is replaced.
+    item(key).focus(); item(key).click();
+    assert(`choosing ${key} retains focus and updates pressed state`, document.activeElement === item(key) && pressed(key));
+  }
+  const screen = point => {
+    const p = point.clone().project(camera), r = canvas.getBoundingClientRect();
+    return [r.left + (p.x + 1) * r.width / 2, r.top + (1 - p.y) * r.height / 2];
+  };
+  const pointer = (type, [clientX, clientY]) => canvas.dispatchEvent(new PointerEvent(type, {
+    clientX, clientY, pointerType: 'mouse', pointerId: 1, button: 0, buttons: type === 'pointerdown' ? 1 : 0, bubbles: true,
+  }));
+
+  tool('Buildings');
+  assert('Buildings opens its catalog shelf', shown(shelf()));
+  browse('Shops', 'bakery'); choose('bakery');
+  assert('shop choice arms bakery placement', tools.placingType === 'bakery');
+  browse('Homes', 'townhouse'); choose('townhouse');
+  assert('home choice arms the townhouse preset', tools.preset === 'townhouse' && !tools.placingSpecial);
+
+  const sr = shelf().getBoundingClientRect(), tr = toolbar.getBoundingClientRect();
+  const fits = r => r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+  assert('shelf and toolbar fit the narrow viewport without overlapping', innerWidth === 390 && fits(sr) && fits(tr) &&
+    (sr.bottom <= tr.top + 1 || tr.bottom <= sr.top + 1 || sr.right <= tr.left + 1 || tr.right <= sr.left + 1));
+
+  // Aim at open water in the fresh starter cove, clear of the pier.
+  const target = camera.position.clone().set(24, world.height(24, 36), 36);
+  controls.target.copy(target); camera.position.copy(target).add({ x: 0, y: 22, z: 12 });
+  controls.update(); camera.updateMatrixWorld();
+  const before = new Set(world.houses.keys()), p = screen(target);
+  assert('shelf leaves the placement target accessible', document.elementFromPoint(...p) === canvas);
+  for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p);
+  app.update(0);
+  const added = [...world.houses.values()].filter(h => !before.has(h.id));
+  assert('canvas click places one two-storey townhouse', added.length === 1 && added[0].volumes[0].floors === 2);
+  assert('successful placement keeps Buildings open with townhouse armed', tools.tool === 'house' && shown(shelf()) && pressed('townhouse'));
+
+  for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p);
+  assert('occupied site leaves the same home armed without adding a house', world.houses.size === before.size + 1 && shown(shelf()) && pressed('townhouse'));
+  window.__grotto.ui.undo();
+  assert('undo removes just the placed home and keeps the shelf open', world.houses.size === before.size && pressed('townhouse'));
+  window.__grotto.ui.redo();
+  assert('redo restores that home without leaving Buildings', world.houses.has(added[0].id) && pressed('townhouse'));
+
+  tool('Props & boats'); browse('Boats', 'rowboat'); choose('rowboat');
+  assert('Props replaces the building catalog and arms rowboat placement', !shown(item('townhouse')) && tools.tool === 'prop' && tools.propType === 'rowboat');
+  tool('Buildings');
+  assert('returning to Buildings restores its chosen home', shown(item('townhouse')) && pressed('townhouse'));
+
+  tool('Select & edit'); tools.select({ kind: 'house', id: added[0].id, vi: 0 });
+  tools.frame();
+  const floors = tools.layer.handles.find(m => m.userData.handle.t === 'floors');
+  assert('selected townhouse exposes a floors handle', !!floors);
+  const resting = screen(floors.position), restingScale = floors.scale.x;
+  pointer('pointermove', resting); tools.frame();
+  assert('floors handle is picked and grows on hover', tools.layer.hot === floors && floors.scale.x > restingScale);
+  const hot = screen(floors.position);
+  assert('hover does not shift the visible floors handle centre', Math.hypot(hot[0] - resting[0], hot[1] - resting[1]) < 0.5);
+  return log.join('\n');
+})()

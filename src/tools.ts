@@ -3,7 +3,7 @@ import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
 import { MeshBuilder } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
-import { roofTop } from "./house-model.ts";
+import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit } from "./walks.ts";
 import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
@@ -60,6 +60,21 @@ export function segments(lo: number, hi: number): [number, number][] {
   return out;
 }
 
+/** Clip a roof triangle to the same world-space interval the lift gesture edits. */
+function clipStrip(face: THREE.Vector3[], axis: "x" | "z", lo: number, hi: number) {
+  const clip = (points: THREE.Vector3[], bound: number, sign: number) => {
+    const out: THREE.Vector3[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[(i + points.length - 1) % points.length], b = points[i];
+      const da = (a[axis] - bound) * sign, db = (b[axis] - bound) * sign;
+      if (da * db < 0) out.push(a.clone().lerp(b, da / (da - db)));
+      if (db >= 0) out.push(b);
+    }
+    return out;
+  };
+  return clip(clip(face, lo, 1), hi, -1);
+}
+
 export class Tools {
   tool: ToolId = "select";
   brush = 2;
@@ -111,6 +126,8 @@ export class Tools {
   /** for tests and the panel: the live handle group */
   get handles() { return this.layer.group; }
   private hoverBox = new THREE.Box3();
+  private handleLabel = document.createElement("span");
+  private labelAnchor = new THREE.Vector3();
   private pointerId = -1;
   private downAt = { x: 0, y: 0 };
   private keys = new Set<string>();
@@ -128,6 +145,10 @@ export class Tools {
     this.foot.renderOrder = 9;
     for (const g of [this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot]) { g.frustumCulled = false; g.visible = false; }
     this.layer = new HandleLayer(m.handle, m.handleHot, m.handleLine, m.handleWash);
+    this.handleLabel.hidden = true;
+    this.handleLabel.setAttribute("role", "tooltip");
+    this.handleLabel.style.cssText = "position:fixed;pointer-events:none;white-space:nowrap;padding:3px 8px;border:1px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink);font:600 13px var(--body);transform:translateY(-50%)";
+    dom.after(this.handleLabel);
     app.d.scene.add(this.ghostX, this.ghostBadX, this.ghost, this.ghostBad, this.foot, this.layer.group);
     dom.addEventListener("pointerdown", e => {
       // Clicking the world takes focus back from any panel control.
@@ -138,7 +159,11 @@ export class Tools {
     dom.addEventListener("pointermove", e => this.move(e));
     dom.addEventListener("pointerup", e => this.up(e));
     dom.addEventListener("pointercancel", () => this.cancelDrag());
-    dom.addEventListener("pointerleave", () => { if (!this.drag) { this.hover = null; this.eraseAim = null; this.eraseStale = false; this.updateGhost(); } });
+    dom.addEventListener("pointerleave", () => {
+      if (this.drag) return;
+      this.clearHandleHover(); this.setReveal(null);
+      this.hover = null; this.eraseAim = null; this.eraseStale = false; this.updateGhost();
+    });
     dom.addEventListener("dblclick", () => { if (this.tool === "walk") this.endChain(); });
     dom.addEventListener("wheel", e => this.wheel(e), { passive: false });
     dom.addEventListener("contextmenu", e => { if (this.tool === "walk" && this.chain) { e.preventDefault(); this.endChain(); } });
@@ -510,6 +535,7 @@ export class Tools {
     return d > MAX_SITE_DROP + 1e-6 && (before === undefined || d > before + 1e-6);
   }
   private commitHouse(a: THREE.Vector3, b: THREE.Vector3, moved: boolean) {
+    this.hover = b.clone();
     const r = this.rectFrom(a, b, moved);
     if (!this.world.footprintFree(r.x0, r.z0, r.x1, r.z1)) { this.toast("Not enough room there"); this.updateGhost(); return; }
     const h = this.previewHouse(r);
@@ -519,8 +545,7 @@ export class Tools {
     if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     this.ghostSeed = Math.random();
     this.app.recordChange(result.change);
-    this.setTool("select");
-    this.select({ kind: "house", id: result.value.id, vi: 0 });
+    this.updateGhost(); this.onChange?.();
   }
   private toggleBay(id: string, point: THREE.Vector3, normal: THREE.Vector3) {
     const h = this.world.houses.get(id); if (!h) return false;
@@ -573,11 +598,19 @@ export class Tools {
     if (JSON.stringify(r) === JSON.stringify(this.reveal)) return;
     this.reveal = r; this.refreshHandles();
   }
+  private clearHandleHover() {
+    this.layer.setHot(null); this.handleLabel.hidden = true; this.dom.style.cursor = "";
+  }
   /** Hover tracking for the select tool: light the handle under the pointer, reveal wing/lift handles for the wall or roof under it. */
   private hoverHandles() {
     const hnd = this.pickHandle();
     this.layer.setHot(hnd);
     this.dom.style.cursor = hnd ? "grab" : "";
+    this.handleLabel.hidden = !hnd;
+    if (hnd) {
+      this.handleLabel.textContent = hnd.userData.label;
+      this.positionHandleLabel(hnd);
+    }
     const s = this.sel;
     if (s?.kind !== "house") return;
     if (hnd) { this.setReveal(this.reveal); return; }
@@ -595,9 +628,18 @@ export class Tools {
     const d = [v.z1 - p.point.z, v.x1 - p.point.x, p.point.z - v.z0, p.point.x - v.x0].map(Math.abs);
     this.setReveal({ side: d.indexOf(Math.min(...d)) });
   }
+  private positionHandleLabel(hnd: THREE.Object3D) {
+    const p = this.labelAnchor.copy(hnd.position).project(this.app.d.camera);
+    const r = this.dom.getBoundingClientRect(), gap = hnd.userData.px * 1.2 + 5;
+    const x = r.left + (p.x + 1) * r.width / 2, y = r.top + (1 - p.y) * r.height / 2;
+    const w = this.handleLabel.offsetWidth, h = this.handleLabel.offsetHeight;
+    this.handleLabel.style.left = `${Math.max(r.left, x + gap + w <= r.right ? x + gap : x - gap - w)}px`;
+    this.handleLabel.style.top = `${Math.max(r.top + h / 2, Math.min(r.bottom - h / 2, y - gap))}px`;
+  }
   frame() {
     const c = this.app.d.camera as THREE.PerspectiveCamera;
     this.layer.frame(c, this.dom.clientHeight || window.innerHeight, this.dom.clientWidth || window.innerWidth);
+    if (this.layer.hot && !this.handleLabel.hidden) this.positionHandleLabel(this.layer.hot);
     if (this.tool !== "erase") return;
     // once a removal has been rebuilt, aim again at whatever is now under the resting pointer
     if (this.eraseStale && !this.app.dirty.structures) { this.eraseStale = false; this.eraseAim = this.aimErase(); this.updateGhost(); }
@@ -607,11 +649,28 @@ export class Tools {
   refreshHandles() {
     const L = this.layer;
     const held = L.held?.userData.handle ? JSON.stringify(L.held.userData.handle) : null;
+    this.clearHandleHover();
     L.clear();
     const s = this.sel;
     if (s) this.buildHandles(s);
     if (held && this.drag) L.held = L.handles.find(m => JSON.stringify(m.userData.handle) === held) ?? null;
     this.frame();
+  }
+  /** Reuse the pitched/curved/flat roof the player sees, including its actual lean and ridge direction. */
+  private roofFaces(owner: string, eave: number) {
+    const mesh = this.app.structures, g = mesh.geometry, index = g.index;
+    const id = mesh.userData.owners?.indexOf(owner) ?? -1, tri = mesh.userData.triOwner;
+    const faces: THREE.Vector3[][] = [];
+    if (id < 0 || !tri || !index) return faces;
+    const pos = g.getAttribute("position"), nrm = g.getAttribute("normal");
+    for (let t = 0; t < tri.length; t++) {
+      if (tri[t] !== id) continue;
+      const i = index.getX(3 * t);
+      if (nrm.getY(i) < 0.1 || pos.getY(i) < eave - 0.22) continue;
+      const n = new THREE.Vector3().fromBufferAttribute(nrm, i);
+      faces.push([i, index.getX(3 * t + 1), index.getX(3 * t + 2)].map(j => new THREE.Vector3().fromBufferAttribute(pos, j).addScaledVector(n, 0.02)));
+    }
+    return faces;
   }
   private buildHandles(s: Selection) {
     const L = this.layer, V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -626,6 +685,17 @@ export class Tools {
       const e = 0.12, x0 = v.x0 - e, x1 = v.x1 + e, z0 = v.z0 - e, z1 = v.z1 + e;
       const ring = (y: number) => [V(x0, y, z0), V(x1, y, z0), V(x1, y, z0), V(x1, y, z1), V(x1, y, z1), V(x0, y, z1), V(x0, y, z1), V(x0, y, z0)];
       L.setLines([...ring(base), ...ring(eave), ...[[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([x, z]) => [V(x, base, z), V(x, eave, z)])]);
+      const wall = (part: Volume, side: number, a?: number, b?: number) => {
+        const S = sideLine(part, side), alongX = side % 2 === 0;
+        const lo = a ?? (alongX ? part.x0 : part.z0), hi = b ?? (alongX ? part.x1 : part.z1);
+        const point = (u: number, y: number) => V(
+          (alongX ? u : S.a[0]) + S.n[0] * 0.05 + (y - base) * lay.lean[0], y,
+          (alongX ? S.a[1] : u) + S.n[1] * 0.05 + (y - base) * lay.lean[1],
+        );
+        const top = base + walledFloors(part) * FLOOR_H;
+        return [point(lo, base), point(hi, base), point(hi, top), point(lo, top)];
+      };
+      const walls = (part: Volume) => [0, 1, 2, 3].map(side => wall(part, side));
       // stretch: one arrow per wall
       const yMid = base + Math.min(v.floors, 2) * FLOOR_H * 0.5;
       for (let side = 0; side < 4; side++) {
@@ -636,7 +706,7 @@ export class Tools {
         const f = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92].find(f => !covers(f).length);
         const [cx, cz] = at(f ?? 0.5, 0.55);
         const y = f !== undefined ? yMid : Math.max(...covers(0.5).map(o => base + o.floors * FLOOR_H)) + 0.5;
-        L.add(V(cx, y, cz), { t: "side", side }, { glyph: "arrow", color: C.stretch, dir: V(S.n[0], 0, S.n[1]) });
+        L.add(V(cx, y, cz), { t: "side", side }, { glyph: "stretch", label: "Stretch wall", wash: () => [wall(v, side)], color: C.stretch, dir: V(S.n[0], 0, S.n[1]) });
       }
       const rv = this.reveal;
       // wing: each stretch of the hovered wall can be pulled out
@@ -648,10 +718,9 @@ export class Tools {
           const ox = along ? c : S.a[0] + S.n[0] * 0.1, oz = along ? S.a[1] + S.n[1] * 0.1 : c;
           if (h.volumes.some((o, oi) => oi !== s.vi && ox > o.x0 && ox < o.x1 && oz > o.z0 && oz < o.z1)) continue;
           const px = along ? c : S.a[0] + S.n[0] * 0.32, pz = along ? S.a[1] + S.n[1] * 0.32 : c;
-          L.add(V(px, yT, pz), { t: "seg", side, a, b }, { glyph: "plus", color: C.wing, px: 9 });
+          L.add(V(px, yT, pz), { t: "seg", side, a, b }, { glyph: "wing", label: "Add wing", wash: () => [wall(v, side, a, b)], color: C.wing, px: 10 });
         }
-        const o = 0.04, [ax, az] = [S.a[0] + S.n[0] * o, S.a[1] + S.n[1] * o], [bx, bz] = [S.b[0] + S.n[0] * o, S.b[1] + S.n[1] * o];
-        L.setWash([[V(ax, base, az), V(bx, base, bz), V(bx, eave, bz), V(ax, eave, az)]]);
+        L.setRevealedWash([wall(v, side)]);
       }
       // lift: each stretch along the ridge can be raised, from the eave nearest the camera
       if (rv && "roof" in rv && (v.kind ?? "room") === "room") {
@@ -659,41 +728,43 @@ export class Tools {
         const lo = alongX ? v.x0 : v.z0, hi = alongX ? v.x1 : v.z1;
         const segs = segments(lo, hi);
         const near = alongX ? (cam.z > (v.z0 + v.z1) / 2 ? v.z1 + 0.3 : v.z0 - 0.3) : (cam.x > (v.x0 + v.x1) / 2 ? v.x1 + 0.3 : v.x0 - 0.3);
+        const roof = this.drag ? [] : this.roofFaces(`h:${s.id}:${s.vi}`, eave);
+        L.setRevealedWash(roof);
         if (segs.length > 1) for (const [a, b] of segs) {
           const c = (a + b) / 2;
-          L.add(alongX ? V(c, eave + 0.25, near) : V(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "updown", color: C.lift, px: 9 });
+          L.add(alongX ? V(c, eave + 0.25, near) : V(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "lift", label: "Lift roof section", wash: () => roof.map(face => clipStrip(face, alongX ? "x" : "z", a, b)), color: C.lift, px: 10 });
         }
       }
       // move and floors sit just over the roof and whatever stands on it
       const top = V((v.x0 + v.x1) / 2, base + roofTop(h, v) + 0.3, (v.z0 + v.z1) / 2);
-      L.add(top, { t: "move" }, { glyph: "move", color: C.move });
-      L.add(top, { t: "floors" }, { glyph: "floors", color: C.height, slot: 1 });
+      L.add(top, { t: "move" }, { glyph: "move", label: "Move building", wash: () => h.volumes.flatMap(walls), color: C.move });
+      L.add(top, { t: "floors" }, { glyph: "floors", label: "Change storeys", wash: () => walls(v), color: C.height, slot: 1 });
     } else if (s.kind === "node") {
       const n = this.world.nodes.get(s.id); if (!n) return;
       const at = V(n.x, n.y + 0.2, n.z);
-      L.add(at, { t: "nodeXZ", id: n.id }, { glyph: "move", color: C.move });
-      L.add(at, { t: "nodeY" }, { glyph: "updown", color: C.height, slot: 1 });
+      L.add(at, { t: "nodeXZ", id: n.id }, { glyph: "move", label: "Move post", color: C.move });
+      L.add(at, { t: "nodeY" }, { glyph: "updown", label: "Change post height", color: C.height, slot: 1 });
       // a dead end can be pulled onward
       const es = this.world.edgesOf(n.id);
       if (es.length === 1) {
         const o = this.world.nodes.get(es[0].a === n.id ? es[0].b : es[0].a);
         if (o) {
           const dx = n.x - o.x, dz = n.z - o.z, l = Math.hypot(dx, dz) || 1;
-          L.add(V(n.x + dx / l * 0.55, n.y + 0.2, n.z + dz / l * 0.55), { t: "extend", id: n.id }, { glyph: "arrow", color: C.stretch, dir: V(dx, 0, dz) });
+          L.add(V(n.x + dx / l * 0.55, n.y + 0.2, n.z + dz / l * 0.55), { t: "extend", id: n.id }, { glyph: "arrow", label: "Extend walkway", color: C.stretch, dir: V(dx, 0, dz) });
         }
       }
     } else if (s.kind === "edge") {
       const e = this.world.edges.get(s.id); if (!e) return;
       for (const id of [e.a, e.b]) {
         const n = this.world.nodes.get(id); if (!n) continue;
-        L.add(V(n.x, n.y + 0.2, n.z), { t: "nodeXZ", id: n.id }, { glyph: "move", color: C.move });
+        L.add(V(n.x, n.y + 0.2, n.z), { t: "nodeXZ", id: n.id }, { glyph: "move", label: "Move post", color: C.move });
       }
     } else if (s.kind === "prop") {
       const p = this.world.props.get(s.id); if (!p) return;
       // in front of the prop, toward the camera, so the prop itself never hides it
       const r = PROP_INFO[p.type].r + 0.2, dx = cam.x - p.x, dz = cam.z - p.z, l = Math.hypot(dx, dz) || 1;
       const x = p.x + dx / l * r, z = p.z + dz / l * r;
-      L.add(V(x, Math.max(this.world.height(x, z), WATER_Y) + 0.25, z), { t: "propXZ", id: p.id }, { glyph: "move", color: C.move });
+      L.add(V(x, Math.max(this.world.height(x, z), WATER_Y) + 0.25, z), { t: "propXZ", id: p.id }, { glyph: "move", label: `Move ${PROP_INFO[p.type].label.toLowerCase()}`, color: C.move });
     }
   }
   refreshHighlight() {
@@ -710,7 +781,7 @@ export class Tools {
     const s = this.sel!;
     this.app.begin(true);
     this.housesChanged = false;
-    this.layer.held = o;
+    this.layer.held = o; this.handleLabel.hidden = true;
     const hd = o.userData.handle as { t: string; id?: string; side?: number; a?: number; b?: number; alongX?: boolean };
     if (hd.t === "nodeXZ") {
       const n = this.world.nodes.get(hd.id!)!; const g = this.surface() ?? new THREE.Vector3(n.x, n.y, n.z);
@@ -1055,6 +1126,7 @@ export class Tools {
   // ---------- props + erase ----------
   private placeProp() {
     const p = this.hover ?? this.placeSpot(); if (!p) return;
+    this.hover = p;
     const type = this.placingType;
     if (isLandmark(type)) {
       const f = this.fitAt(type, p.x, p.z);
@@ -1062,9 +1134,9 @@ export class Tools {
       this.app.begin();
       const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined);
       if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
-      this.propSeed = Math.random(); this.ghostOpts = {};
+      this.propSeed = Math.random(); // keep any explicitly chosen variants for the next site
       this.app.recordChange(result.change);
-      this.onChange?.();
+      this.updateGhost(); this.onChange?.();
       return;
     }
     // check the spot it will be saved at, which is the one the ghost shows
@@ -1075,6 +1147,7 @@ export class Tools {
     this.app.addProp(type, x, z, this.propRot, this.propSeed);
     this.propSeed = Math.random();
     this.app.changed({ structures: true });
+    this.updateGhost();
   }
   /** Is a walkway within r of this point (edges as capsules, landings as discs)? */
   private nearWalk(x: number, z: number, r: number) {

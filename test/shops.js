@@ -26,7 +26,11 @@
     for (const type of ['pointermove', 'pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(type, { clientX, clientY, button: 0, buttons: 1, pointerId: 29, bubbles: true }));
   };
   t.setTool('house');
-  ok('building panel has homes, shops, and landmarks', ['Cottage', 'Market', 'Boatyard', 'Bakery', 'Hull tavern', 'Lighthouse'].every(name => [...document.querySelectorAll('#panel button')].some(b => b.textContent === name)));
+  const browse = name => document.querySelector(`#panel button[data-group="${name}"]`).click();
+  const offers = (...keys) => keys.every(key => document.querySelector(`#panel button[data-item="${key}"]`));
+  ok('Homes offers cottages', offers('cottage'));
+  browse('Shops'); ok('Shops offers the market, boatyard and bakery', offers('market', 'boatyard', 'bakery'));
+  browse('Landmarks'); ok('Buildings offers both landmarks', offers('hull', 'lighthouse'));
   t.buildingChoice = 'market'; t.shopHeading = null; t.hover = { x: 10, z: 9 };
   const first = t.fitAt('market', 10, 9); t.rotate(); const turned = t.fitAt('market', 10, 9);
   ok('R turns a market entrance', first.ok && turned.ok && Math.abs(Math.cos(turned.rot - first.rot)) < 0.01);
@@ -35,13 +39,16 @@
   ok('bakery can sit near the village', t.fitAt('bakery', 16, 18).ok);
   let placedMarketId;
   for (const [type, x, z] of [['market', 15, 8], ['boatyard', 14, 20], ['bakery', 31, 8.5]]) {
-    t.buildingChoice = type; t.propSeed = 0.36; t.ghostOpts = {}; t.propRot = 0; t.shopHeading = null;
+    t.buildingChoice = type; t.propSeed = 0.36; t.ghostOpts = type === 'market' ? { vendor: 'flower' } : {}; t.propRot = 0; t.shopHeading = null;
     const fit = t.fitAt(type, x, z), before = w.props.size;
     click(scr(x, z)); a.update(0);
     const placed = [...w.props.values()].at(-1);
     ok(`${type} placed with Buildings tool`, fit.ok && w.props.size === before + 1 && placed.type === type, fit.ok ? `${placed?.x},${placed?.z}` : fit.why);
     if (fit.ok && placed?.type === type) {
-      if (type === 'market') placedMarketId = placed.id;
+      if (type === 'market') {
+        placedMarketId = placed.id;
+        ok('explicit vendor stays armed for repeat placement', placed.opts?.vendor === 'flower' && t.ghostOpts.vendor === 'flower');
+      }
       ok(`${type} is pickable`, a.structures.userData.owners.includes(`p:${placed.id}`));
       ok(`${type} survives save/load`, (() => { const fresh = structuredClone(w.save()); return fresh.props.some(p => p.id === placed.id && p.type === type); })());
       if (type === 'market') {
@@ -122,8 +129,8 @@
   a.redo(); a.update(0);
   ok('redo restores latest shop', w.props.size === before + 1);
   t.setTool('prop');
-  ok('Props contains grotto but no tavern or lighthouse', [...document.querySelectorAll('#panel button')].some(b => b.textContent === 'Grotto') && ![...document.querySelectorAll('#panel button')].some(b => b.textContent === 'Hull tavern' || b.textContent === 'Lighthouse'));
-  ok('Props has placeable market decorations', ['Fruit', 'Pennant'].every(label => [...document.querySelectorAll('#panel button')].some(b => b.textContent === label)));
+  browse('Places'); ok('Places contains only the sea grotto', offers('grotto') && document.querySelectorAll('#panel [data-item]').length === 1);
+  browse('Market'); ok('Props offers both market decorations', offers('fruitGarland', 'pennant'));
   for (const [type, x, z] of [['fruitGarland', 10, 8], ['pennant', 11, 9]]) {
     const beforeProps = w.props.size;
     t.propType = type; t.propSeed = 0.25; click(scr(x, z)); a.update(0);

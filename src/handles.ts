@@ -2,10 +2,12 @@ import * as THREE from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** What a handle shows in its centre. */
-export type Glyph = "arrow" | "plus" | "updown" | "floors" | "move";
+export type Glyph = "arrow" | "stretch" | "wing" | "lift" | "updown" | "floors" | "move";
 export type HandleOpts = {
   glyph: Glyph;
   color: string;
+  label: string;
+  wash?: () => THREE.Vector3[][];
   /** radius on screen in CSS pixels */
   px?: number;
   /** world direction the arrow glyph points along (kept pointing that way on screen) */
@@ -24,9 +26,11 @@ const tri = (cx: number, cy: number, s: number, ang: number) => {
 function glyphGeo(g: Glyph): THREE.BufferGeometry {
   switch (g) {
     case "arrow": return shapeGeo([[0.5, 0], [-0.2, 0.45], [-0.2, 0.16], [-0.5, 0.16], [-0.5, -0.16], [-0.2, -0.16], [-0.2, -0.45]]);
-    case "plus": return mergeGeometries([rect(-0.13, -0.5, 0.13, 0.5), rect(-0.5, -0.13, 0.5, 0.13)]);
+    case "stretch": return mergeGeometries([rect(-0.09, -0.55, 0.09, 0.55), shapeGeo([[-0.7, 0], [-0.34, 0.29], [-0.34, 0.1], [0.34, 0.1], [0.34, 0.29], [0.7, 0], [0.34, -0.29], [0.34, -0.1], [-0.34, -0.1], [-0.34, -0.29]])]);
+    case "wing": return mergeGeometries([shapeGeo([[-0.64, -0.45], [-0.64, 0.12], [-0.26, 0.47], [0.12, 0.12], [0.12, -0.45]]), rect(0.2, 0, 0.62, 0.15), rect(0.49, -0.25, 0.64, -0.06), rect(0.2, -0.45, 0.62, -0.3)]);
+    case "lift": return mergeGeometries([shapeGeo([[-0.64, -0.47], [-0.24, -0.14], [0.24, -0.14], [0.64, -0.47]]), rect(-0.1, -0.04, 0.1, 0.34), tri(0, 0.34, 0.32, Math.PI / 2)]);
     case "updown": return mergeGeometries([tri(0, 0.26, 0.3, Math.PI / 2), tri(0, -0.26, 0.3, -Math.PI / 2)]);
-    case "floors": return mergeGeometries([rect(-0.45, -0.46, 0.45, -0.24), rect(-0.45, -0.11, 0.45, 0.11), tri(0, 0.36, 0.22, Math.PI / 2)]);
+    case "floors": return mergeGeometries([rect(-0.49, -0.49, 0.49, -0.27), rect(-0.49, -0.11, 0.49, 0.11), rect(-0.49, 0.27, 0.49, 0.49)]);
     case "move": return mergeGeometries([0, 1, 2, 3].map(i => tri(Math.cos(i * Math.PI / 2) * 0.32, Math.sin(i * Math.PI / 2) * 0.32, 0.24, i * Math.PI / 2)).concat(rect(-0.09, -0.09, 0.09, 0.09)));
   }
 }
@@ -60,6 +64,7 @@ export class HandleLayer {
   private cache = new Map<string, THREE.BufferGeometry>();
   private lines: THREE.LineSegments;
   private wash: THREE.Mesh;
+  private revealedWash: THREE.Vector3[][] = [];
   hot: THREE.Object3D | null = null;
   held: THREE.Object3D | null = null;
 
@@ -73,7 +78,7 @@ export class HandleLayer {
 
   clear() {
     this.group.clear(); this.hot = null; this.held = null;
-    this.setLines([]); this.setWash([]);
+    this.setLines([]); this.setRevealedWash([]);
     this.group.add(this.lines, this.wash);
   }
   add(at: THREE.Vector3, data: Record<string, unknown>, o: HandleOpts): THREE.Mesh {
@@ -82,7 +87,7 @@ export class HandleLayer {
     if (!geo) { geo = discGeo(o.glyph, o.color); this.cache.set(key, geo); }
     const m = new THREE.Mesh(geo, this.mat);
     m.position.copy(at); m.renderOrder = 10; m.frustumCulled = false;
-    m.userData = { handle: data, at: at.clone(), px: o.px ?? 12, dir: o.dir?.clone().normalize(), slot: o.slot ?? 0 };
+    m.userData = { handle: data, label: o.label, wash: o.wash, at: at.clone(), px: o.px ?? 12, dir: o.dir?.clone().normalize(), slot: o.slot ?? 0 };
     this.group.add(m);
     return m;
   }
@@ -92,15 +97,25 @@ export class HandleLayer {
     this.lines.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     this.lines.visible = pts.length > 0;
   }
-  /** Soft quads (four corners each) to light up a wall or roof. */
-  setWash(quads: THREE.Vector3[][]) {
+  setRevealedWash(faces: THREE.Vector3[][]) {
+    this.revealedWash = faces;
+    this.setWash(faces);
+  }
+  /** Convex faces on the affected surface; not part of the picking set. */
+  private setWash(faces: THREE.Vector3[][]) {
     this.wash.geometry.dispose();
     const pos: number[] = [];
-    for (const [a, b, c, d] of quads) for (const p of [a, b, c, a, c, d]) pos.push(p.x, p.y, p.z);
+    for (const face of faces) for (let i = 2; i < face.length; i++) {
+      for (const p of [face[0], face[i - 1], face[i]]) pos.push(p.x, p.y, p.z);
+    }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     this.wash.geometry = g; this.wash.visible = pos.length > 0;
   }
-  setHot(o: THREE.Object3D | null) { this.hot = o; }
+  setHot(o: THREE.Object3D | null) {
+    if (this.hot === o) return;
+    this.hot = o;
+    this.setWash(o ? o.userData.wash?.() ?? [] : this.revealedWash);
+  }
 
   /** Face the camera, hold screen size, point arrows. Call every frame. */
   frame(camera: THREE.PerspectiveCamera, viewH: number, viewW: number) {
@@ -111,10 +126,11 @@ export class HandleLayer {
       const lit = m === this.held || (m === this.hot && !this.held);
       (m as THREE.Mesh).material = lit ? this.hotMat : this.mat;
       const dist = Math.max(0.5, camera.position.distanceTo(u.at));
-      const r = u.px * k * dist * (lit ? 1.25 : 1);
+      // Only the face swells. Neither its stack slot nor its depth moves under the pointer.
+      const r = u.px * k * dist;
       m.position.copy(u.at).addScaledVector(_up, u.slot * r * 2.4);
       m.quaternion.copy(camera.quaternion);
-      m.scale.setScalar(r);
+      m.scale.set(r * (lit ? 1.2 : 1), r * (lit ? 1.2 : 1), r);
       if (u.dir) {
         _a.copy(m.position).project(camera); _b.copy(m.position).add(_v.copy(u.dir)).project(camera);
         m.rotateZ(Math.atan2((_b.y - _a.y) * viewH, (_b.x - _a.x) * viewW));

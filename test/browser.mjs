@@ -23,11 +23,17 @@ try {
   }
   if (!ready) throw new Error('Vite startup timed out');
   for (const mode of ['webgl', 'auto']) {
-    for (const file of process.argv[2] ? [process.argv[2]] : ['sweep.js', 'features.js', 'landmarks.js', 'shops.js', 'drag-plane.js', 'regressions.js', 'coves.js', 'trees.js', 'rope-ground.js']) {
+    for (const file of process.argv[2] ? [process.argv[2]] : ['sweep.js', 'features.js', 'landmarks.js', 'shops.js', 'drag-plane.js', 'regressions.js', 'coves.js', 'trees.js', 'rope-ground.js', 'editor-shelf.js']) {
       browser(['open', `${origin}/?test&fresh${mode === 'webgl' ? '&webgl' : ''}`]);
       browser(['wait', '--fn', '!!window.__grotto']);
       const backend = evaluate('window.__grotto.renderer.backend.constructor.name');
+      const viewport = file === 'editor-shelf.js' ? evaluate('[innerWidth, innerHeight]') : null;
+      if (viewport) {
+        browser(['set', 'viewport', '390', '844']);
+        browser(['wait', '--fn', 'innerWidth === 390 && innerHeight === 844']);
+      }
       const result = evaluate(readFileSync(new URL(file, import.meta.url), 'utf8'));
+      if (viewport) browser(['set', 'viewport', ...viewport.map(String)]);
       console.log(`${mode} (${backend}) ${file}\n${result}`);
       if (typeof result !== 'string' || /(^|\n)FAIL\b/.test(result) || !result.includes('PASS ')) throw new Error(`${file} failed`);
       const rendered = evaluate('(async () => { const image = await window.__grotto.snap(); return image.startsWith("data:image/png") && image.length > 1000; })()');

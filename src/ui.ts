@@ -1,3 +1,4 @@
+import { catalogArt } from "./catalog-art.ts";
 import type { Ambience } from "./sound.ts";
 import { SHADING_KEY, type App } from "./app.ts";
 import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
@@ -35,6 +36,16 @@ const TOOLS: { id: ToolId; label: string; tab: string; key: string }[] = [
   { id: "erase", label: "Remove", tab: "Remove", key: "7" },
 ];
 
+type CatalogGroup = { name: string; items: [string, string][] };
+const BUILDINGS: CatalogGroup[] = [
+  { name: "Homes", items: Object.entries(HOUSE_PRESETS).map(([id, p]) => [id, p.label]) },
+  { name: "Shops", items: [["market", "Market"], ["boatyard", "Boatyard"], ["bakery", "Bakery"]] },
+  { name: "Landmarks", items: [["hull", "Hull tavern"], ["lighthouse", "Lighthouse"]] },
+];
+const propGroup = (name: string, ids: PropType[]): CatalogGroup => ({ name, items: ids.map(id => [id, PROP_INFO[id].label]) });
+const PROPS = [propGroup("Green", ["palm", "bougainvillea", "scrub", "rock"]), propGroup("Dock", ["barrels", "crates", "lantern", "nets", "laundry", "crane"]),
+  propGroup("Boats", ["rowboat", "sloop"]), propGroup("Market", ["fruitGarland", "pennant"]), propGroup("Places", ["grotto"])];
+
 /** A few words for the hour, shown under the clock. */
 function partOfDay(h: number) {
   h = ((h % 24) + 24) % 24;
@@ -63,16 +74,31 @@ export function injectStyles() {
   #brand h1 { margin: 0; font: 400 28px/1 var(--display); letter-spacing: .01em; display: flex; align-items: center; gap: 8px; }
   #brand h1 svg { width: 20px; height: 20px; color: var(--acc); }
   #brand span { display: block; margin-top: 2px; font: 14px/1.1 var(--sc); color: var(--dim); letter-spacing: .03em; }
-  #toolbar { left: 16px; top: 50%; transform: translateY(-50%); padding: 7px 0; display: flex; flex-direction: column; gap: 1px; }
+  #workbench { bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; margin: auto; width: min(476px, calc(100% - 16px)); display: flex; flex-direction: column-reverse; }
+  #toolbar { display: flex; padding: 3px 6px; gap: 1px; }
+  #workbench:has(.shelf) #toolbar { border-radius: 0 0 3px 3px; }
+  #panel.shelf { position: static; width: 100%; max-height: min(42dvh, 340px); padding: 10px 12px; overscroll-behavior: contain; border-radius: 3px 3px 0 0; border-bottom: 0; }
+  .shelf-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding-bottom: 6px; border-bottom: 1px solid var(--hair); }
+  .catalog-groups { display: flex; flex-wrap: wrap; gap: 2px; }
+  .catalog-groups .chip { border: 0; border-bottom: 2px solid transparent; background: transparent; }
+  .catalog-groups .chip.on { border-color: var(--acc); color: var(--ink); }
+  .catalog-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding-top: 7px; }
+  .catalog-item { min-width: 0; padding: 3px 1px; border: 1px solid transparent; border-radius: 2px; display: grid; justify-items: center; align-content: start; background: transparent; color: var(--ink); font: 500 13px/1.1 var(--body); overflow-wrap: anywhere; cursor: pointer; }
+  .catalog-item svg { width: min(100%, 54px); height: 36px; }
+  .catalog-item:hover, .catalog-groups .chip:hover { background: rgba(255,250,235,.75); }
+  .catalog-item[aria-pressed=true] { background: #f8edd5; border-color: var(--acc); box-shadow: inset 0 -2px var(--acc); }
+  .catalog-item:focus-visible, .sw:focus-visible { outline: 2px dashed var(--acc); outline-offset: 0; }
+  #panel.shelf .pa { margin-top: 5px; padding-top: 4px; }
+  #panel.shelf .pr { margin: 4px 0 0; }
   .tb { position: relative; width: 44px; height: 44px; border: 0; border-radius: 2px; background: transparent; color: var(--ink); display: grid; place-items: center; cursor: pointer; padding: 0; }
   .tb svg { width: 22px; height: 22px; }
   .tb:hover { background: rgba(45,34,25,.08); }
   .tb:focus-visible, .chip:focus-visible, .btn:focus-visible, .dial:focus-visible { outline: 2px dashed var(--acc); outline-offset: 1px; }
-  #toolbar .tb { width: 62px; height: 52px; grid-template-rows: 26px 14px; align-content: center; gap: 1px; transition: transform .12s, background .12s; }
+  #toolbar .tb { flex: 1; min-width: 0; height: 52px; grid-template-rows: 26px 14px; align-content: center; gap: 1px; transition: transform .12s, background .12s; }
   #toolbar .tb .n { font: 500 12px/1 var(--small); letter-spacing: .03em; color: var(--dim); }
   #toolbar .tb .k { position: absolute; left: 6px; top: 4px; font: 10px var(--sc); color: var(--dim); opacity: .8; }
   /* the active tool is a tab pulled out past the edge of the sheet */
-  #toolbar .tb.on { background: var(--acc); color: var(--acc-ink); transform: translateX(10px); box-shadow: 3px 3px 0 rgba(20,14,8,.32); border: 1.5px solid var(--ink); }
+  #toolbar .tb.on { background: var(--acc); color: var(--acc-ink); box-shadow: inset 0 -2px rgba(45,34,25,.3); border: 1.5px solid var(--ink); }
   #toolbar .tb.on .n, #toolbar .tb.on .k { color: var(--acc-ink); }
   #panel { right: 16px; top: 68px; width: 248px; max-height: calc(100vh - 190px); overflow: auto; padding: 11px 14px 13px; }
   #panel .ph { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding-bottom: 5px; border-bottom: 1px solid var(--rule); }
@@ -127,11 +153,11 @@ export function injectStyles() {
   #time .t b { font: 400 22px/1 var(--display); }
   #time .t i { font: italic 14px/1.2 var(--display); color: var(--dim); }
   /* hint: a map cartouche */
-  #hint { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 6px 18px 7px; font: italic 15px var(--display); color: var(--ink); max-width: min(640px, 60vw); text-align: center; border-radius: 14px / 50%; box-shadow: 0 0 0 3px var(--paper) inset, 0 0 0 3.8px var(--hair) inset, 3px 4px 0 rgba(20,14,8,.3); }
+  #hint { left: 50%; top: 20px; transform: translateX(-50%); padding: 6px 18px 7px; font: italic 15px var(--display); color: var(--ink); max-width: min(640px, calc(100vw - 400px)); text-align: center; border-radius: 14px / 50%; box-shadow: 0 0 0 3px var(--paper) inset, 0 0 0 3.8px var(--hair) inset, 3px 4px 0 rgba(20,14,8,.3); }
   #hint kbd { font-style: normal; }
   #hint b { font-weight: 400; }
   /* toast: a harbourmaster's stamp, pressed onto the view */
-  #toast { left: 50%; top: 22px; transform: translate(-50%, 0) rotate(-2deg); padding: 6px 16px 7px; font: 17px var(--sc); letter-spacing: .03em; color: var(--acc); background: rgba(240,229,203,.94); border: 2px solid var(--acc); border-radius: 3px; box-shadow: 0 0 0 3px rgba(240,229,203,.94), 0 0 0 4.5px var(--acc), 4px 6px 0 4px rgba(20,14,8,.22); opacity: 0; pointer-events: none; transition: opacity .35s; }
+  #toast { left: 50%; top: 66px; transform: translate(-50%, 0) rotate(-2deg); padding: 6px 16px 7px; font: 17px var(--sc); letter-spacing: .03em; color: var(--acc); background: rgba(240,229,203,.94); border: 2px solid var(--acc); border-radius: 3px; box-shadow: 0 0 0 3px rgba(240,229,203,.94), 0 0 0 4.5px var(--acc), 4px 6px 0 4px rgba(20,14,8,.22); opacity: 0; pointer-events: none; transition: opacity .35s; }
   #toast.on { opacity: 1; animation: stamp .26s cubic-bezier(.2,.9,.3,1.3); }
   @keyframes stamp { 0% { opacity: 0; transform: translate(-50%, 0) rotate(-6deg) scale(1.5); } 70% { opacity: 1; transform: translate(-50%, 0) rotate(-1.5deg) scale(.97); } 100% { transform: translate(-50%, 0) rotate(-2deg) scale(1); } }
   body.noui .ui:not(#toast) { display: none !important; }
@@ -155,14 +181,17 @@ export function injectStyles() {
   #menu .btn { text-align: left; }
   #menu .mh { font: 400 18px var(--display); padding: 2px 8px 4px; border-bottom: 1px solid var(--rule); margin-bottom: 3px; }
   #menu .sep { height: 0; border-top: 1px dashed var(--rule); margin: 5px 4px; }
+  @media (min-width: 761px) and (max-width: 960px) { #time { bottom: auto; top: 68px; } #panel:not(.shelf) { top: 169px; } }
   @media (max-width: 760px) {
-    #toolbar { top: auto; bottom: 12px; left: 50%; transform: translateX(-50%); flex-direction: row; padding: 0 6px; }
-    #toolbar .tb { width: 46px; }
-    #toolbar .tb.on { transform: translateY(-8px); }
+    #toolbar { padding: 2px; }
+    #toolbar .tb .n { font-size: 11px; }
+    .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .catalog-item { grid-template-columns: auto 1fr; align-items: center; text-align: left; gap: 2px; }
+    .catalog-item svg { width: 36px; }
     #toolbar .tb .k { display: none; }
-    #panel { top: auto; bottom: 84px; right: 8px; left: 8px; width: auto; max-height: 38vh; }
+    #panel:not(.shelf) { top: auto; bottom: 84px; right: 8px; left: 8px; width: auto; max-height: 38vh; }
     #hint { display: none; }
-    #time { bottom: auto; top: 12px; right: 104px; padding: 3px 8px 3px 4px; }
+    #time { bottom: auto; top: 66px; right: 12px; padding: 3px 8px 3px 4px; }
     .dial { width: 44px; height: 44px; }
     #time .t i { display: none; }
     #time .t { min-width: 0; }
@@ -190,7 +219,8 @@ export class UI {
     injectStyles();
     const el = (html: string) => { const d = document.createElement("div"); d.innerHTML = html.trim(); const n = d.firstElementChild as HTMLDivElement; document.body.appendChild(n); return n; };
     el(`<div id="brand" class="ui card"><h1><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z"/><path d="M12 1.5v21M1.5 12h21" stroke-width=".7"/></svg>Grotto</h1><span>a cove village builder</span></div>`);
-    const tb = el(`<div id="toolbar" class="ui card"></div>`);
+    const dock = el(`<div id="workbench" class="ui"></div>`);
+    const tb = document.createElement("div"); tb.id = "toolbar"; tb.className = "card"; dock.appendChild(tb);
     for (const t of TOOLS) {
       const b = document.createElement("button");
       b.className = "tb"; b.setAttribute("aria-label", t.label); b.innerHTML = `${svg(t.id)}<span class="n">${t.tab}</span><span class="k">${t.key}</span>`;
@@ -251,6 +281,7 @@ export class UI {
     mbtn("Toggle 30 / 60 fps cap", () => { app.settings.fps = app.settings.fps === 60 ? 30 : 60; this.toast(`Frame cap: ${app.settings.fps} fps`); });
 
     this.panel = el(`<div id="panel" class="ui card"></div>`);
+    dock.appendChild(this.panel);
     this.hint = el(`<div id="hint" class="ui card"></div>`);
     this.toastEl = el(`<div id="toast" class="ui card"></div>`);
     // ticks every hour, long ones at the quarters of the day
@@ -285,12 +316,12 @@ export class UI {
       <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface</td></tr>
       <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd></td></tr>
       <tr><td>Tools</td><td><kbd>1</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> remove</td></tr>
-      <tr><td>Houses</td><td>Drag out a footprint (or click). Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>ring</b> to move, drag the <b>diamond</b> up/down for floors. Click a wall to cycle window / wall / door.</td></tr>
+      <tr><td>Houses</td><td>Drag out a footprint (or click). Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
       <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
       <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> raise/lower the next post — steep runs become stairs. Rope style makes sagging bridges. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
-      <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. Orange cones set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
-      <tr><td>Wings & height variety</td><td>Small teal arrows along a selected house's walls pull one stretch of wall out into a wing. Orange cones on top lift one stretch a floor higher — the rest becomes a roof terrace with a door onto it (drag down to cut a terrace in instead).</td></tr>
+      <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
+      <tr><td>Wings & height variety</td><td>Hover a wall and pull an annex handle to add a wing. Hover the roof and drag a lift handle to raise one section a floor higher — the rest becomes a roof terrace with a door onto it (drag down to cut a terrace in instead).</td></tr>
       <tr><td>Built into the rock</td><td>Houses on steep ground perch on a sandstone outcrop automatically; pick <b>Rock outcrop</b> in the panel to force it.</td></tr>
       <tr><td>Brush size · rotate</td><td><kbd>[</kbd> <kbd>]</kbd> (or Shift+scroll) · <kbd>R</kbd></td></tr>
       <tr><td>Delete · cancel</td><td><kbd>Del</kbd> / <kbd>Backspace</kbd> · <kbd>Esc</kbd></td></tr>
@@ -404,7 +435,10 @@ export class UI {
 
   // ---------- context panel ----------
   refresh() {
-    for (const [id, b] of this.toolBtns) b.classList.toggle("on", id === this.tools.tool);
+    for (const [id, b] of this.toolBtns) {
+      const active = id === this.tools.tool;
+      b.classList.toggle("on", active); b.setAttribute("aria-pressed", String(active));
+    }
     this.buildPanel();
     this.hint.innerHTML = this.hintText();
   }
@@ -421,7 +455,42 @@ export class UI {
       case "erase": return `click to remove · ${k("Ctrl")}${k("Z")} undo`;
     }
   }
+  private lastCatalogItem = new Map<string, string>();
+
+  private buildCatalog(label: string, groups: CatalogGroup[], current: string, choose: (id: string) => void) {
+    const active = groups.find(group => group.items.some(([id]) => id === current)) ?? groups[0];
+    this.lastCatalogItem.set(active.name, current);
+    const head = document.createElement("div"); head.className = "shelf-head";
+    const title = document.createElement("h2"); title.textContent = label; head.appendChild(title);
+    const tabs = document.createElement("div"); tabs.className = "catalog-groups";
+    tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", `${label} categories`);
+    for (const group of groups) {
+      const b = document.createElement("button"), selected = group === active;
+      b.textContent = group.name; b.dataset.group = group.name; b.dataset.focus = `group:${group.name}`;
+      b.className = `chip${selected ? " on" : ""}`; b.setAttribute("aria-pressed", String(selected));
+      b.onclick = () => { if (!selected) choose(this.lastCatalogItem.get(group.name) ?? group.items[0][0]); };
+      tabs.appendChild(b);
+    }
+    head.appendChild(tabs);
+    const grid = document.createElement("div"); grid.className = "catalog-grid";
+    grid.setAttribute("role", "group"); grid.setAttribute("aria-label", active.name);
+    for (const [id, name] of active.items) {
+      const b = document.createElement("button"); b.className = "catalog-item"; b.dataset.item = id; b.dataset.focus = `item:${id}`;
+      b.setAttribute("aria-pressed", String(id === current)); b.innerHTML = catalogArt(id);
+      const caption = document.createElement("span"); caption.textContent = name; b.appendChild(caption);
+      b.onclick = () => { if (id !== current) choose(id); }; grid.appendChild(b);
+    }
+    this.panel.append(head, grid);
+  }
+
   private buildPanel() {
+    const p = this.panel, shelf = this.tools.tool === "house" || this.tools.tool === "prop";
+    const restore = shelf && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
+    p.classList.toggle("shelf", shelf);
+    this.renderPanel();
+    if (restore) p.querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)?.focus({ preventScroll: true });
+  }
+  private renderPanel() {
     const p = this.panel, t = this.tools, app = this.app;
     p.innerHTML = "";
     const s = t.sel;
@@ -436,9 +505,11 @@ export class UI {
     /** one labelled row; returns the control container */
     const row = (label: string) => { const r = document.createElement("div"); r.className = "pr"; r.innerHTML = `<span class="pl">${label}</span><div class="pc"></div>`; p.appendChild(r); return r.querySelector(".pc") as HTMLDivElement; };
     const chip = (host: HTMLElement, content: string, on: boolean, fn: () => void, tip?: string, cls = "") => {
-      const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip; b.onclick = fn; host.appendChild(b); return b;
+      const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip; b.onclick = fn;
+      if (p.classList.contains("shelf")) b.dataset.focus = `${host.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
+      host.appendChild(b); return b;
     };
-    const seg = (host: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(host, l, v === cur, () => fn(v), tip); };
+    const seg = (host: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(host, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
     const slider = (host: HTMLElement, min: number, max: number, step: number, val: number, fn: (v: number) => void) => {
       const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
       const editing = t.tool === "select" && !!t.sel;
@@ -562,11 +633,8 @@ export class UI {
     }
     switch (t.tool) {
       case "house": {
-        title("Buildings");
         const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.shopHeading = null; t.ghostOpts = {}; this.refresh(); t.updateGhost(); };
-        seg(row("Homes"), Object.entries(HOUSE_PRESETS).map(([k, v]) => [k, v.label] as [string, string]), t.buildingChoice, choose);
-        seg(row("Shops"), [["market", "Market"], ["boatyard", "Boatyard"], ["bakery", "Bakery"]], t.buildingChoice, choose);
-        seg(row("Landmarks"), [["hull", "Hull tavern"], ["lighthouse", "Lighthouse"]], t.buildingChoice, choose);
+        this.buildCatalog("Buildings", BUILDINGS, t.buildingChoice, choose);
         if (t.placingSpecial) {
           const gp = { type: t.placingType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
           variantRows(gp, (key, value) => { t.ghostOpts = { ...t.ghostOpts, [key]: value }; this.refresh(); t.updateGhost(); });
@@ -595,10 +663,7 @@ export class UI {
         break;
       }
       case "prop": {
-        title("Props");
-        const groups: [string, PropType[]][] = [["Green", ["palm", "bougainvillea", "scrub", "rock"]], ["Dock", ["barrels", "crates", "lantern", "nets", "laundry", "crane"]], ["Boats", ["rowboat", "sloop"]], ["Market", ["fruitGarland", "pennant"]], ["Places", ["grotto"]]];
-        const short: Record<string, string> = { bougainvillea: "Blooms", nets: "Nets", fruitGarland: "Fruit", pennant: "Pennant", grotto: "Grotto" };
-        for (const [g, items] of groups) seg(row(g), items.map(i => [i, short[i] ?? PROP_INFO[i].label, PROP_INFO[i].label] as [string, string, string]), t.propType, v => { t.propType = v as PropType; this.refresh(); t.updateGhost(); });
+        this.buildCatalog("Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; this.refresh(); t.updateGhost(); });
         if (t.propType === "hull" || t.propType === "grotto") {
           const gp = { type: t.propType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
           variantRows(gp, (k, v) => { t.ghostOpts = { ...t.ghostOpts, [k]: v }; this.refresh(); t.updateGhost(); });

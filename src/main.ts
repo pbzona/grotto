@@ -256,6 +256,9 @@ async function boot() {
     acc += dt;
     if (acc < 1 / cap - 0.002) return;
     const step = acc; acc = 0;
+    renderStep(step);
+  }
+  function renderStep(step: number) {
     tools.panCamera(step); updateCamera(step);
     app.update(step);
     applySky(app.hour);
@@ -270,6 +273,17 @@ async function boot() {
     pipeline.render();
   }
   if (params.has("test")) {
+    // Read the editor as a player sees it, without serializing the entire saved cove.
+    (window as any).render_game_to_text = () => JSON.stringify({
+      axes: "x east, y up, z south", tool: tools.tool, selection: tools.sel,
+      category: ui.panel.querySelector("[data-group][aria-pressed=true]")?.textContent ?? null,
+      piece: ui.panel.querySelector<HTMLElement>("[data-item][aria-pressed=true]")?.dataset.item ?? null,
+      houses: world.houses.size, props: world.props.size,
+    });
+    (window as any).advanceTime = (ms: number) => {
+      const steps = Math.max(1, Math.round(ms / (1000 / 60)));
+      for (let i = 0; i < steps; i++) renderStep(ms / 1000 / steps);
+    };
     (window as any).__grotto.snap = async (hour?: number) => {
       if (hour !== undefined) app.hour = hour;
       app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(); keepAboveGround(); tools.frame(); applyShading();
