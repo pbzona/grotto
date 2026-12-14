@@ -36,6 +36,8 @@ export type Foundation = "auto" | "stilts" | "keyed" | "rock";
 export interface House {
   id: string; seed: number; palette: number; style: WallStyle; volumes: Volume[];
   foundation: Foundation;
+  /** Floor elevation fixed by snapping beside a cliff path. The underlying bench is derived. */
+  benchY?: number;
   shutters: boolean; boxes: boolean; awning: boolean;
 }
 export const newVolume = (x0: number, z0: number, x1: number, z1: number, floors = 1, roof: RoofType = "gable"): Volume =>
@@ -316,8 +318,10 @@ const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.
 
 // Continuous cuts are applied after terracing; a cell-level cap would flatten the path into steps.
 export const PATH_SHOULDER = 0.27, PATH_FEATHER = 0.4, PATH_CUT_DEPTH = 0.14;
+export const BENCH_MARGIN = 0.22, BENCH_REACH = 0.68;
 const TILE = 2, TILES = Math.ceil(N / TILE);
 const pathTile = (x: number) => Math.max(0, Math.min(TILES - 1, Math.floor(x / TILE)));
+interface BenchCut { x0: number; z0: number; x1: number; z1: number; y: number }
 interface PathCut {
   x: number; z: number; y: number; dx: number; dz: number; dy: number;
   invLengthSq: number; radius: number; start: number; end: number;
@@ -334,7 +338,7 @@ export function pathTrim(w: World, n: WalkNode, width: number, length: number) {
 export class World {
   heights = new Uint8Array(N * N);
   private carveCaps = new Uint8Array(N * N).fill(MAX_LEVEL);
-  private pathTiles: PathCut[][] = [];
+  private pathTiles: (PathCut | BenchCut)[][] = [];
   private pathKey = "";
   pathRevision = 0;
   paint = new Uint8Array(N * N * 4);
@@ -365,7 +369,13 @@ export class World {
 
   private rebuildPathCuts() {
     const paths = [...this.edges.values()].filter(e => e.style === "path");
-    if (!paths.length && !this.pathKey) return;
+    const cuts: (PathCut | BenchCut)[] = [];
+    for (const h of this.houses.values()) {
+      if (h.benchY === undefined) continue;
+      // Snapshot only footprints and elevation: changing a roof or shutter needs no terrain rebuild.
+      for (const { x0, z0, x1, z1 } of h.volumes) cuts.push({ x0, z0, x1, z1, y: h.benchY - PLINTH });
+    }
+    if (!paths.length && !cuts.length && !this.pathKey) return;
     // Gather incident widths and degree once. The render-time pathTrim uses the same inset rule.
     const joints = new Map<string, { half: number; degree: number }>();
     for (const e of paths) {
@@ -375,7 +385,6 @@ export class World {
       const joint = joints.get(id);
       if (joint) { joint.degree++; joint.half = Math.max(joint.half, e.width / 2); }
     }
-    const cuts: PathCut[] = [];
     for (const e of paths) {
       let a = this.nodes.get(e.a), b = this.nodes.get(e.b);
       if (!a || !b) continue;
@@ -401,8 +410,14 @@ export class World {
     for (const cut of cuts) this.indexCut(cut);
   }
 
-  /** Index the swept strip, not its full bounding box, so diagonal paths stay local too. */
-  private indexCut(cut: PathCut) {
+  private indexCut(cut: PathCut | BenchCut) {
+    if ("x0" in cut) {
+      const i0 = pathTile(cut.x0 - BENCH_REACH), i1 = pathTile(cut.x1 + BENCH_REACH);
+      const j0 = pathTile(cut.z0 - BENCH_REACH), j1 = pathTile(cut.z1 + BENCH_REACH);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) (this.pathTiles[j * TILES + i] ??= []).push(cut);
+      return;
+    }
+    // Index the swept strip, not its full bounding box, so diagonal paths stay local too.
     const { x: ax, z: az, dx, dz } = cut, bx = ax + dx, bz = az + dz;
     const r = cut.radius + PATH_FEATHER;
     const i0 = pathTile(Math.min(ax, bx) - r), i1 = pathTile(Math.max(ax, bx) + r);
@@ -439,7 +454,7 @@ export class World {
     const base = Math.floor(L + 1e-6);
     return levelY(base + sstep(0.3, 0.7, L - base));
   }
-  /** Includes grotto carving, but not the paths being sited or adjusted. */
+  /** Includes grotto carving but ignores paths and house benches. */
   uncutHeight(x: number, z: number) { return this.terraceHeight(x, z, false); }
   height(x: number, z: number, baseTerrain = false) {
     if (baseTerrain) return this.terraceHeight(x, z, true);
@@ -452,6 +467,13 @@ export class World {
     if (!cuts) return surface;
     let y = surface;
     for (const c of cuts) {
+      if ("x0" in c) {
+        if (c.y >= y) continue;
+        const d = Math.max(c.x0 - x, x - c.x1, c.z0 - z, z - c.z1);
+        if (d <= BENCH_MARGIN) y = c.y;
+        else if (d < BENCH_REACH) y = Math.min(y, c.y + sstep(BENCH_MARGIN, BENCH_REACH, d) * (surface - c.y));
+        continue;
+      }
       const dx = x - c.x, dz = z - c.z;
       const t = Math.max(0, Math.min(1, (dx * c.dx + dz * c.dz) * c.invLengthSq));
       const grade = Math.max(0, Math.min(1, (t - c.start) / (c.end - c.start)));
@@ -562,6 +584,7 @@ function decodeWorldData(s: RecordData) {
   requireSave(heights.length === N * N && paint.length === N * N * 4 && heights.every(l => l <= MAX_LEVEL));
   const houses = entries<House>(s.houses, h => {
     num(h.seed); integer(h.palette, 0, 7); choice(h.style, ["plaster", "plank", "stone"]); choice(h.foundation, ["auto", "stilts", "keyed", "rock"]);
+    if (h.benchY !== undefined) num(h.benchY, WATER_Y + 0.05, 12);
     bool(h.shutters); bool(h.boxes); bool(h.awning);
     requireSave(Array.isArray(h.volumes) && h.volumes.length > 0 && h.volumes.length <= 128);
     for (const item of h.volumes) {
