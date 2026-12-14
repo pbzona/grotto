@@ -147,7 +147,11 @@ export class App {
   markAll() { this.pendingEffect = null; this.effects.clear(); this.world.rebuildCarving(); this.dirty = { terrain: true, paint: true, structures: true }; this.world.version++; if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.(); }
   recordChange(change: WorldChange) { this.changed(change); }
   changed(d: Partial<App["dirty"]>) {
-    if (d.terrain || d.structures) this.world.rebuildCarving();
+    if (d.terrain || d.structures) {
+      this.world.rebuildCarving();
+      // A split, join or removal can reshape an adjacent shelf even when it only changed the graph.
+      if (this.world.pathRevision !== this.renderedPaths) this.dirty.terrain = true;
+    }
     for (const key of ["terrain", "paint", "structures"] as const) if (d[key]) this.dirty[key] = true;
     if (d.terrain || d.paint) this.dirty.structures = true;
     this.world.version++; if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.();
@@ -156,12 +160,13 @@ export class App {
   rebuildAll() { this.dirty = { terrain: true, paint: true, structures: true }; this.rebuild(); }
   rebuild() {
     const { terrain } = this.d;
-    if (this.dirty.terrain) { terrain.rebuild(); this.terrainVersion++; this.dirty.terrain = false; }
+    if (this.dirty.terrain) { terrain.rebuild(); this.renderedPaths = this.world.pathRevision; this.terrainVersion++; this.dirty.terrain = false; }
     if (this.dirty.paint) { terrain.updatePaint(); this.dirty.paint = false; }
     if (this.dirty.structures) { this.buildStructures(); this.dirty.structures = false; }
   }
 
   /** Terrain edits bump this so cached pieces that sit on the ground rebuild. */
+  private renderedPaths = 0;
   terrainVersion = 0;
   /** Set by the tools while a drag is in progress: the scatter layer waits until it ends. */
   interacting = false;

@@ -49,7 +49,7 @@ export interface WalkNode {
   /** a square landing around the node (half size); 0 = none */
   pad: number;
 }
-export type WalkStyle = "deck" | "rope";
+export type WalkStyle = "deck" | "rope" | "path";
 export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean }
 
 // ---------- props ----------
@@ -314,9 +314,29 @@ function bspline(t: number) {
 }
 const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// Continuous cuts are applied after terracing; a cell-level cap would flatten the path into steps.
+export const PATH_SHOULDER = 0.27, PATH_FEATHER = 0.4, PATH_CUT_DEPTH = 0.14;
+const TILE = 2, TILES = Math.ceil(N / TILE);
+const pathTile = (x: number) => Math.max(0, Math.min(TILES - 1, Math.floor(x / TILE)));
+interface PathCut {
+  x: number; z: number; y: number; dx: number; dz: number; dy: number;
+  invLengthSq: number; radius: number; start: number; end: number;
+}
+
+export function pathInset(n: Pick<WalkNode, "pad">, width: number, length: number, junction: boolean) {
+  return Math.min(length * 0.25, n.pad > 0 ? n.pad * 0.92 : junction ? width * 0.42 : 0);
+}
+/** Level approach shared by the walking surface and the cut beneath it. */
+export function pathTrim(w: World, n: WalkNode, width: number, length: number) {
+  return pathInset(n, width, length, w.edgesOf(n.id).length > 1);
+}
+
 export class World {
   heights = new Uint8Array(N * N);
   private carveCaps = new Uint8Array(N * N).fill(MAX_LEVEL);
+  private pathTiles: PathCut[][] = [];
+  private pathKey = "";
+  pathRevision = 0;
   paint = new Uint8Array(N * N * 4);
   houses = new Map<string, House>();
   nodes = new Map<string, WalkNode>();
@@ -340,6 +360,59 @@ export class World {
         if (this.heights[k] > cap) p.carved.push([i, j, this.heights[k]]);
       }
     }
+    this.rebuildPathCuts();
+  }
+
+  private rebuildPathCuts() {
+    const paths = [...this.edges.values()].filter(e => e.style === "path");
+    if (!paths.length && !this.pathKey) return;
+    // Gather incident widths and degree once. The render-time pathTrim uses the same inset rule.
+    const joints = new Map<string, { half: number; degree: number }>();
+    for (const e of paths) {
+      joints.set(e.a, { half: 0, degree: 0 }); joints.set(e.b, { half: 0, degree: 0 });
+    }
+    for (const e of this.edges.values()) for (const id of [e.a, e.b]) {
+      const joint = joints.get(id);
+      if (joint) { joint.degree++; joint.half = Math.max(joint.half, e.width / 2); }
+    }
+    const cuts: PathCut[] = [];
+    for (const e of paths) {
+      let a = this.nodes.get(e.a), b = this.nodes.get(e.b);
+      if (!a || !b) continue;
+      // Canonical direction and order keep equivalent rebuilds (e.g. toggling rails) cheap.
+      if (a.x > b.x || (a.x === b.x && a.z > b.z)) [a, b] = [b, a];
+      const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+      if (!length) continue;
+      const inset = (n: WalkNode) => pathInset(n, e.width, length, joints.get(n.id)!.degree > 1) / length;
+      cuts.push({ x: a.x, z: a.z, y: a.y - PATH_CUT_DEPTH, dx, dz, dy: b.y - a.y, invLengthSq: 1 / (length * length),
+        radius: e.width / 2 + PATH_SHOULDER, start: inset(a), end: 1 - inset(b) });
+    }
+    // Level end disks keep the uphill side of a landing clear, including square pad corners.
+    for (const [id, { half }] of joints) {
+      const n = this.nodes.get(id);
+      if (n) cuts.push({ x: n.x, z: n.z, y: n.y - PATH_CUT_DEPTH, dx: 0, dz: 0, dy: 0, invLengthSq: 0,
+        radius: Math.max(half, n.pad * Math.SQRT2) + PATH_SHOULDER, start: 0, end: 1 });
+    }
+    const key = cuts.map(c => JSON.stringify(c)).sort().join(";");
+    if (this.pathKey === key) return;
+    this.pathKey = key;
+    this.pathRevision++;
+    this.pathTiles = [];
+    for (const cut of cuts) this.indexCut(cut);
+  }
+
+  /** Index the swept strip, not its full bounding box, so diagonal paths stay local too. */
+  private indexCut(cut: PathCut) {
+    const { x: ax, z: az, dx, dz } = cut, bx = ax + dx, bz = az + dz;
+    const r = cut.radius + PATH_FEATHER;
+    const i0 = pathTile(Math.min(ax, bx) - r), i1 = pathTile(Math.max(ax, bx) + r);
+    const j0 = pathTile(Math.min(az, bz) - r), j1 = pathTile(Math.max(az, bz) + r);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = (i + 0.5) * TILE - ax, z = (j + 0.5) * TILE - az;
+      const t = Math.max(0, Math.min(1, (x * dx + z * dz) * cut.invLengthSq));
+      if (Math.hypot(x - t * dx, z - t * dz) > r + TILE * Math.SQRT1_2) continue;
+      (this.pathTiles[j * TILES + i] ??= []).push(cut);
+    }
   }
   setLevel(x: number, z: number, l: number) {
     if (x < 0 || z < 0 || x >= N || z >= N) return;
@@ -361,10 +434,37 @@ export class World {
     return L;
   }
   /** Continuous surface: flat terraces joined by steep risers, so cliffs read as stepped sandstone strata. */
-  height(x: number, z: number, baseTerrain = false) {
+  private terraceHeight(x: number, z: number, baseTerrain: boolean) {
     const L = this.field(x, z, baseTerrain);
     const base = Math.floor(L + 1e-6);
     return levelY(base + sstep(0.3, 0.7, L - base));
+  }
+  /** Includes grotto carving, but not the paths being sited or adjusted. */
+  uncutHeight(x: number, z: number) { return this.terraceHeight(x, z, false); }
+  height(x: number, z: number, baseTerrain = false) {
+    if (baseTerrain) return this.terraceHeight(x, z, true);
+    return this.applyPathCuts(x, z, this.uncutHeight(x, z));
+  }
+  /** Also used on the restored cliff above a grotto. Each cut can only lower the original surface. */
+  applyPathCuts(x: number, z: number, surface: number) {
+    if (!this.pathTiles.length) return surface;
+    const cuts = this.pathTiles[pathTile(z) * TILES + pathTile(x)];
+    if (!cuts) return surface;
+    let y = surface;
+    for (const c of cuts) {
+      const dx = x - c.x, dz = z - c.z;
+      const t = Math.max(0, Math.min(1, (dx * c.dx + dz * c.dz) * c.invLengthSq));
+      const grade = Math.max(0, Math.min(1, (t - c.start) / (c.end - c.start)));
+      const cap = c.y + grade * c.dy;
+      if (cap >= y) continue;
+      const u = dx - t * c.dx, v = dz - t * c.dz, d2 = u * u + v * v;
+      if (d2 <= c.radius * c.radius) y = cap;
+      else if (d2 < (c.radius + PATH_FEATHER) ** 2) {
+        const fade = sstep(c.radius, c.radius + PATH_FEATHER, Math.sqrt(d2));
+        y = Math.min(y, cap + fade * (surface - cap));
+      }
+    }
+    return y;
   }
   isWater(x: number, z: number) { return this.height(x, z) < WATER_Y - 0.02; }
 
@@ -410,7 +510,7 @@ export class World {
 
   clear() {
     this.houses.clear(); this.nodes.clear(); this.edges.clear(); this.props.clear();
-    this.carveCaps.fill(MAX_LEVEL); this.paint.fill(0); this.version++;
+    this.carveCaps.fill(MAX_LEVEL); this.rebuildPathCuts(); this.paint.fill(0); this.version++;
   }
 
   // ---------- serialisation ----------
@@ -478,7 +578,7 @@ function decodeWorldData(s: RecordData) {
   const nodes = entries<WalkNode>(s.nodes, n => { num(n.x, -1, N + 1); num(n.z, -1, N + 1); num(n.y, -3, 20); num(n.pad, 0, 5); });
   const edges = entries<WalkEdge>(s.edges, e => {
     text(e.a); text(e.b); requireSave(e.a !== e.b && nodes.has(e.a) && nodes.has(e.b));
-    num(e.width, 0.1, 5); choice(e.style, ["deck", "rope"]); bool(e.rail);
+    num(e.width, 0.1, 5); choice(e.style, ["deck", "rope", "path"]); bool(e.rail);
   });
   const props = entries<Prop>(s.props, p => {
     choice(p.type, ["palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry", "rowboat", "sloop", "hull", "grotto", "lighthouse", "crane", "market", "boatyard", "bakery", "fruitGarland", "pennant"]);

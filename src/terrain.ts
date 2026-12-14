@@ -81,15 +81,16 @@ export class Terrain {
         this.waterData[k0 * 4] = Math.min(255, Math.round(depth / 4 * 255)); this.waterData[k0 * 4 + 3] = 255;
         continue;
       }
-      let y = w.height(x, z);
-      // rocky faces: push steep vertices around with noise so cliffs read as weathered stone
-      const gx = w.height(x + e, z) - w.height(x - e, z), gz = w.height(x, z + e) - w.height(x, z - e);
+      const natural = w.uncutHeight(x, z), surface = w.applyPathCuts(x, z, natural);
+      let y = surface;
+      // Only weather natural cliffs. A new path wall must not introduce jitter into its shelf or neighbours.
+      const gx = w.uncutHeight(x + e, z) - w.uncutHeight(x - e, z), gz = w.uncutHeight(x, z + e) - w.uncutHeight(x, z - e);
       const g = Math.hypot(gx, gz) / (2 * e);
       let px = x, pz = z;
       // only real cliffs get rocky jitter: measure the slope over a wider span so single terrace steps stay crisp
       const E = 0.75;
-      const G = Math.hypot(w.height(x + E, z) - w.height(x - E, z), w.height(x, z + E) - w.height(x, z - E)) / (2 * E);
-      if (g > 0.9 && G > 1.1 && i > 0 && j > 0 && i < GRID - 1 && j < GRID - 1) {
+      const G = Math.hypot(w.uncutHeight(x + E, z) - w.uncutHeight(x - E, z), w.uncutHeight(x, z + E) - w.uncutHeight(x, z - E)) / (2 * E);
+      if (surface === natural && g > 0.9 && G > 1.1 && i > 0 && j > 0 && i < GRID - 1 && j < GRID - 1) {
         const s = Math.min(1, (g - 0.9) / 2.5) * Math.min(1, (G - 1.1) / 1.2);
         const n1 = fbm(x * 1.7 + y * 0.9, z * 1.7 - y * 0.6) - 0.5, n2 = fbm(z * 1.9 + 40, x * 1.9 + y) - 0.5;
         px += n1 * 0.34 * s; pz += n2 * 0.34 * s;
@@ -97,7 +98,7 @@ export class Terrain {
       }
       const k = j * GRID + i;
       arr[k * 3] = px; arr[k * 3 + 1] = y; arr[k * 3 + 2] = pz;
-      const depth = Math.max(0, WATER_Y - w.height(x, z));
+      const depth = Math.max(0, WATER_Y - surface);
       this.waterData[k * 4] = Math.min(255, Math.round(depth / 4 * 255));
       this.waterData[k * 4 + 3] = 255;
     }
@@ -117,7 +118,7 @@ export class Terrain {
       const dx = x - v.x, dz = z - v.z, lx = dx * v.c + dz * v.s, lz = -dx * v.s + dz * v.c, { a, T, D } = v.g;
       if (lz > 1 || lz < -D - 3 || Math.abs(lx) > a + T + 3) continue;
       if (lz > -0.05) { if (Math.abs(lx) < a + 0.5 * T && !kind) kind = 2; continue; }
-      const o = w.height(x, z, true);
+      const o = w.applyPathCuts(x, z, w.height(x, z, true));
       if (o <= y + 1e-3) continue;
       if (lz >= -D - 0.2 && o - WATER_Y < grottoDome(v.g, lx, lz)) { if (kind !== 3) kind = 1; continue; }
       kind = 3; y = Math.max(y, o);
@@ -138,7 +139,8 @@ export class Terrain {
       const dx = x - v.x, dz = z - v.z, lx = dx * v.c + dz * v.s, lz = -dx * v.s + dz * v.c;
       if (lz > 0.5 || lz < -1 || Math.abs(lx) > v.g.a + v.g.T + 1) continue;
       const bz = -0.08, wx = v.x + lx * v.c - bz * v.s, wz = v.z + lx * v.s + bz * v.c;
-      arr[k * 3] = wx; arr[k * 3 + 2] = wz; arr[k * 3 + 1] = Math.max(arr[k * 3 + 1], this.world.height(wx, wz, true));
+      arr[k * 3] = wx; arr[k * 3 + 2] = wz;
+      arr[k * 3 + 1] = this.world.applyPathCuts(wx, wz, Math.max(arr[k * 3 + 1], this.world.height(wx, wz, true)));
       return;
     }
   }
@@ -216,6 +218,7 @@ export class Terrain {
     };
     const wood = new THREE.Color("#815437");
     for (const e of w.edges.values()) {
+      if (e.style === "path") continue;
       const a = w.nodes.get(e.a), b = w.nodes.get(e.b);
       if (!a || !b) continue;
       const dx = b.x - a.x, dz = b.z - a.z;
