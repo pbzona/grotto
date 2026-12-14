@@ -78,6 +78,25 @@ export class WorldOps {
     return { ok: true, value: { node: n, pending }, change: this.walkChange(target.kind === "edge" && this.onPath(n.id)) };
   }
 
+  /** Run the same splits, terrain settling and rejection rules as the click, without
+   * touching live records or history. Only the graph and derived terrain need writable copies. */
+  previewWalk(start: WalkTarget, end: WalkTarget, style: WalkEdge["style"], width: number, rail: boolean) {
+    const w = new World();
+    w.heights.set(this.world.heights);
+    w.houses = this.world.houses;
+    w.nodes = new Map(this.world.nodes);
+    w.edges = new Map(this.world.edges);
+    for (const [id, p] of this.world.props) w.props.set(id, p.type === "grotto" ? { ...p } : p);
+    w.rebuildCarving();
+    const ops = new WorldOps(w);
+    const first = ops.startWalk(start);
+    if (!first.ok) return first;
+    const { node, pending } = first.value;
+    const result = ops.connectWalk(node.id, end, style, width, pending, rail);
+    if (!result.ok) return result;
+    return { ok: true as const, graph: w, start: w.nodes.get(node.id) ?? node, end: result.value };
+  }
+
   /** One attempted connection: resolve, split, settle and reject or publish it as a single model edit. */
   connectWalk(fromId: string, target: WalkTarget, style: WalkEdge["style"], width: number, pending?: WalkNode | null, rail = false): EditResult<WalkNode> {
     const from = this.world.nodes.get(fromId) ?? (pending?.id === fromId ? pending : null);

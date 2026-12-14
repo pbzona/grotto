@@ -97,6 +97,18 @@ export function buildWalks(world: World, mb: MeshBuilder, out: WalkBuild) {
   }
 }
 
+/** Only redraw the stretches and junctions the pending edit would change. */
+export function buildWalkPreview(before: World, next: World, mb: MeshBuilder) {
+  const out: WalkBuild = { lights: [], foam: [] }, affected = new Set<string>();
+  for (const e of next.edges.values()) {
+    const a = next.nodes.get(e.a)!, b = next.nodes.get(e.b)!;
+    if (before.edges.get(e.id) === e && before.nodes.get(e.a) === a && before.nodes.get(e.b) === b) continue;
+    edgeMesh(next, mb, e, a, b, out);
+    affected.add(e.a); affected.add(e.b);
+  }
+  for (const id of affected) nodeMesh(next, mb, next.nodes.get(id)!, out, SEAT);
+}
+
 /**
  * Two decks overlapping at exactly the same height flicker (z-fighting). A post's own decking (platform,
  * landing, corner or door threshold) therefore sits a hair below the boards of the walkways that run onto it

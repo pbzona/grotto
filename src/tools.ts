@@ -1,11 +1,11 @@
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
-import { World, N, snap, pathInset, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
+import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
 import { MeshBuilder, type V3 } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
-import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, walkProfile } from "./walks.ts";
-import { MAX_STAIR, slopeOf, pathProblem, defaultPathY } from "./walkway-rules.ts";
+import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
+import { defaultPathY } from "./walkway-rules.ts";
 import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
@@ -1246,48 +1246,6 @@ export class Tools {
     const on = (this.tool === "terrain" || this.tool === "paint") && h ? 1 : 0;
     U.brush.value.set(h?.x ?? 0, h?.z ?? 0, this.tool === "paint" ? this.brush * 0.8 + 0.4 : this.brush, on);
   }
-  /** Lightweight walking surface, not a provisional graph edit. Follow the same vertical
-   *  profile as the finished mesh, with level treads on stairs and sag on bridges. */
-  private walkSpan(mb: MeshBuilder, a: WalkNode, b: WalkNode, length: number, splitStart: boolean, splitEnd: boolean) {
-    const style = this.walkStyle, width = this.walkWidth;
-    const edge: WalkEdge = { id: "preview", a: a.id, b: b.id, width, style, rail: this.walkRail };
-    const profile = walkProfile(this.world, edge, a, b);
-    const { stairs, steps } = profile;
-    const stone = style === "path", rope = style === "rope";
-    // Unlike the finished mesh, the preview edge is not yet counted in either junction.
-    const inset = (n: WalkNode, split: boolean) => pathInset(n, width, length, split || this.world.edgesOf(n.id).length > 0);
-    const s0 = stone ? inset(a, splitStart) : profile.s0;
-    const s1 = stone ? length - inset(b, splitEnd) : profile.s1;
-    const yAt = stone ? (d: number) => a.y + (b.y - a.y) * Math.max(0, Math.min(1, (d - s0) / (s1 - s0))) : profile.yAt;
-    const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
-    const side: V3 = [-dz, 0, dx];
-    const at = (d: number, y: number, offset = 0): V3 => [a.x + dx * d - dz * offset, y, a.z + dz * d + dx * offset];
-    const count = stairs ? steps : Math.max(1, Math.ceil((s1 - s0) / (stone ? 0.55 : 0.28)));
-    const half = stone ? 0.095 : 0.045;
-    const slab = (start: number, end: number, y0: number, y1: number) => {
-      mb.beam(at(start, y0 - half), at(end, y1 - half), side, width / 2, half);
-    };
-    mb.paint(stone ? [0.94, 0.66, 0.37] : [0.63, 0.4, 0.22], 0);
-    if (s0 > 0.01) slab(0, s0, a.y, a.y);
-    if (length - s1 > 0.01) slab(s1, length, b.y, b.y);
-    for (let i = 0; i < count; i++) {
-      const d0 = s0 + (s1 - s0) * i / count, d1 = s0 + (s1 - s0) * (i + 1) / count;
-      const y = Math.max(yAt(d0), yAt(d1));
-      slab(d0, d1 - Math.min((d1 - d0) * 0.08, 0.014), stairs ? y : yAt(d0), stairs ? y : yAt(d1));
-    }
-    if (!rope && !edge.rail) return;
-    mb.paint([0.88, 0.72, 0.47], 0);
-    const posts = Math.max(1, Math.ceil(length / 1.6));
-    for (const off of [-1, 1]) {
-      const rail: V3[] = [];
-      for (let i = 0; i <= posts * 3; i++) {
-        const d = length * i / (posts * 3), y = yAt(d), p = at(d, y + (rope ? 0.95 : 0.65), off * (width / 2 - 0.05));
-        rail.push(p);
-        if (i % 3 === 0) mb.cyl(p[0], p[2], y - 0.08, p[1] + 0.06, 0.045, 0.045, 5);
-      }
-      mb.tube(rail, 0.032, 4);
-    }
-  }
   updateGhost() {
     this.updateBrush();
     type Foot = { circle: [number, number, number]; y?: number } | { rect: [number, number, number, number]; y?: number } | { poly: [number, number][]; y?: number };
@@ -1358,9 +1316,12 @@ export class Tools {
       const b = point(target, "preview:end");
       const width = this.walkWidth, length = a ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
       const span = a && length >= 0.1;
-      const bad = this.walkStyle === "path"
-        ? span ? !!pathProblem(w, a, b, width) : b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5
-        : !!span && (length > 14 || slopeOf(a, b) > MAX_STAIR + 1e-6);
+      const start: WalkTarget | null = from ?? (this.chainTemp ? { kind: "new", ...this.chainTemp }
+        : this.chain ? { kind: "node", id: this.chain.id } : null);
+      const preview = span && start && length <= 14
+        ? this.app.ops.previewWalk(start, target, this.walkStyle, width, this.walkStyle !== "rope" && this.walkRail) : null;
+      const bad = span ? !preview?.ok : this.walkStyle === "path" &&
+        (b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5);
       mb.paint([1, 1, 1], 0);
       // every quay in view gets a faint outline, so there's an obvious place to tie on
       for (const p of w.props.values()) {
@@ -1372,7 +1333,11 @@ export class Tools {
           mb.tube(sq, target.snap === "quay" && Math.hypot(b.x - t.x, b.z - t.z) < 0.01 ? 0.05 : 0.025, 4);
         }
       }
-      if (span) this.walkSpan(mb, a, b, length, from?.kind === "edge", target.kind === "edge");
+      if (preview?.ok) buildWalkPreview(w, preview.graph, mb);
+      else if (span) {
+        mb.paint([1, 1, 1], 0);
+        mb.beam([a.x, a.y, a.z], [b.x, b.y, b.z], [a.z - b.z, 0, b.x - a.x], width / 2, 0.04);
+      }
       // Mark both walking heights, including a cut below the original terrain.
       mb.paint([1, 1, 1], 0);
       const endpoint = (n: WalkNode) => {
@@ -1381,17 +1346,18 @@ export class Tools {
         const radius = n.pad || width / 2;
         mb.cyl(n.x, n.z, n.y, n.y + 0.065, radius, radius, 12);
       };
-      if (span) endpoint(a);
-      endpoint(b);
+      const tip = preview?.ok ? preview.end : b;
+      if (span) endpoint(preview?.ok ? preview.start : a);
+      endpoint(tip);
       const r = target.snap === "quay" ? QUAY_HALF * 1.2 : target.kind === "node" ? landingRadius(w, b) + 0.3
         : target.snap ? 0.85 : b.pad || width / 2;
       if (target.snap) {
         const ring: V3[] = [];
-        for (let i = 0; i <= 32; i++) { const angle = i / 32 * Math.PI * 2; ring.push([b.x + Math.cos(angle) * (r + 0.16), b.y + 0.1, b.z + Math.sin(angle) * (r + 0.16)]); }
+        for (let i = 0; i <= 32; i++) { const angle = i / 32 * Math.PI * 2; ring.push([b.x + Math.cos(angle) * (r + 0.16), tip.y + 0.1, b.z + Math.sin(angle) * (r + 0.16)]); }
         mb.tube(ring, 0.045, 4);
       }
       this.snapped = !!target.snap;
-      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: b.y + 0.1 });
+      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1 });
     }
     setG(null);
   }

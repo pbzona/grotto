@@ -197,3 +197,22 @@ test("path: extension previews inherit the path, update in place and commit as o
   assert.equal(edits.redo(), true);
   assert.deepEqual(world.save(), after);
 });
+
+
+test("preview settles a deck over a ridge without editing the live graph", () => {
+  const { ops, world, point } = ridge();
+  const before = world.save(), revision = world.pathRevision;
+  const a = { ...point(10, 12), y: 1.7 }, b = { ...point(20, 12), y: 1.7 };
+  const candidate = ops.previewWalk(a, b, "deck", 1.1, true);
+  if (!candidate.ok) assert.fail(candidate.why);
+  assert.ok(candidate.graph.nodes.size > 2, "ridge needs intermediate supports");
+  assert.deepEqual(world.save(), before);
+  assert.equal(world.pathRevision, revision);
+  const { node, pending } = accepted(ops.startWalk(a)).value;
+  accepted(ops.connectWalk(node.id, b, "deck", 1.1, pending, true));
+  const spans = (w: World) => [...w.edges.values()].map(e => {
+    const pos = (id: string) => { const n = w.nodes.get(id)!; return [n.x, n.y, n.z]; };
+    return [pos(e.a), pos(e.b), e.rail];
+  });
+  assert.deepEqual(spans(candidate.graph), spans(world));
+});
