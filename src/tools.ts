@@ -960,7 +960,7 @@ export class Tools {
     const x = dock?.x ?? Math.round(g.x * 4) / 4, z = dock?.z ?? Math.round(g.z * 4) / 4;
     if (Math.hypot(x - from.x, z - from.z) < 0.6) return;
     const result = this.app.ops.previewExtension(from.id, x, z, d.node?.id, dock?.y);
-    if (!result.ok) return;
+    if (!result.ok) { this.toastSoft(result.why); return; }
     d.node = result.value;
     d.changed = true;
     this.app.recordChange(result.change);
@@ -1353,6 +1353,7 @@ export class Tools {
       const bad = span ? !preview?.ok : this.walkStyle === "path" &&
         (b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5);
       mb.paint([1, 1, 1], 0);
+      if (preview && !preview.ok && /tight|between landings/.test(preview.why)) this.toastSoft(preview.why);
       // Show tie points only while the corresponding magnets are active.
       if (!this.bypassSnap) for (const p of w.props.values()) {
         if (p.type !== "grotto") continue;
@@ -1410,7 +1411,7 @@ export class Tools {
     mb.tube(pts.map(([x, z]) => [x, y(x, z), z] as [number, number, number]), 0.035, 4);
     return mb.toGeometry();
   }
-  private softT = 0;
+  private softT = -Infinity;
   /** A quiet reason while hovering a spot a landmark can't use (rate-limited so it doesn't flicker). */
   private toastSoft(msg: string) { const now = performance.now(); if (now - this.softT > 1800) { this.softT = now; this.toast(msg); } }
   /** Can this prop go here? The ghost turns coral when not, and placing is refused with the same reason. */

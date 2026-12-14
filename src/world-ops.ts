@@ -1,3 +1,4 @@
+import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, shopNodeClash, houseRoofReach, grottoTieAt, shopDoorAt, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
@@ -40,6 +41,15 @@ export class WorldOps {
     return { structures: true, terrain: true };
   }
   private onPath(id: string) { return this.world.edgesOf(id).some(e => e.style === "path"); }
+
+  /** Moving a post also changes the angle at every adjacent post. */
+  private postProblem(node: WalkNode) {
+    const candidate: World = Object.create(this.world);
+    candidate.nodes = new Map(this.world.nodes).set(node.id, node);
+    const affected = new Set([node.id]);
+    for (const e of candidate.edgesOf(node.id)) { affected.add(e.a); affected.add(e.b); }
+    return junctionProblem(candidate, affected, this.world);
+  }
 
   /** Check candidate endpoints before publishing a node move, including mixed path/deck junctions. */
   private pathMoveProblem(node: WalkNode) {
@@ -139,6 +149,17 @@ export class WorldOps {
     }
     const fresh = [...this.world.nodes.keys()].filter(id => !known.has(id));
     if (style !== "path") this.mergeInline([fromId, ...fresh].filter(id => id !== next.id));
+    // Settling can insert intermediate posts or change an existing neighbour's slope.
+    const affected = new Set([fromId, next.id]);
+    for (const e of this.world.edges.values()) {
+      if (edgesBefore.get(e.id) !== e || nodesBefore.get(e.a) !== this.world.nodes.get(e.a) || nodesBefore.get(e.b) !== this.world.nodes.get(e.b)) {
+        affected.add(e.a); affected.add(e.b);
+      }
+    }
+    const previous: World = Object.create(this.world);
+    previous.nodes = nodesBefore; previous.edges = edgesBefore;
+    const invalid = junctionProblem(this.world, affected, previous);
+    if (invalid) return reject(invalid);
     for (const p of clearShops) { const reason = landmarkClash(this.world, p); if (reason) return reject(reason); }
     return { ok: true, value: this.world.nodes.get(next.id) ?? next, change: this.structureChange(this.onPath(fromId) || this.onPath(next.id)) };
   }
@@ -302,6 +323,11 @@ export class WorldOps {
     const A = w.nodes.get(a), B = w.nodes.get(b);
     if (!A || !B || a === b || w.edgesOf(a).some(e => e.a === b || e.b === b) || Math.hypot(B.x - A.x, B.z - A.z) > 14) return null;
     if (e1.style === "path" && pathProblem(w, A, B, e1.width)) return null;
+    const candidate: World = Object.create(w);
+    candidate.edges = new Map(w.edges);
+    candidate.edges.delete(e2.id);
+    candidate.edges.set(e1.id, { ...e1, a, b });
+    if (junctionProblem(candidate, [a, b], w)) return null;
     return { keep: e1, drop: e2, a, b };
   }
   removePost(id: string): WorldChange | null {
@@ -369,6 +395,8 @@ export class WorldOps {
     }
     const node = this.addNode(x, z, y);
     this.addEdge(from, node, e?.style ?? "deck", e?.width ?? WALK_W, e?.rail);
+    const invalid = junctionProblem(this.world, [from.id, node.id]);
+    if (invalid) { this.world.removeNode(node.id); return { ok: false, why: invalid }; }
     if ([...this.world.props.values()].some(p => isShop(p.type) && shopNodeClash(this.world, p, node))) {
       this.world.removeNode(node.id);
       return { ok: false, why: "A dock landing is in the way" };
@@ -388,7 +416,7 @@ export class WorldOps {
     this.finishWalkwayEdit(new Set([fromId, endId]));
     const node = this.world.nodes.get(endId);
     const edges = this.world.edgesOf(endId);
-    if (!node || edges.some(e => {
+    if (!node || junctionProblem(this.world, [fromId, endId]) || edges.some(e => {
       const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b);
       return !a || !b || slopeOf(a, b) > MAX_STAIR + 1e-6;
     })) {
@@ -470,6 +498,10 @@ export class WorldOps {
     w.houses.set(house.id, house);
     w.rebuildCarving();
     if (plan && (!dock || !nodeWall(house, dock, houseLayout(w, house).base))) return { ok: false, why: "No doorway at this height" };
+    if (dock && plan?.target.kind === "edge") {
+      const why = junctionProblem(w, [dock.id]);
+      if (why) return { ok: false, why };
+    }
     const terrain = house.benchY !== undefined || dock && w.edgesOf(dock.id).some(e => e.style === "path");
     return { ok: true, value: { world: w, house, dock }, change: terrain ? { terrain: true, structures: true } : { structures: true } };
   }
@@ -513,7 +545,7 @@ export class WorldOps {
     const next = structuredClone(candidate);
     const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];
     const path = moved.some(n => this.onPath(n.id));
-    if (path || next.benchY !== undefined) {
+    if (moved.length || next.benchY !== undefined) {
       // Check the moved door and foundation together, without publishing either first.
       const preview: World = Object.create(this.world);
       preview.houses = new Map(this.world.houses).set(id, next);
@@ -523,6 +555,10 @@ export class WorldOps {
         const why = benchProblem(preview, next);
         if (why) return { ok: false, why };
       }
+      const affected = new Set(moved.map(n => n.id));
+      for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
+      const invalid = junctionProblem(preview, affected, this.world);
+      if (invalid) return { ok: false, why: invalid };
       const ops = new WorldOps(preview);
       for (const n of moved) if (ops.onPath(n.id)) {
         const why = ops.pathMoveProblem(n);
@@ -605,6 +641,8 @@ export class WorldOps {
       const why = this.pathMoveProblem(node);
       if (why) return { ok: false, why };
     }
+    const invalid = this.postProblem(node);
+    if (invalid) return { ok: false, why: invalid };
     this.world.nodes.set(id, node);
     return { ok: true, value: node, change: this.structureChange(path) };
   }
@@ -629,6 +667,8 @@ export class WorldOps {
       const why = this.pathMoveProblem(next);
       if (why) return { ok: false, why };
     }
+    const invalid = this.postProblem(next);
+    if (invalid) return { ok: false, why: invalid };
     this.world.nodes.set(id, next);
     if (!path) this.settleWalks(new Set([id]));
     return { ok: true, value: { node: next, clamped }, change: this.structureChange(path) };
@@ -643,6 +683,12 @@ export class WorldOps {
     const next = { ...edge, ...patch };
     if (next.style === "path") {
       const why = pathProblem(this.world, this.world.nodes.get(next.a)!, this.world.nodes.get(next.b)!, next.width);
+      if (why) return { ok: false, why };
+    }
+    if (next.width !== edge.width || next.style !== edge.style) {
+      const candidate: World = Object.create(this.world);
+      candidate.edges = new Map(this.world.edges).set(id, next);
+      const why = junctionProblem(candidate, [next.a, next.b], this.world);
       if (why) return { ok: false, why };
     }
     this.world.edges.set(id, next);

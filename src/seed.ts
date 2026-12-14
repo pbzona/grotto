@@ -32,7 +32,8 @@ export function seedStarter(app: WorldOps) {
     const pierEast = app.addNode(29.5, 29, DECK_Y);
     app.addEdge(head, pierEast);
     // --- a boardwalk along the waterline and the north terrace houses, with steps (no steeper than MAX_STAIR) up to each door ---
-    const bwW = app.addNode(21.25, 16.25), bwE = app.addNode(28, 16.25);
+    // Share the climb across both legs, leaving a level half-width at each turn.
+    const bwW = app.addNode(21.25, 16.25, 1.85), bwE = app.addNode(28, 16.25, 2.25);
     app.addEdge(bwW, beach); app.addEdge(beach, bwE);
     const hW = H("h", 0.519, [newVolume(19.5, 11, 23, 13.5, 2, "gable"), newVolume(23, 11.5, 24.5, 13.5, 1, "shed")], 1);
     const hE = H("h", 0.638, [newVolume(26.5, 11.5, 29.5, 13.8, 1, "flat")], 5, { awning: true });
