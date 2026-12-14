@@ -67,11 +67,13 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     // sand
     const sand = mix(hex("#e8cf9f"), hex("#dcbb85"), n2).mul(mix(0.94, 1.04, n4));
     const wetSand = hex("#b99a6e");
-    // sandstone strata: bands in world height, wobbled by noise
-    const band = fract(h.mul(0.9).add(n1.mul(1.4)).add(n2.mul(0.25)));
-    const strataA = mix(hex("#e2ab70"), hex("#c98556"), smoothstep(0.35, 0.55, band));
-    const strata = mix(strataA, hex("#edd0a0"), smoothstep(0.8, 0.9, band).mul(0.8))
-      .mul(mix(0.78, 1.06, n4)).mul(mix(0.85, 1, smoothstep(0.1, 0.35, abs(band.sub(0.62)))));
+    // Broad ochre faces interrupt the finer sediment. Pale seams pinch out along a ledge.
+    const seam = n3(vec3(p.x.mul(0.16), h.mul(0.47), p.z.mul(0.16)));
+    const band = fract(h.mul(0.81).add(n1.mul(1.05)).add(n2.mul(0.18)).add(seam.mul(1.5)));
+    const strataA = mix(hex("#e2ab70"), hex("#c98556"), smoothstep(0.28, 0.58, band));
+    const chalk = smoothstep(0.77, 0.94, band).mul(smoothstep(0.29, 0.62, seam));
+    const strata = mix(mix(strataA, hex("#edd0a0"), chalk), hex("#cc905a"), smoothstep(0.55, 0.79, n1).mul(0.65))
+      .mul(mix(0.8, 1.06, n4)).mul(mix(0.7, 1, smoothstep(WATER_Y, WATER_Y + 0.6, h)));
     // seabed
     const seabed = mix(hex("#e3cf9e"), hex("#bfae7c"), n2);
 
@@ -92,13 +94,13 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     col.assign(mix(col, cobble, paint.g));
     col.assign(mix(col, greenery, paint.b));
     // cliffs win on steep ground; a grassy lip on top edges
-    col.assign(mix(col, strata, smoothstep(0.28, 0.5, slope)));
+    col.assign(mix(col, strata, smoothstep(0.15, 0.56, slope.add(n2.sub(0.5).mul(0.28)))));
     // underwater seabed with caustics
     const under = smoothstep(WATER_Y + 0.02, WATER_Y - 0.12, h);
     const depth = clamp(float(WATER_Y).sub(h), 0, 4);
     const ca = mx_worley_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.35)));
     const cb = mx_worley_noise_float(vec3(p.x.mul(1.1).add(4), p.z.mul(1.1), time.mul(0.28).add(2)));
-    const caust = pow(float(1).sub(min(ca, cb)), 6).mul(smoothstep(3.5, 0.2, depth)).mul(float(1).sub(U.night.mul(0.8)));
+    const caust = pow(float(1).sub(min(ca, cb)).clamp(), 4.5).mul(smoothstep(3.5, 0.2, depth)).mul(float(1).sub(U.night.mul(0.8)));
     const sub = mix(seabed, strata, smoothstep(0.35, 0.6, slope)).add(vec3(caust.mul(0.55), caust.mul(0.6), caust.mul(0.5)));
     col.assign(mix(col, sub, under));
     // brush ring
@@ -116,6 +118,7 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
   // ---------------- water ----------------
   const water = new THREE.MeshStandardNodeMaterial({ roughness: 0.12, metalness: 0.0, transparent: true });
   water.depthWrite = false;
+  water.fog = false; // sea haze is already mixed into the horizon below
   const wave = (p: Node, t: Node) => sin(p.x.mul(0.9).add(t.mul(1.1))).mul(0.5)
     .add(sin(p.z.mul(1.3).sub(t.mul(0.8)).add(p.x.mul(0.4))).mul(0.35))
     .add(sin(p.x.mul(2.7).add(p.z.mul(2.1)).add(t.mul(2.2))).mul(0.15));
@@ -215,6 +218,15 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
   const aMat = attribute("mat", "float");
   const aUv = attribute("uv", "vec2");
   const isM = (id: number) => step(abs(aMat.sub(id)), 0.5);
+  // One breeze crosses the merged mesh. Neighbouring cloth vertices move together,
+  // while leaves respond more strongly; the picking mesh stays at rest.
+  building.positionNode = Fn(() => {
+    const p = positionLocal;
+    const gust = sin(time.mul(1.35).sub(p.x.mul(0.72)).add(p.z.mul(0.26)));
+    const flutter = sin(time.mul(3.7).add(p.y.mul(5)).sub(p.x.mul(1.4)));
+    const bend = gust.add(flutter.mul(0.33)).mul(isM(10).mul(0.035).add(isM(8).mul(0.014)));
+    return p.add(vec3(bend, bend.mul(0.22), bend.mul(-0.33)));
+  })();
   // the patterns that have relief as well as colour: plank gaps, barrel-tile ridges and courses, mortar joints
   const plankRow = aUv.y.div(0.21), tileCourse = fract(aUv.y.div(0.3));
   const plankGap = smoothstep(0.0, 0.07, fract(plankRow)).mul(smoothstep(1.0, 0.93, fract(plankRow)));
@@ -226,17 +238,19 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     const uv = aUv;
     const n4 = n3(p.mul(4.5)), n1 = n3(p.mul(0.9).add(11));
     // 1 plaster: mottled, weathered darker toward the ground
-    const plaster = base.mul(mix(0.9, 1.05, n1)).mul(mix(0.93, 1.03, n4));
+    const plaster = mix(base, hex("#fff1cd"), smoothstep(0.47, 0.8, n1).mul(0.09)).mul(mix(0.94, 1.09, n4));
     // 2 planks: board lines along uv.y, each board a slightly different tone
     const bi = floor(plankRow);
     const bt = hash(bi.add(floor(uv.x.div(2.3)).mul(17.0)));
-    const gap = plankGap;
+    const gap = mix(plankGap, 0.93, smoothstep(0.14, 0.55, plankRow.fwidth()));
     const grain = n3(vec3(uv.x.mul(0.8), uv.y.mul(14), bi));
     const plank = base.mul(mix(0.86, 1.08, bt)).mul(mix(0.68, 1, gap)).mul(mix(0.92, 1.04, grain));
     // 4 roof tiles: barrel ridges across, courses down the slope
     const ridge = tileRidge, course = tileCourse;
     const tv = hash(floor(uv.x.div(0.24)).add(floor(uv.y.div(0.3)).mul(31.0)));
-    const tile = base.mul(mix(0.72, 1.05, ridge)).mul(mix(0.7, 1, smoothstep(0.0, 0.18, course))).mul(mix(0.86, 1.1, tv)).mul(mix(0.9, 1.04, n1));
+    const detail = mix(0.72, 1.05, ridge).mul(mix(0.7, 1, smoothstep(0.0, 0.18, course))).mul(mix(0.8, 1.16, tv));
+    const tilePixel = max(uv.x.fwidth().div(0.24), uv.y.fwidth().div(0.3));
+    const tile = base.mul(mix(detail, 0.85, smoothstep(0.22, 0.65, tilePixel))).mul(mix(0.88, 1.08, n1));
     // 5 stone: cells with mortar
     const cell = stoneCell;
     const stone = mix(base.mul(0.55), base.mul(mix(0.85, 1.1, n4)), smoothstep(0.05, 0.22, cell));
@@ -259,6 +273,8 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     // weathering: bottoms of plaster/plank walls are a touch darker and greener near the water
     const damp = smoothstep(WATER_Y + 1.2, WATER_Y, p.y).mul(isM(1).add(isM(2)).clamp());
     c.assign(mix(c, c.mul(vec3(0.7, 0.75, 0.7)), damp.mul(0.6)));
+    const submerged = smoothstep(0, 1.55, float(WATER_Y).sub(p.y)).mul(isM(2));
+    c.assign(mix(c, hex("#207b7a"), submerged.mul(0.78)));
     return c.mul(cloudShade(p));
   })();
   // relief: the same patterns as a height in world units, so the sun rakes across tiles, boards and stonework.
@@ -286,15 +302,17 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     const p = positionWorld;
     const flick = sin(time.mul(7).add(hash(floor(p.x.mul(2)).add(floor(p.z.mul(2)).mul(13))).mul(30))).mul(0.06).add(0.94);
     const winVar = hash(floor(p.x.mul(1.3)).add(floor(p.y.mul(1.2)).mul(7.0)).add(floor(p.z.mul(1.3)).mul(19.0)));
-    const win = isM(6).mul(U.night).mul(mix(0.35, 1.3, winVar)).mul(flick);
+    const win = isM(6).mul(smoothstep(winVar.mul(0.25), 0.75, U.night)).mul(mix(0.45, 1.45, winVar)).mul(flick);
     const lamp = isM(7).mul(mix(float(0.25), float(3.2), U.night)).mul(flick);
-    const g = lightGlow(tex.light, p).pow(2).mul(U.night).mul(0.05).mul(float(1).sub(isM(6)).sub(isM(12)));
+    const g = lightGlow(tex.light, p).pow(2).mul(U.night).mul(0.24).mul(float(1).sub(isM(6)).sub(isM(12)));
     // stylised rim: a soft sky-coloured edge light on buildings by day
     const view = normalize(cameraPosition.sub(p));
     const rim = pow(float(1).sub(max(dot(normalWorld, view), 0)), 3).mul(0.16).mul(float(1).sub(U.night));
     const hl = step(U.highlight.x, p.x).mul(step(p.x, U.highlight.z)).mul(step(U.highlight.y, p.z)).mul(step(p.z, U.highlight.w));
     const pulse = sin(time.mul(3.5)).mul(0.025).add(0.06);
-    return warmLamp.mul(win.add(lamp).add(g)).add(vec3(1.0, 0.9, 0.7).mul(hl.mul(pulse))).add(U.skyHorizon.mul(rim).mul(float(1).sub(isM(6)).sub(isM(12))));
+    const bounce = smoothstep(0, 3.6, p.y).oneMinus().mul(float(1).sub(U.night)).mul(isM(1).add(isM(2)));
+    const reflected = vec3(0.006, 0.028, 0.031).mul(bounce);
+    return reflected.add(warmLamp.mul(win.add(lamp).add(g))).add(vec3(1.0, 0.9, 0.7).mul(hl.mul(pulse))).add(U.skyHorizon.mul(rim).mul(float(1).sub(isM(6)).sub(isM(12))));
   })();
 
   // placement ghosts: the item's own colours, softly shaded and tinted (teal = fits, coral = won't), with a rim;
@@ -308,10 +326,10 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
       const rim = pow(float(1).sub(max(dot(normalWorld, view), 0)), 2);
       return mix(aCol.mul(shade), t, 0.38).add(t.mul(rim.mul(0.45)));
     })();
-    m.opacityNode = xray ? float(0.16) : Fn(() => sin(time.mul(3.5)).mul(0.05).add(0.62))();
+    m.opacityNode = xray ? float(0.11) : Fn(() => sin(time.mul(3.5)).mul(0.035).add(0.52))();
     return m;
   };
-  const ghost = ghostMat("#8ff0dc", false), ghostBad = ghostMat("#ff6f5a", true && false);
+  const ghost = ghostMat("#8ff0dc", false), ghostBad = ghostMat("#ff6f5a", false);
   const ghostX = ghostMat("#8ff0dc", true), ghostBadX = ghostMat("#ff6f5a", true);
   const footOk = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false });
   footOk.colorNode = hex("#8ff0dc"); footOk.opacityNode = float(0.9);
@@ -336,6 +354,11 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     const c = mix(U.skyHorizon, U.skyTop, pow(up, 0.55)).toVar();
     const s = max(dot(d, normalize(U.sunDir)), 0);
     c.addAssign(U.sunColor.mul(pow(s, 900).mul(6).add(pow(s, 18).mul(0.25))).mul(float(1).sub(U.night)));
+    // Distant headlands only show from low angles. A broken silhouette leaves open sea between them.
+    const ridge = sin(d.x.mul(13).add(d.z.mul(7))).mul(0.023).add(sin(d.z.mul(23)).mul(0.013))
+      .add(mx_noise_float(vec3(d.x.mul(52), 0, d.z.mul(52))).mul(0.012)).add(0.007);
+    const island = smoothstep(-0.002, 0.002, ridge.sub(d.y)).mul(smoothstep(0, 0.006, ridge));
+    c.assign(mix(c, vec3(0.52, 0.67, 0.77).mul(U.skyHorizon), island));
     // a few stars at night
     const st = step(0.9975, hash(floor(d.mul(420)).dot(vec3(1, 57, 113)))).mul(U.night).mul(up.mul(3).clamp());
     c.addAssign(vec3(st));

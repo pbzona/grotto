@@ -176,8 +176,13 @@ function wallBay(mb: MeshBuilder, bay: Bay, wm: number, wc: V3, trim: V3, wood: 
     if (lived) out.lights.push({ x: mid[0], y: mid[1], z: mid[2], r: 1.5, i: 0.28 });
     if (h.shutters && bw > 1.0) {
       const sw = ow * 0.5 - 0.01;
-      for (const [a, b] of [[s0 - 0.04 - sw, s0 - 0.04], [s1 + 0.04, s1 + 0.04 + sw]]) {
-        mb.quad([P(a, y0 + v0 - 0.02, 0.03), P(b, y0 + v0 - 0.02, 0.03), P(b, y0 + v1 + 0.02, 0.03), P(a, y0 + v1 + 0.02, 0.03)], n,
+      for (const side of [-1, 1]) {
+        const hinge = side < 0 ? s0 - 0.04 : s1 + 0.04;
+        const ajar = hsh(ax * 5.7 + az * 3.1 + bay.floor * 11 + side * 0.47);
+        const angle = ajar > 0.63 ? (ajar - 0.63) * 2.4 : 0;
+        const end = hinge + side * sw * Math.cos(angle), depth = 0.03 + sw * Math.sin(angle);
+        const [a, b, da, db] = side < 0 ? [end, hinge, depth, 0.03] : [hinge, end, 0.03, depth];
+        mb.quad([P(a, y0 + v0 - 0.02, da), P(b, y0 + v0 - 0.02, db), P(b, y0 + v1 + 0.02, db), P(a, y0 + v1 + 0.02, da)], n,
           [[a * 1, 0], [b * 1, 0], [b * 1, 0.4], [a * 1, 0.4]].map(([x, y]) => [y + x * 0.02, x * 4] as [number, number]));
       }
     }

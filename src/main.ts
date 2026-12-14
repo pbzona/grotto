@@ -131,10 +131,14 @@ async function boot() {
   renderer.domElement.addEventListener("contextmenu", e => e.preventDefault());
 
   const sky = skyAt(16);
+  const haze = scene.fog = new THREE.Fog(0xffffff, 35, 155);
   const app = new App({ renderer, scene, camera, controls, world, terrain, mats, lightMap, water, pipeline });
 
   function applySky(hour: number) {
     skyAt(hour, sky);
+    haze.color.copy(sky.fog);
+    haze.near = Math.max(18, camera.position.distanceTo(controls.target) - 4);
+    haze.far = haze.near + 145;
     sun.color.copy(sky.sun); sun.intensity = sky.sunI;
     sun.position.copy(center).addScaledVector(sky.dir, 80);
     hemi.color.copy(sky.sky); hemi.groundColor.copy(sky.ground); hemi.intensity = sky.hemiI;
