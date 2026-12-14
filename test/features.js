@@ -46,8 +46,31 @@
   ev('pointermove', p0); ev('pointerdown', p0); for (let i = 1; i <= 6; i++) ev('pointermove', [p0[0], p0[1] - i * 10]); ev('pointerup', [p0[0], p0[1] - 60]); a.update(0);
   const lifted = w.houses.get(L.id), fl = lifted.volumes.map(v => v.floors + v.roof[0]).join(',');
   ok('lift split the volume', lifted.volumes.length > before && lifted.volumes.some(v => v.roof === 'flat'), fl);
-  // terrace door exists?
-  const hb = { mb: null }; 
+  {
+    const { houseLayout, makeHouse, buildHouse } = await import('/src/houses.ts');
+    const { newVolume, FLOOR_H } = await import('/src/world.ts');
+    const { MeshBuilder, M } = await import('/src/mesh.ts');
+    const terrace = lifted.volumes.find(v => v.roof === 'flat');
+    ok('lift opens an upper door onto the terrace', houseLayout(w, lifted).bays.some(b => b.kind === 'door' && b.floor === terrace?.floors));
+
+    // Inspect the actual flat wing's mesh before lean: the middle of its south edge meets a taller wall.
+    const deck = newVolume(10, 10, 16, 13, 1, 'flat');
+    const house = { ...makeHouse('terrace', 0.4, [deck, newVolume(12, 13, 14, 15, 2)]), awning: true };
+    const y = houseLayout(w, house).base + FLOOR_H;
+    const mb = new MeshBuilder(), faces = [], quad = mb.quad.bind(mb);
+    mb.quad = (p, ...args) => {
+      if (mb.owners[mb.owner] === 'h:terrace:0') {
+        const xs = p.map(v => v[0]), ys = p.map(v => v[1] - y), zs = p.map(v => v[2]);
+        faces.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), z1: Math.max(...zs), mat: mb.m });
+      }
+      quad(p, ...args);
+    };
+    buildHouse(w, house, { mb, lights: [], anchors: [], foam: [] });
+    ok('terrace deck meets the threshold', faces.some(f => f.mat === M.plaster && f.x0 === 10 && f.x1 === 16 && Math.abs(f.y0) < 0.02 && f.y0 === f.y1));
+    ok('no cap, rails or pots cross the adjoining wall', !faces.some(f => f.y1 > 0.03 && f.z1 > 12.5 && f.x0 < 14 && f.x1 > 12));
+    const rails = faces.filter(f => f.mat === M.plank && f.z1 > 12.85 && f.y0 > 0.28 && f.y1 < 0.42 && f.x1 - f.x0 > 1.5);
+    ok('a low rigid handrail guards both exposed spans', rails.some(f => f.x1 < 12) && rails.some(f => f.x0 > 14));
+  }
   // --- placing: R turns the footprint, cliffs refuse
   t.setTool('house'); t.preset = 'cottage';
   const V = g.camera.position.constructor;

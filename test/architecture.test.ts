@@ -4,7 +4,7 @@ import { World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type 
 import { WorldOps, type RemoveTarget } from "../src/world-ops.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
-import { villagerHomes, houseLayout, makeHouse, roofTop } from "../src/house-model.ts";
+import { villagerHomes, houseLayout, makeHouse, roofTop, terraceLayout } from "../src/house-model.ts";
 import { doorEnds } from "../src/house-ops.ts";
 import { ropeSag, ROPE_CLEAR } from "../src/walkway-rules.ts";
 
@@ -234,6 +234,38 @@ test("generation runs in Node against world rules, without App or a renderer", (
       assert.ok(Math.abs(p.x - q.x) < 1e-6 || Math.abs(p.z - q.z) < 1e-6, `${kind} ${seed}: diagonal seeded walkway`);
     }
   }
+});
+
+test("terraces rail just the exposed spans, including reversed edges and unequal floors", () => {
+  const deck = newVolume(10, 10, 16, 14, 2, "flat");
+  const h = makeHouse("h", 0.5, [deck,
+    newVolume(14, 14, 16, 16, 2, "flat"), // same-height seam
+    newVolume(11, 14, 13, 16, 3),
+    newVolume(16, 10, 18, 14, 1), // still a drop
+    newVolume(11, 8, 13, 10, 3),
+    newVolume(8, 9, 10, 15, 3), // full join
+  ]);
+  assert.deepEqual(terraceLayout(h, deck).edges, [
+    { side: 0, start: 0, end: 1 }, { side: 0, start: 3, end: 4 },
+    { side: 1, start: 0, end: 4 },
+    { side: 2, start: 0, end: 3 }, { side: 2, start: 5, end: 6 },
+  ]);
+  assert.ok(!terraceLayout(h, h.volumes[1]).edges.some(e => e.side === 2));
+});
+
+test("terrace furnishings leave a landing for the upper door and stay clear of windows", () => {
+  const deck = newVolume(10, 10, 13, 12, 1, "flat"), upper = newVolume(10, 8, 13, 10, 2);
+  upper.openings = { "0:1:1": "window" };
+  const h = { ...makeHouse("h", 0.5, [deck, upper]), awning: true };
+  const bays = houseLayout(blank().world, h).bays.filter(b => b.floor === 1 && b.side === 0);
+  assert.deepEqual(bays.slice(0, 2).map(b => b.kind), ["window", "door"]);
+  const { area, awning, edges } = terraceLayout(h, deck);
+  assert.ok(!edges.some(e => e.side === 2));
+  assert.ok(area.z0 > deck.z0 + 0.5 && awning && awning.z0 > area.z0);
+  const narrow = { ...deck, z1: 11 };
+  const small = { ...h, volumes: [narrow, upper] };
+  assert.equal(terraceLayout(small, narrow).awning, null);
+  assert.equal(roofTop(small, narrow), roofTop({ ...small, awning: false }, narrow));
 });
 
 test("roofTop clears what each kind of volume builds over its middle", () => {

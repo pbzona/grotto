@@ -1,6 +1,6 @@
 import { World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3 } from "./mesh.ts";
-import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, awningRect, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Layout, type Bay } from "./house-model.ts";
+import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Layout, type Bay } from "./house-model.ts";
 export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf, nodeWall, villagerHomes, lookoutLanterns, houseLayout, makeHouse, SIDES, MAX_SITE_DROP, DOOR_REACH, type Palette, type Bay, type Layout } from "./house-model.ts";
 
 /**
@@ -220,7 +220,7 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const span = alongX ? d : w;
   const ov = v.overhang;
   const roofType = kind === "tower" ? "hip" : v.roof;
-  if (roofType === "flat") { flatRoof(mb, v, yb, h, wall, trim, wood, r); return; }
+  if (roofType === "flat") { flatRoof(mb, v, yb, h, trim, wood, r); return; }
   const H = ridgeRise(v);
   const half = span / 2;
   const drop = Math.min(0.2, ov * H / (roofType === "shed" ? span : half));
@@ -333,32 +333,47 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   void r; void out; void lay;
 }
 
-function flatRoof(mb: MeshBuilder, v: Volume, yb: number, h: House, wall: V3, trim: V3, wood: V3, r: () => number) {
-  const o = 0.06, pt = 0.12, ph = 0.36, yp = yb - 0.03;
-  // the deck sits inside the parapet so no faces share a plane
-  const ins = o - pt + 0.02;
+function flatRoof(mb: MeshBuilder, v: Volume, yb: number, h: House, trim: V3, wood: V3, r: () => number) {
+  // The floor band already closes the roof at the door threshold. Skin it just above the timber.
+  const y = yb + 0.005;
   mb.paint(hexRGB("#d9c9a8"), M.plaster);
-  mb.box([v.x0 + ins, yb - 0.02, v.z0 + ins], [v.x1 - ins, yb + 0.08, v.z1 - ins]);
-  // parapet
-  mb.paint(wall, h.style === "plank" ? M.plank : M.plaster);
-  mb.box([v.x0 - o, yp, v.z0 - o], [v.x1 + o, yb + ph, v.z0 - o + pt]);
-  mb.box([v.x0 - o, yp, v.z1 + o - pt], [v.x1 + o, yb + ph, v.z1 + o]);
-  mb.box([v.x0 - o, yp, v.z0 - o + pt], [v.x0 - o + pt, yb + ph, v.z1 + o - pt]);
-  mb.box([v.x1 + o - pt, yp, v.z0 - o + pt], [v.x1 + o, yb + ph, v.z1 + o - pt]);
-  mb.paint(hexRGB("#efe4cc"), M.plain);
-  mb.box([v.x0 - o - 0.03, yb + ph, v.z0 - o - 0.03], [v.x1 + o + 0.03, yb + ph + 0.05, v.z1 + o + 0.03]);
-  // pots on the terrace
-  for (let i = 0; i < 2; i++) {
-    const x = v.x0 + 0.35 + r() * (v.x1 - v.x0 - 0.7), z = v.z0 + 0.35 + r() * (v.z1 - v.z0 - 0.7);
-    mb.paint(hexRGB("#b5603c"), M.plain); mb.cyl(x, z, yb + 0.08, yb + 0.28, 0.1, 0.13, 7);
-    mb.paint(hexRGB("#6f8a45"), M.leaf); mb.blob([x, yb + 0.38, z], [0.18, 0.16, 0.18], r() * 50, 0);
-    if (r() < 0.6) { mb.paint(hexRGB("#c9577a"), M.leaf); mb.blob([x + 0.05, yb + 0.46, z], [0.08, 0.07, 0.08], r() * 50, 0); }
-  }
-  if (h.awning) {
-    // a canvas awning on four poles over part of the terrace
-    const { x0, z0, x1, z1 } = awningRect(v), ya = yb + AWNING_TOP;
+  mb.quad([[v.x0, y, v.z0], [v.x1, y, v.z0], [v.x1, y, v.z1], [v.x0, y, v.z1]], [0, 1, 0]);
+
+  // Painted uprights shared at corners, with two straight timber rails between them.
+  const { edges, area, awning } = terraceLayout(h, v);
+  const posts: V3[] = [], inset = 0.08;
+  for (const { side, start, end } of edges) {
+    const { a, n } = sideLine(v, side);
+    const length = end - start - 2 * inset;
+    if (length < 0.08) continue;
+    const point = (t: number, height: number): V3 => [a[0] + n[1] * t - n[0] * inset, y + height, a[1] - n[0] * t - n[1] * inset];
+    const count = Math.ceil(length / 0.8);
+    mb.paint(trim, M.plank);
+    for (let i = 0; i <= count; i++) {
+      const p = point(start + inset + length * i / count, 0);
+      if (posts.some(q => Math.hypot(q[0] - p[0], q[2] - p[2]) < 0.001)) continue;
+      posts.push(p);
+      mb.box([p[0] - 0.035, y, p[2] - 0.035], [p[0] + 0.035, y + 0.4, p[2] + 0.035], "-y");
+    }
     mb.paint(wood, M.plank);
-    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) mb.cyl(x, z, yb + 0.08, ya, 0.035, 0.035, 5);
+    for (const height of [0.14, 0.35]) {
+      const radius = height === 0.35 ? 0.028 : 0.018;
+      mb.beam(point(start + inset, height), point(end - inset, height), [n[0], 0, n[1]], radius, radius, false);
+    }
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const x = area.x0 + 0.35 + r() * (area.x1 - area.x0 - 0.7), z = area.z0 + 0.35 + r() * (area.z1 - area.z0 - 0.7);
+    const seed = r() * 50, flower = r() < 0.6 ? r() * 50 : null;
+    if (area.x1 - area.x0 < 0.7 || area.z1 - area.z0 < 0.7) continue;
+    mb.paint(hexRGB("#b5603c"), M.plain); mb.cyl(x, z, y, y + 0.2, 0.1, 0.13, 7);
+    mb.paint(hexRGB("#6f8a45"), M.leaf); mb.blob([x, y + 0.3, z], [0.18, 0.16, 0.18], seed, 0);
+    if (flower !== null) { mb.paint(hexRGB("#c9577a"), M.leaf); mb.blob([x + 0.05, y + 0.38, z], [0.08, 0.07, 0.08], flower, 0); }
+  }
+  if (awning) {
+    const { x0, z0, x1, z1 } = awning, ya = yb + AWNING_TOP;
+    mb.paint(wood, M.plank);
+    for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) mb.cyl(x, z, y, ya, 0.035, 0.035, 5);
     mb.paint(trim, M.cloth);
     mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, 1, 0]);
     mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, -1, 0]);

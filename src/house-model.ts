@@ -42,12 +42,47 @@ export const LOOKOUT_DECK = 0.35;
 export const lookoutRoof = (v: Volume) => ({ posts: FLOOR_H * 1.1, rise: (Math.max(v.x1 - v.x0, v.z1 - v.z0) + LOOKOUT_DECK * 2) * 0.55 });
 /** Poles standing on an apex: a lookout's pennant and a tower's spire. */
 export const PENNANT = 0.9, SPIRE = 0.5;
-/** The canvas awning in one corner of a flat roof, and the height of its poles above the wall top. */
-export const AWNING_TOP = 1;
-export function awningRect(v: Volume) {
-  const x0 = v.x0 + 0.15, z0 = v.z0 + 0.15;
-  return { x0, z0, x1: Math.min(v.x1 - 0.15, x0 + 1.8), z1: Math.min(v.z1 - 0.15, z0 + 1.4) };
+/** Project touching volumes onto a roof edge, measuring along sideLine even on reversed sides. */
+function terraceJoins(h: House, v: Volume, side: number) {
+  const { a, b, n } = sideLine(v, side);
+  const along = (p: number[]) => (p[0] - a[0]) * n[1] - (p[1] - a[1]) * n[0];
+  const length = along(b);
+  const joins = [];
+  for (const o of h.volumes) {
+    if (o === v || o.floors < v.floors) continue;
+    const opposite = sideLine(o, (side + 2) % 4);
+    const gap = (opposite.a[0] - a[0]) * n[0] + (opposite.a[1] - a[1]) * n[1];
+    if (Math.abs(gap) > 0.001) continue;
+    const start = Math.max(0, along(opposite.b)), end = Math.min(length, along(opposite.a));
+    if (end > start) joins.push({ start, end, taller: o.floors > v.floors });
+  }
+  return { length, joins };
 }
+
+/** Only the exposed drops need a railing. A same-level neighbour also interrupts the run. */
+export function terraceLayout(h: House, v: Volume) {
+  const margin = [];
+  const edges: { side: number; start: number; end: number }[] = [];
+  for (let side = 0; side < 4; side++) {
+    const { length, joins } = terraceJoins(h, v, side);
+    // Keep furniture out of the approach to upper-storey doors and window boxes.
+    margin.push(joins.some(j => j.taller) ? 0.55 : 0);
+    let start = 0;
+    for (const join of joins.sort((a, b) => a.start - b.start)) {
+      if (join.start > start) edges.push({ side, start, end: join.start });
+      start = Math.max(start, join.end);
+    }
+    if (start < length) edges.push({ side, start, end: length });
+  }
+  const area = { x0: v.x0 + margin[3], x1: v.x1 - margin[1], z0: v.z0 + margin[2], z1: v.z1 - margin[0] };
+  const x0 = area.x0 + 0.2, z0 = area.z0 + 0.2;
+  const x1 = Math.min(area.x1 - 0.2, x0 + 1.8), z1 = Math.min(area.z1 - 0.2, z0 + 1.4);
+  const awning = h.awning && x1 - x0 >= 0.5 && z1 - z0 >= 0.5 ? { x0, z0, x1, z1 } : null;
+  return { edges, area, awning };
+}
+
+/** Height of the terrace awning poles above the wall top. */
+export const AWNING_TOP = 1;
 /**
  * Height above the house base of whatever its mesh builds over the middle of a volume: the ridge
  * or apex, a lookout's pennant, a tower's spire, a flat roof's deck or the awning shading it.
@@ -58,8 +93,8 @@ export function roofTop(h: House, v: Volume) {
   if (kind === "lookout") { const r = lookoutRoof(v); return walls + r.posts + r.rise + PENNANT; }
   if (kind === "tower" || v.roof !== "flat") return walls + 0.06 + ridgeRise(v) + (kind === "tower" ? SPIRE : 0);
   // an awning near the middle shades it from most camera angles, so count its reach generously
-  const a = awningRect(v), cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2, m = 0.6;
-  const shaded = h.awning && cx > a.x0 - m && cx < a.x1 + m && cz > a.z0 - m && cz < a.z1 + m;
+  const a = h.awning && terraceLayout(h, v).awning, cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2, m = 0.6;
+  const shaded = a && cx > a.x0 - m && cx < a.x1 + m && cz > a.z0 - m && cz < a.z1 + m;
   return walls + (shaded ? AWNING_TOP : 0.2);
 }
 
