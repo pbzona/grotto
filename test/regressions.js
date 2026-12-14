@@ -4,6 +4,12 @@
   const state = () => JSON.stringify(w.save());
   const fresh = w.save();
   const reset = () => { t.cancelDrag(); t.endChain(); w.load(fresh); a.markAll(); a.update(0); t.setTool('select'); t.select(null); };
+  const tourKey = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+  const home = g.camera.position.clone();
+  tourKey('o'); for (let i = 0; i < 30; i++) g.controls.update(1 / 60);
+  ok('slow orbit turns the camera', g.controls.autoRotate && g.camera.position.distanceTo(home) > 0.1);
+  tourKey('u'); ok('hide UI during orbit', document.body.classList.contains('noui') && g.controls.autoRotate);
+  tourKey('u'); tourKey('Escape'); ok('escape stops the orbit', !g.controls.autoRotate);
   g.camera.position.set(24, 30, 40); g.controls.target.set(24, 1, 22); g.controls.update();
   const scr = (x, y, z) => { g.camera.updateMatrixWorld(); const v = new (g.camera.position.constructor)(x, y, z).project(g.camera); const r = c.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; };
   const ev = (type, p) => c.dispatchEvent(new PointerEvent(type, { clientX: p[0], clientY: p[1], button: 0, buttons: 1, pointerId: 3, bubbles: true }));

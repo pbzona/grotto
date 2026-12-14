@@ -215,7 +215,7 @@ export class UI {
   help!: HTMLDivElement;
   private menu!: HTMLDivElement;
 
-  constructor(private app: App, private tools: Tools, private cam: { orbit: (d: number) => void; zoom: (d: number) => void; reset: () => void }, private sound?: Ambience) {
+  constructor(private app: App, private tools: Tools, private cam: { tour: () => void; orbit: (d: number) => void; zoom: (d: number) => void; reset: () => void }, private sound?: Ambience) {
     injectStyles();
     const el = (html: string) => { const d = document.createElement("div"); d.innerHTML = html.trim(); const n = d.firstElementChild as HTMLDivElement; document.body.appendChild(n); return n; };
     el(`<div id="brand" class="ui card"><h1><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1-8.1-2.4 8.1-2.4z"/><path d="M12 1.5v21M1.5 12h21" stroke-width=".7"/></svg>Grotto</h1><span>a cove village builder</span></div>`);
@@ -313,7 +313,7 @@ export class UI {
     };
     this.help = el(`<div id="help" class="ui"><div class="card"><h2>Building the cove</h2><table>
       <tr><td>Orbit · zoom · pan</td><td>Right-drag · scroll · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows</td></tr>
-      <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface</td></tr>
+      <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface · <kbd>O</kbd> toggles a slow orbit</td></tr>
       <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd></td></tr>
       <tr><td>Tools</td><td><kbd>1</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> remove</td></tr>
       <tr><td>Houses</td><td>Drag out a footprint (or click). Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
@@ -404,6 +404,7 @@ export class UI {
         else if (t.sel?.kind === "house") t.houseEdit("floors", dir);
         break;
       }
+      case "o": case "O": if (!e.repeat && !this.app.interacting) this.cam.tour(); break;
       case "q": case "Q": this.cam.orbit(-1); break;
       case "e": case "E": this.cam.orbit(1); break;
       case "+": case "=": this.cam.zoom(-1); break;

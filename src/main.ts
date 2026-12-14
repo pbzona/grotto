@@ -115,8 +115,9 @@ async function boot() {
   }
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.copy(center);
-  camera.position.set(center.x + 22, 30, center.z + 44);
+  // Look down the harbour, keeping the stalls below the cliff houses.
+  controls.target.set(center.x, 2, center.z);
+  camera.position.set(center.x + 7, 23, center.z + 39);
   controls.enableDamping = true; controls.dampingFactor = 0.08;
   // low, upward-looking shots are allowed: the camera may drop below its target (polar > 90°),
   // and a ground clamp after every update keeps it above the terrain and the sea
@@ -149,7 +150,19 @@ async function boot() {
   let orbitPending = 0, zoomPending = 0;
   let resetAnim: { t: number; fp: THREE.Vector3; ft: THREE.Vector3 } | null = null;
   const _off = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+  // OrbitControls advances autoRotate in seconds when passed the frame delta.
+  controls.autoRotateSpeed = 0.32;
+  const stopTour = () => { controls.autoRotate = false; };
+  window.addEventListener("pointerdown", stopTour, true);
+  window.addEventListener("wheel", stopTour, { passive: true });
+  window.addEventListener("keydown", e => {
+    if (!["o", "u", "n"].includes(e.key.toLowerCase())) stopTour();
+  });
   const cam = {
+    tour: () => {
+      resetAnim = null; orbitPending = zoomPending = 0;
+      controls.autoRotate = !controls.autoRotate;
+    },
     orbit: (d: number) => { orbitPending += d * Math.PI / 4; resetAnim = null; },
     zoom: (d: number) => { zoomPending += d * 0.3; resetAnim = null; },
     reset: () => { orbitPending = zoomPending = 0; resetAnim = { t: 0, fp: camera.position.clone(), ft: controls.target.clone() }; },
@@ -266,7 +279,7 @@ async function boot() {
     fish.update(app.time, U.night.value);
     updateVillagers(step);
     updateSound(step);
-    controls.update();
+    controls.update(step);
     keepAboveGround();
     tools.frame();
     applyShading();
@@ -285,8 +298,8 @@ async function boot() {
       for (let i = 0; i < steps; i++) renderStep(ms / 1000 / steps);
     };
     (window as any).__grotto.snap = async (hour?: number) => {
-      if (hour !== undefined) app.hour = hour;
-      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(); keepAboveGround(); tools.frame(); applyShading();
+      if (hour !== undefined) { app.hour = hour; ui.refreshTime(); }
+      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(0); keepAboveGround(); tools.frame(); applyShading();
       await renderer.compileAsync(scene, camera).catch(() => {});
       pipeline.render();
       return renderer.domElement.toDataURL("image/png");
