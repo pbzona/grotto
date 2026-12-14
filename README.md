@@ -32,7 +32,7 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 | **Props & boats** (6) | Palms, bougainvillea, barrels, crates, lanterns, drying nets, laundry, a crane, hanging fruit garlands, vendor pennants, rowboats and sloops that bob at their moorings, and the sea grotto. Buildings and the grotto are sited rather than dropped: the ghost searches around the cursor for ground that fits and clears existing structures. The hull tavern beds into a beach along the shore (R flips it); the grotto cuts into a cliff with water in front (R swaps the dock side). The hull has size, cabin, roof, masts and annex variants; the grotto has size, arch and dock variants. Moving or removing a grotto restores the cliff it cut. |
 
 Camera: right-drag to orbit, scroll to zoom, WASD or the arrow keys to pan, Q/E to turn, F to reset.
-N plays the day, and `,` `.` step the hour. Press `?` in the app for every shortcut.
+O toggles a slow orbit; U hides the interface. N plays the day, and `,` `.` step the hour. Press `?` in the app for every shortcut.
 
 ## Model and editing
 
@@ -63,9 +63,13 @@ stored save is copied to `grotto.cove.v1.recovery` before the original can be re
 ## Performance
 
 The renderer is built to stay light, since the cove gets shared with people on all kinds of hardware:
-the pixel ratio is capped at 1.5, the frame rate at 60 fps (30 when idle or unfocused, and none
+the default pixel ratio is capped at 1.5, the frame rate at 60 fps (30 when idle or unfocused, and none
 at all while hidden), and every static structure is merged into a single draw call. Lamp glow comes
 from a CPU-baked light map rather than dynamic lights.
+
+The cove menu cycles between Light (1× pixel ratio cap, 1024 shadow map, no structure reflections),
+Standard (1.5×, 2048) and High (2×, 3072). The browser remembers your choice independently of the
+world save. Reflections use a small colour map refreshed on structure edits, not a second camera.
 
 Soft shading (ambient occlusion under eaves, docks and in corners) runs at half resolution from a
 flat depth-and-normal pre-pass, then two depth-aware blur passes. It is on by default; "Soft
