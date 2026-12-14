@@ -180,20 +180,24 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     return max(max(line, band), max(post, trail));
   })();
   const farFog = smoothstep(70, 330, length(positionWorld.xz.sub(cameraPosition.xz)));
-  water.colorNode = Fn(() => {
+  const seaColour = (reflections: boolean) => Fn(() => {
     const shallow = hex("#6fdcc9"), mid = hex("#22a8ad"), deep = hex("#0e6378"), ocean = hex("#0b4e68");
     const c = mix(shallow, mid, smoothstep(0.0, 1.3, depthN)).toVar();
     c.assign(mix(c, deep, smoothstep(0.7, 2.85, depthN)));
     c.assign(mix(c, ocean, smoothstep(2.65, 4.0, depthN)));
-    const jitter = shimmer.sub(0.5).mul(0.95).add(ripple.mul(0.27));
-    const uv = positionWorld.xz.add(across.mul(jitter)).div(N);
-    const push = toCam.mul(float(1.35).sub(viewWater.y.mul(0.8)).add(jitter.mul(0.45))).div(N);
-    const refl = texture(map.reflections, uv.sub(push)).mul(0.65).add(texture(map.reflections, uv.sub(push.mul(2.4))).mul(0.35));
-    const brush = smoothstep(0.3, 0.73, shimmer).mul(0.43).add(0.055).mul(ws.z);
-    c.assign(c.mul(float(1).sub(refl.a.mul(brush))).add(refl.rgb.mul(brush)));
+    if (reflections) {
+      const jitter = shimmer.sub(0.5).mul(0.95).add(ripple.mul(0.27));
+      const uv = positionWorld.xz.add(across.mul(jitter)).div(N);
+      const push = toCam.mul(float(1.35).sub(viewWater.y.mul(0.8)).add(jitter.mul(0.45))).div(N);
+      const refl = texture(map.reflections, uv.sub(push)).mul(0.65).add(texture(map.reflections, uv.sub(push.mul(2.4))).mul(0.35));
+      const brush = smoothstep(0.3, 0.73, shimmer).mul(0.43).add(0.055).mul(ws.z);
+      c.assign(c.mul(float(1).sub(refl.a.mul(brush))).add(refl.rgb.mul(brush)));
+    }
     c.assign(mix(c, hex("#f6f1e2"), foam));
     return c.mul(cloudShade(positionWorld)).mul(float(1).sub(farFog));
   })();
+  const reflectedSea = seaColour(true), plainSea = seaColour(false);
+  water.colorNode = reflectedSea;
   water.opacityNode = Fn(() => {
     const a = mix(float(0.31), float(0.94), smoothstep(0.0, 2.05, depthN)).add(smoothstep(2.1, 3.2, depthN).mul(0.06));
     return max(mix(float(1), a, ws.z), foam.mul(0.95));
@@ -366,6 +370,6 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
   })();
 
   void exp; void cos; void select; void vec4;
-  return { terrain, water, building, ghost, ghostBad, ghostX, ghostBadX, footOk, footBad, handle, handleHot, handleLine, handleWash, background };
+  return { terrain, water, reflectedSea, plainSea, building, ghost, ghostBad, ghostX, ghostBadX, footOk, footBad, handle, handleHot, handleLine, handleWash, background };
 }
 export type Materials = ReturnType<typeof createMaterials>;

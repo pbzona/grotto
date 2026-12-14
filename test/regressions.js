@@ -5,6 +5,15 @@
   const fresh = w.save();
   const reset = () => { t.cancelDrag(); t.endChain(); w.load(fresh); a.markAll(); a.update(0); t.setTool('select'); t.select(null); };
   const tourKey = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+  const quality = [...document.querySelectorAll('#menu .btn')].find(b => b.textContent.startsWith('Graphics:'));
+  const initial = a.settings.quality;
+  const sizes = new Set();
+  for (let i = 0; i < 3; i++) {
+    quality.click(); await g.snap();
+    sizes.add(g.scene.children.find(s => s.isDirectionalLight).shadow.mapSize.x);
+    ok(`graphics ${a.settings.quality} uses the right sea`, a.d.water.material.colorNode === (a.settings.quality === 'Light' ? a.d.mats.plainSea : a.d.mats.reflectedSea));
+  }
+  ok('three graphics levels restore the original quality', sizes.size === 3 && a.settings.quality === initial);
   const home = g.camera.position.clone();
   tourKey('o'); for (let i = 0; i < 30; i++) g.controls.update(1 / 60);
   ok('slow orbit turns the camera', g.controls.autoRotate && g.camera.position.distanceTo(home) > 0.1);

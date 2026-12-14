@@ -1,6 +1,6 @@
 import { catalogArt } from "./catalog-art.ts";
 import type { Ambience } from "./sound.ts";
-import { SHADING_KEY, type App } from "./app.ts";
+import { QUALITY_KEY, SHADING_KEY, type App } from "./app.ts";
 import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
 import { PALETTES } from "./houses.ts";
 import { PROP_INFO, isGreenery } from "./props.ts";
@@ -176,9 +176,9 @@ export function injectStyles() {
   #help td:first-child { width: 36%; font: italic 15.5px var(--display); color: var(--ink); }
   #help p { color: var(--dim); font: italic 15px var(--display); margin: 14px 0 0; }
   kbd { font: 700 12px/1 var(--body); background: rgba(255,250,235,.7); border: 1px solid var(--ink); border-bottom-width: 2px; border-radius: 2px; padding: 1px 5px 2px; color: var(--ink); }
-  #menu { top: 66px; right: 16px; padding: 8px 8px 9px; display: none; flex-direction: column; gap: 0; min-width: 210px; z-index: 20; }
+  #menu { top: 66px; max-height: calc(100dvh - 78px); overflow-y: auto; right: 16px; padding: 8px 8px 9px; display: none; flex-direction: column; gap: 0; min-width: 210px; z-index: 20; }
   #menu.on { display: flex; }
-  #menu .btn { text-align: left; }
+  #menu .btn { flex-shrink: 0; text-align: left; }
   #menu .mh { font: 400 18px var(--display); padding: 2px 8px 4px; border-bottom: 1px solid var(--rule); margin-bottom: 3px; }
   #menu .sep { height: 0; border-top: 1px dashed var(--rule); margin: 5px 4px; }
   @media (min-width: 761px) and (max-width: 960px) { #time { bottom: auto; top: 68px; } #panel:not(.shelf) { top: 169px; } }
@@ -270,6 +270,15 @@ export class UI {
     });
     const soundBtn = this.menu.lastElementChild as HTMLElement;
     soundBtn.setAttribute("title", "Surf, wind, gulls and whatever else lives near where you're looking");
+    const qualityLabel = () => `Graphics: ${app.settings.quality}`;
+    mbtn(qualityLabel(), () => {
+      const q = app.settings.quality;
+      app.settings.quality = q === "Standard" ? "High" : q === "High" ? "Light" : "Standard";
+      try { localStorage.setItem(QUALITY_KEY, app.settings.quality); } catch { /* no storage */ }
+      qualityBtn.textContent = qualityLabel(); this.toast(qualityLabel());
+    });
+    const qualityBtn = this.menu.lastElementChild as HTMLElement;
+    qualityBtn.title = "Cycle shadow and image resolution. Light also skips water reflections.";
     const shadingLabel = () => `Soft shading: ${app.settings.shading ? "on" : "off"}`;
     mbtn(shadingLabel(), () => {
       app.settings.shading = !app.settings.shading;

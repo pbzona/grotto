@@ -20,6 +20,20 @@ function readCrowd() {
   return DEFAULT_CROWD;
 }
 
+export const QUALITY_KEY = "grotto.quality";
+export const QUALITY = {
+  Light: { dpr: 1, shadow: 1024 },
+  Standard: { dpr: 1.5, shadow: 2048 },
+  High: { dpr: 2, shadow: 3072 },
+};
+export function readQuality(): keyof typeof QUALITY {
+  try {
+    const q = localStorage.getItem(QUALITY_KEY);
+    if (q === "High" || q === "Light") return q;
+  } catch { /* storage unavailable */ }
+  return "Standard";
+}
+
 /** Soft contact shading is on unless it was switched off on this machine. */
 export const SHADING_KEY = "grotto.shading";
 function readShading() {
@@ -36,7 +50,7 @@ export class App {
   hour = 16.4;
   playing = false;
   speed = 1;
-  settings = { fps: 60, crowd: readCrowd(), shading: readShading() };
+  settings = { quality: readQuality(), fps: 60, crowd: readCrowd(), shading: readShading() };
   time = 0;
   structures: THREE.Mesh;
   boats: Boat[] = [];

@@ -9,7 +9,7 @@ import { World, N, WATER_Y } from "./world.ts";
 import { Terrain } from "./terrain.ts";
 import { createMaterials, U } from "./materials.ts";
 import { skyAt, LightMap } from "./lighting.ts";
-import { App } from "./app.ts";
+import { App, QUALITY, readQuality } from "./app.ts";
 import { Gulls, People, Fish, planSchools } from "./life.ts";
 import { seagrassCells } from "./props.ts";
 import { Villagers, CROWDS, walkGraph, villagerVisits, type Paths } from "./villagers.ts";
@@ -32,8 +32,9 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   const forceWebGL = params.has("webgl");
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL });
-  const maxDpr = params.has("dpr") ? +params.get("dpr")! : 1.5;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
+  const maxDpr = params.has("dpr") ? +params.get("dpr")! : Infinity;
+  const ratio = (quality: keyof typeof QUALITY) => Math.min(window.devicePixelRatio, maxDpr, QUALITY[quality].dpr);
+  renderer.setPixelRatio(ratio(readQuality()));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
@@ -63,7 +64,6 @@ async function boot() {
   // lights
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera as THREE.OrthographicCamera;
   sc.left = -36; sc.right = 36; sc.top = 36; sc.bottom = -36; sc.near = 1; sc.far = 160;
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04; sun.shadow.radius = 3;
@@ -108,8 +108,17 @@ async function boot() {
   })();
   // both versions are built once; the plain one never touches the occlusion passes, so switching it off saves their cost
   const graded = { shaded: grade(true), plain: grade(false) };
-  let shaded: boolean | null = null;
+  let shaded: boolean | null = null, quality: keyof typeof QUALITY | null = null;
   function applyShading() {
+    if (quality !== app.settings.quality) {
+      quality = app.settings.quality;
+      const size = QUALITY[quality].shadow;
+      sun.shadow.mapSize.set(size, size);
+      sun.shadow.radius = 3 * size / 2048;
+      renderer.setPixelRatio(ratio(quality));
+      mats.water.colorNode = quality === "Light" ? mats.plainSea : mats.reflectedSea;
+      mats.water.needsUpdate = true;
+    }
     if (shaded === app.settings.shading) return;
     shaded = app.settings.shading;
     pipeline.outputNode = shaded ? graded.shaded : graded.plain; pipeline.needsUpdate = true;
