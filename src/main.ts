@@ -15,6 +15,7 @@ import { seagrassCells } from "./props.ts";
 import { Villagers, CROWDS, walkGraph, villagerVisits, type Paths } from "./villagers.ts";
 import { villagerHomes, lookoutLanterns } from "./houses.ts";
 import { Contraband } from "./contraband.ts";
+import { Harbour } from "./harbour.ts";
 import { VillageSloop } from "./sloop.ts";
 import { Tools } from "./tools.ts";
 import { UI, injectStyles } from "./ui.ts";
@@ -189,7 +190,8 @@ async function boot() {
   const gulls = new Gulls();
   scene.add(gulls.group);
   const fish = new Fish();
-  scene.add(fish.group);
+  const harbour = new Harbour();
+  scene.add(fish.group, harbour.group);
   // villagers follow the world: resync (throttled) whenever it changes
   const villagers = new Villagers(), people = new People();
   scene.add(people.group);
@@ -215,7 +217,9 @@ async function boot() {
       const homes = villagerHomes(world);
       sloop.replan(world);
       smuggling.replan(world, lookoutLanterns(world), homes, sloop.berth);
-      fish.plan(planSchools(world, seagrassCells(world)));
+      const schools = planSchools(world, seagrassCells(world));
+      fish.plan(schools);
+      harbour.plan(world, villagers.people, schools, id => app.chimney(id));
     }
     villagers.update(paths, dt);
     people.update(villagers.people, app.time);
@@ -259,7 +263,7 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, villagers, updateVillagers, smuggling, sloop, fish, sound, ambienceMix };
+  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, villagers, updateVillagers, smuggling, sloop, fish, harbour, sound, ambienceMix };
   const fpsCap = () => (document.hidden ? 0 : !document.hasFocus() || performance.now() - lastInput > 6000 ? Math.min(30, app.settings.fps) : app.settings.fps);
   function frame() {
     const now = performance.now();
@@ -281,6 +285,7 @@ async function boot() {
     updateSound(step);
     controls.update(step);
     keepAboveGround();
+    harbour.update(app.time, U.night.value, camera);
     tools.frame();
     applyShading();
     pipeline.render();
@@ -299,7 +304,8 @@ async function boot() {
     };
     (window as any).__grotto.snap = async (hour?: number) => {
       if (hour !== undefined) { app.hour = hour; ui.refreshTime(); }
-      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(0); keepAboveGround(); tools.frame(); applyShading();
+      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(0); keepAboveGround();
+      harbour.update(app.time + 3, U.night.value, camera); tools.frame(); applyShading();
       await renderer.compileAsync(scene, camera).catch(() => {});
       pipeline.render();
       return renderer.domElement.toDataURL("image/png");

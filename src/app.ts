@@ -152,6 +152,7 @@ export class App {
   /** Set by the tools while a drag is in progress: the scatter layer waits until it ends. */
   interacting = false;
   private houseCache = new Map<string, { key: string; part: Part; b: Omit<HouseBuild, "mb"> }>();
+  chimney(id: string) { return this.houseCache.get(id)?.b.chimney; }
   private restCache: { key: string; part: Part; b: Omit<HouseBuild, "mb"> } | null = null;
   private scatterCache: { key: string; part: Part } | null = null;
   private boatCache = new Map<string, { key: string; boat: Boat }>();
@@ -174,7 +175,7 @@ export class App {
       if (!c || c.key !== key) {
         const hb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
         buildHouse(w, h, hb);
-        c = { key, part: hb.mb.freeze(), b: { lights: hb.lights, anchors: hb.anchors, foam: hb.foam, faces: hb.faces } };
+        c = { key, part: hb.mb.freeze(), b: { chimney: hb.chimney, lights: hb.lights, anchors: hb.anchors, foam: hb.foam, faces: hb.faces } };
         this.houseCache.set(h.id, c);
       }
       parts.push(c.part); merge(c.b);

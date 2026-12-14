@@ -211,6 +211,11 @@
     // the village sloop: alongside the pier head overnight, gone past the map edge by day
     a.hour = 2; g.updateVillagers(1);
     const sl = g.sloop;
+    const { harbour } = g;
+    harbour.update(1, 1, g.camera);
+    ok('lighthouse casts a beam after dark', harbour.beams.mesh.count > 0);
+    harbour.update(1, 0, g.camera);
+    ok('daylight hides the beam but keeps occupied chimneys smoking', !harbour.beams.mesh.visible && harbour.smoke.mesh.count > 0);
     ok('the village sloop has a berth by the pier', !!sl.plan && w.isWater(sl.plan.berth.x, sl.plan.berth.z));
     ok('the village sloop is moored overnight', sl.pose && sl.pose.vis === 1 && !sl.pose.moving);
     a.hour = 12.5; g.updateVillagers(0);

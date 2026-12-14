@@ -149,6 +149,9 @@ export class Fish {
   private e = new THREE.Euler();
   private p = new THREE.Vector3();
   private s = new THREE.Vector3();
+  private flank = new THREE.Color(0x1c3a3c);
+  private silver = new THREE.Color(0xbde9dd);
+  private tint = new THREE.Color();
   constructor(cap = 40) {
     const g = new THREE.BufferGeometry();
     // flat dart pointing +z: nose, flanks, tail fork
@@ -158,7 +161,7 @@ export class Fish {
       0, 0, -0.07, 0.045, 0, -0.14, -0.045, 0, -0.14,
     ], 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(Array(27).fill(0).map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
-    const mat = new THREE.MeshBasicNodeMaterial({ color: 0x1c3a3c, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
     this.mesh = new THREE.InstancedMesh(g, mat, cap);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
     this.group.add(this.mesh);
@@ -182,10 +185,14 @@ export class Fish {
         this.q.setFromEuler(this.e);
         const sc = 1.1 + ((f * 37) % 5) * 0.08;
         this.s.set(sc, 1, sc);
+        // A passing glint down the school as each flank turns into the sun.
+        const glint = Math.max(0, Math.cos(a + 0.3)) ** 72 * (1 - night);
+        this.mesh.setColorAt(k, this.tint.copy(this.flank).lerp(this.silver, glint));
         this.mesh.setMatrixAt(k, this.m.compose(this.p, this.q, this.s));
       }
     }
     this.mesh.count = k;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }

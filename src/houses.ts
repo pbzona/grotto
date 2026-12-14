@@ -16,7 +16,7 @@ export interface Light { x: number; y: number; z: number; r: number; i: number }
 export interface Anchor { x: number; y: number; z: number; house: string }
 /** One outside wall of a volume: where neighbours can string things across a gap. */
 export interface Face { house: string; a: [number, number]; b: [number, number]; n: [number, number]; base: number; floors: number }
-export interface HouseBuild { mb: MeshBuilder; lights: Light[]; anchors: Anchor[]; foam: { x: number; z: number; r: number }[]; faces?: Face[] }
+export interface HouseBuild { chimney?: V3; mb: MeshBuilder; lights: Light[]; anchors: Anchor[]; foam: { x: number; z: number; r: number }[]; faces?: Face[] }
 
 export function buildHouses(world: World): HouseBuild {
   const mb = new MeshBuilder();
@@ -329,6 +329,9 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     mb.box([p[0] - 0.21, ridgeY + 0.45, p[2] - 0.21], [p[0] + 0.21, ridgeY + 0.52, p[2] + 0.21]);
     mb.paint(hexRGB("#a55a3a"), M.plain);
     mb.cyl(p[0], p[2], ridgeY + 0.52, ridgeY + 0.66, 0.06, 0.05, 6);
+    // Keep one smoke source per house, including the mesh's actual lean.
+    const vent: V3 = [p[0], ridgeY + 0.66, p[2]];
+    out.chimney ??= mb.xf ? mb.xf(vent) : vent;
   }
   void r; void out; void lay;
 }
