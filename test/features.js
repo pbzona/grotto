@@ -71,6 +71,33 @@
     const rails = faces.filter(f => f.mat === M.plank && f.z1 > 12.85 && f.y0 > 0.28 && f.y1 < 0.42 && f.x1 - f.x0 > 1.5);
     ok('a low rigid handrail guards both exposed spans', rails.some(f => f.x1 < 12) && rails.some(f => f.x0 > 14));
   }
+  // Compare actual corner post caps to the interpolated tile edge, before house lean.
+  {
+    const { makeHouse, buildHouse } = await import('/src/houses.ts');
+    const { newVolume } = await import('/src/world.ts');
+    const { MeshBuilder, M } = await import('/src/mesh.ts');
+    for (const roof of ['gable', 'hip', 'shed']) for (const ridgeX of [true, false]) {
+      for (const overhang of [0.14, 0.22, 0.45]) {
+        const v = { ...newVolume(10, 10, 13, 13, 2, roof), pitch: 1.6, curve: -1, ridgeX, overhang };
+        const house = makeHouse('curve', 0.4, [v]), mb = new MeshBuilder();
+        const box = mb.box.bind(mb), quad = mb.quad.bind(mb), caps = [], strips = [];
+        const axis = ridgeX ? 2 : 0;
+        mb.box = (lo, hi, ...args) => {
+          if (hi[1] - lo[1] > 2 && Math.abs(hi[axis] - 13.08) < 1e-5) caps.push(hi[1]);
+          box(lo, hi, ...args);
+        };
+        mb.quad = (points, ...args) => {
+          if (mb.m === M.tile) strips.push(points);
+          quad(points, ...args);
+        };
+        buildHouse(w, house, { mb, lights: [], anchors: [], foam: [] });
+        const strip = strips.find(([a,,,b]) => a[axis] >= 13.08 && b[axis] <= 13.08);
+        const [a,,,b] = strip;
+        const tileY = a[1] + (b[1] - a[1]) * (13.08 - a[axis]) / (b[axis] - a[axis]);
+        ok(`concave ${roof} clears both posts (${ridgeX}, ${overhang})`, caps.length === 2 && caps.every(y => y < tileY - 0.005));
+      }
+    }
+  }
   // --- placing: R turns the footprint, cliffs refuse
   t.setTool('house'); t.preset = 'cottage';
   const V = g.camera.position.constructor;

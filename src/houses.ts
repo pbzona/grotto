@@ -101,17 +101,23 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     const kind = vkind(v);
     const wallFloors = walledFloors(v);
     const topY = base + wallFloors * FLOOR_H;
+    const pitched = kind === "tower" || (kind === "room" && v.roof !== "flat");
+    const seat = pitched ? roofSeat(v) : null;
     const tc = kind === "tower" ? stone : h.style === "plank" ? hexRGB(pal.trim, 0.9) : wood;
     mb.paint(tc, kind === "tower" ? M.stone : M.plank);
     for (const [x, z] of [[v.x0, v.z0], [v.x1, v.z0], [v.x1, v.z1], [v.x0, v.z1]] as const) {
       if (h.volumes.some((o, oi) => oi !== vi && inside(o, x + Math.sign(x - (v.x0 + v.x1) / 2) * 0.05, z + Math.sign(z - (v.z0 + v.z1) / 2) * 0.05))) continue;
-      mb.box([x - 0.08, base, z - 0.08], [x + 0.08, topY + 0.02, z + 0.08]);
+      // A shed's high corners are nowhere near the low eave.
+      const high = seat?.shed && (seat.alongX ? z === v.z0 : x === v.x0);
+      const cap = seat && !high ? Math.min(0.02, seat.clearance(0.08)) : 0.02;
+      mb.box([x - 0.08, base, z - 0.08], [x + 0.08, topY + cap, z + 0.08]);
     }
     mb.paint(wood, M.plank);
     for (let f = 1; f <= wallFloors; f++) {
       const y = base + f * FLOOR_H;
       const t = f === wallFloors ? 0.14 : 0.09;
-      mb.box([v.x0 - 0.05, y - t, v.z0 - 0.05], [v.x1 + 0.05, y, v.z1 + 0.05], "-y");
+      const cap = seat && f === wallFloors ? Math.min(0, seat.clearance(0.05)) : 0;
+      mb.box([v.x0 - 0.05, y - t, v.z0 - 0.05], [v.x1 + 0.05, y + cap, v.z1 + 0.05], "-y");
     }
     // ---------- roofs ----------
     if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, h, out);
@@ -218,6 +224,25 @@ function flowerBox(mb: MeshBuilder, a: V3, b: V3, n: V3, r: () => number) {
 /** Roof profile: t=0 at the eave, 1 at the ridge. Negative curve = upswept (concave) eaves. */
 const profile = (t: number, curve: number) => t + curve * 0.22 * Math.sin(Math.PI * t) + (curve < 0 ? -curve * 0.06 * (1 - t) * (1 - t) * (1 - t) : 0);
 
+const ROOF_ROWS = 7;
+/** Sample the same straight strips as the tiles, at the outer face of the trim.
+ * Keep the ridge fixed and limit eave drop only if the wall itself would emerge. */
+function roofSeat(v: Volume) {
+  const w = v.x1 - v.x0, d = v.z1 - v.z0, alongX = v.ridgeX ?? w >= d;
+  const shed = vkind(v) !== "tower" && v.roof === "shed";
+  const run = (alongX ? d : w) / (shed ? 1 : 2);
+  const rise = ridgeRise(v), ov = v.overhang;
+  const sample = (out: number) => {
+    const row = Math.max(0, ov - out) / (run + ov + (shed ? 0.05 : 0)) * ROOF_ROWS;
+    const i = Math.floor(row), f = row - i;
+    return profile(i / ROOF_ROWS, v.curve) * (1 - f) + profile((i + 1) / ROOF_ROWS, v.curve) * f;
+  };
+  const wall = sample(0);
+  const drop = Math.min(0.2, ov * rise / run, (0.045 + rise * wall) / (1 - wall));
+  const clearance = (out: number) => 0.06 - drop + (rise + drop) * sample(out) - 0.015;
+  return { alongX, shed, drop, rise, clearance };
+}
+
 function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => number, roofC: V3, wood: V3, wall: V3, trim: V3, out: HouseBuild, lay: Layout) {
   const kind = vkind(v);
   const w = v.x1 - v.x0, d = v.z1 - v.z0;
@@ -226,9 +251,8 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const ov = v.overhang;
   const roofType = kind === "tower" ? "hip" : v.roof;
   if (roofType === "flat") { flatRoof(mb, v, yb, h, trim, wood, r); return; }
-  const H = ridgeRise(v);
+  const { rise: H, drop } = roofSeat(v);
   const half = span / 2;
-  const drop = Math.min(0.2, ov * H / (roofType === "shed" ? span : half));
   const yE = yb + 0.06 - drop;
   const Ht = H + drop;
   // local frame: a = along the ridge, c = across it
@@ -236,7 +260,7 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2;
   const lenA = alongX ? w : d;
   const W = (a: number, c: number, y: number): V3 => [cx + A[0] * a + C[0] * c, y, cz + A[2] * a + C[2] * c];
-  const rows = 7;
+  const rows = ROOF_ROWS;
   const tile = roofC, under = hexRGB("#6b4a33");
   const plane = (E0: V3, E1: V3, R0: V3, R1: V3, out3: V3, lenFn: number) => {
     // rows from eave (t=0) to ridge (t=1); y from the profile
