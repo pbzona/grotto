@@ -48,7 +48,7 @@ function relief(dh: Node, sx: Node, sy: Node): Node {
   return det.abs().mul(n).sub(grad).normalize();
 }
 
-export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Texture; light: THREE.Texture }) {
+export function createMaterials(tex: { paint: THREE.Texture; water: import("./terrain.ts").WaterMap; light: THREE.Texture }) {
   const warmLamp = hex("#ffb35c");
 
   // ---------------- terrain ----------------
@@ -123,60 +123,88 @@ export function createMaterials(tex: { paint: THREE.Texture; water: THREE.Textur
     const p = positionLocal;
     return vec3(p.x, p.y.add(wave(positionWorld, time).mul(0.025)), p.z);
   })();
+  const map = tex.water;
+  const wake = uniform(map.wake);
+  const viewWater = normalize(cameraPosition.sub(positionWorld));
+  const toCam = viewWater.xz.div(max(length(viewWater.xz), 0.001));
+  const across = vec2(toCam.y, toCam.x.negate());
+  // A single moving field of short brush strokes breaks up reflected colours, glints and lanterns.
+  const shimmer = n3(vec3(positionWorld.x.mul(2.4), positionWorld.z.mul(7.5), time.mul(0.86)));
+  const ripple = mx_noise_float(vec3(positionWorld.x.mul(1.8), positionWorld.z.mul(1.8), time.mul(0.44)));
   water.normalNode = Fn(() => {
     const p = positionWorld, t = time;
-    const e = 0.08;
-    const hx = wave(p.add(vec3(e, 0, 0)), t).sub(wave(p.sub(vec3(e, 0, 0)), t));
-    const hz = wave(p.add(vec3(0, 0, e)), t).sub(wave(p.sub(vec3(0, 0, e)), t));
-    const rip = mx_noise_float(vec3(p.x.mul(2.4), p.z.mul(2.4), t.mul(0.6))).mul(0.08);
-    const ripz = mx_noise_float(vec3(p.x.mul(2.4).add(9), p.z.mul(2.4), t.mul(0.6))).mul(0.08);
-    return transformNormalToView(normalize(vec3(hx.mul(-0.9).add(rip), 1, hz.mul(-0.9).add(ripz))));
+    // Analytic swell slopes instead of evaluating the wave four times per pixel.
+    const a = cos(p.x.mul(0.9).add(t.mul(1.1)));
+    const b = cos(p.z.mul(1.3).sub(t.mul(0.8)).add(p.x.mul(0.4)));
+    const c = cos(p.x.mul(2.7).add(p.z.mul(2.1)).add(t.mul(2.2)));
+    const hx = a.mul(0.45).add(b.mul(0.14)).add(c.mul(0.405));
+    const hz = b.mul(0.455).add(c.mul(0.315));
+    return transformNormalToView(normalize(vec3(hx.mul(-0.12).add(ripple.mul(0.085)), 1, hz.mul(-0.12).add(shimmer.sub(0.5).mul(0.14)))));
   })();
   const waterSample = Fn(() => {
-    const p = positionWorld;
-    const uvw = p.xz.div(N);
-    const inside = step(0, uvw.x).mul(step(0, uvw.y)).mul(step(uvw.x, 1)).mul(step(uvw.y, 1));
-    const s = texture(tex.water, uvw.clamp(0.0005, 0.9995));
-    const depth = mix(float(4), s.r.mul(4), inside);
-    const foamPost = s.g.mul(inside);
-    return vec4(depth, foamPost, inside, 0);
+    const p = positionWorld.xz;
+    const margin = min(p, vec2(N).sub(p));
+    const edge = min(margin.x, margin.y);
+    // The bed ends at the map edge. Hide it before it ends, but continue the colour ramp out to sea.
+    const s = texture(map, p.mul(1 - 1 / map.image.width).div(N).add(0.5 / map.image.width));
+    const depth = s.r.mul(4);
+    // A cliff drops steeply into deep water. Don't extend its zero-depth texels out to sea.
+    const uneven = sin(p.x.mul(0.75).add(p.y.mul(0.42))).mul(0.65).add(ripple.mul(0.25));
+    const offshore = float(1).sub(smoothstep(-2.4, 0, edge.add(uneven.mul(0.35))));
+    const shelf = float(1).sub(smoothstep(-5, 3, edge.add(uneven)));
+    const sea = mix(offshore, shelf, smoothstep(0.2, 1.7, depth));
+    return vec3(mix(depth, 4, sea), s.g.mul(smoothstep(-0.5, 0, edge)), smoothstep(0, 2.5, edge));
   });
   const ws = waterSample();
   const depthN = ws.x, foamPost = ws.y;
-  const shoreFoam = Fn(() => {
+  const foam = Fn(() => {
     const p = positionWorld, t = time;
-    const n = n3(vec3(p.x.mul(1.8), p.z.mul(1.8), t.mul(0.4)));
+    const n = ripple.mul(0.5).add(0.5);
     const edge = float(0.12).add(sin(t.mul(1.4).add(p.x.mul(0.7)).add(p.z.mul(0.5))).mul(0.05)).add(n.mul(0.08));
-    const line = smoothstep(edge, edge.mul(0.4), depthN).mul(smoothstep(0.0, 0.03, depthN.add(0.02)));
-    const band2 = smoothstep(0.05, 0.0, abs(depthN.sub(edge.mul(2.2)))).mul(n.mul(1.4).sub(0.4).clamp()).mul(0.6);
-    const post = smoothstep(0.35, 0.75, foamPost.mul(n.mul(0.8).add(0.45))).mul(0.85);
-    return max(max(line, band2), post);
-  });
-  const foam = shoreFoam();
+    const line = float(1).sub(smoothstep(edge.mul(0.35), edge, depthN)).mul(mix(0.5, 1, n));
+    const crest = abs(depthN.sub(edge.mul(2.2)).add(shimmer.sub(0.5).mul(0.08)));
+    const band = float(1).sub(smoothstep(0.01, 0.065, crest)).mul(smoothstep(0.32, 0.7, n)).mul(0.62);
+    const post = smoothstep(0.25, 0.78, foamPost.mul(n.mul(0.8).add(0.45))).mul(0.85);
+    // Diverging bow waves and a shorter, broken ribbon of churn behind the stern.
+    const strength = length(wake.zw), heading = wake.zw.div(max(0.001, strength));
+    const delta = p.xz.sub(wake.xy);
+    const aft = dot(delta, heading).negate();
+    const side = abs(dot(delta, vec2(heading.y, heading.x.negate())));
+    const bow = abs(side.sub(aft.mul(0.29).add(0.58)).add(ripple.mul(0.18)));
+    const arms = float(1).sub(smoothstep(0.02, 0.2, bow)).mul(smoothstep(-1.8, -0.4, aft));
+    const churn = float(1).sub(smoothstep(0.12, 0.8, side)).mul(smoothstep(1.4, 2.2, aft));
+    const trail = max(arms, churn).mul(strength).mul(float(1).sub(smoothstep(1.5, 7, aft))).mul(smoothstep(0.2, 0.77, shimmer));
+    return max(max(line, band), max(post, trail));
+  })();
   const farFog = smoothstep(70, 330, length(positionWorld.xz.sub(cameraPosition.xz)));
   water.colorNode = Fn(() => {
     const shallow = hex("#6fdcc9"), mid = hex("#22a8ad"), deep = hex("#0e6378"), ocean = hex("#0b4e68");
-    const c = mix(shallow, mid, smoothstep(0.0, 0.9, depthN)).toVar();
-    c.assign(mix(c, deep, smoothstep(0.9, 2.6, depthN)));
-    c.assign(mix(c, ocean, smoothstep(3.2, 4.0, depthN)));
+    const c = mix(shallow, mid, smoothstep(0.0, 1.3, depthN)).toVar();
+    c.assign(mix(c, deep, smoothstep(0.7, 2.85, depthN)));
+    c.assign(mix(c, ocean, smoothstep(2.65, 4.0, depthN)));
+    const jitter = shimmer.sub(0.5).mul(0.95).add(ripple.mul(0.27));
+    const uv = positionWorld.xz.add(across.mul(jitter)).div(N);
+    const push = toCam.mul(float(1.35).sub(viewWater.y.mul(0.8)).add(jitter.mul(0.45))).div(N);
+    const refl = texture(map.reflections, uv.sub(push)).mul(0.65).add(texture(map.reflections, uv.sub(push.mul(2.4))).mul(0.35));
+    const brush = smoothstep(0.3, 0.73, shimmer).mul(0.43).add(0.055).mul(ws.z);
+    c.assign(c.mul(float(1).sub(refl.a.mul(brush))).add(refl.rgb.mul(brush)));
     c.assign(mix(c, hex("#f6f1e2"), foam));
     return c.mul(cloudShade(positionWorld)).mul(float(1).sub(farFog));
   })();
   water.opacityNode = Fn(() => {
-    const a = mix(float(0.28), float(0.93), smoothstep(0.0, 1.6, depthN)).add(smoothstep(2.6, 3.4, depthN).mul(0.07));
-    return max(a, foam.mul(0.95));
+    const a = mix(float(0.31), float(0.94), smoothstep(0.0, 2.05, depthN)).add(smoothstep(2.1, 3.2, depthN).mul(0.06));
+    return max(mix(float(1), a, ws.z), foam.mul(0.95));
   })();
   water.emissiveNode = Fn(() => {
-    const view = normalize(cameraPosition.sub(positionWorld));
-    const fres = pow(float(1).sub(max(view.y, 0)), 4);
+    const fres = pow(float(1).sub(max(viewWater.y, 0)), 4);
     const sky = mix(U.skyHorizon, U.skyTop, 0.35);
     // lantern light smeared across the water toward the viewer
-    const toCam = normalize(vec2(view.x, view.z));
     const p = positionWorld;
     const g = lightGlow(tex.light, p).add(lightGlow(tex.light, p.add(vec3(toCam.x.mul(-0.6), 0, toCam.y.mul(-0.6))))).add(lightGlow(tex.light, p.add(vec3(toCam.x.mul(-1.3), 0, toCam.y.mul(-1.3)))));
-    const shimmer = n3(vec3(p.x.mul(3), p.z.mul(9), time.mul(1.2)));
-    const near = sky.mul(fres.mul(0.45)).add(warmLamp.mul(g.mul(U.night).mul(shimmer).mul(0.45)));
-    return mix(near, U.skyHorizon, farFog);
+    const sunPath = smoothstep(0.45, 0.97, dot(toCam, U.sunDir.xz).negate());
+    const glint = smoothstep(0.76, 0.89, shimmer).mul(smoothstep(0.04, 0.42, ripple)).mul(sunPath.add(0.38));
+    const near = sky.mul(fres.mul(0.45)).add(warmLamp.mul(g.mul(U.night).mul(shimmer).mul(0.45)).mul(ws.z));
+    return mix(near.add(U.sunColor.mul(glint).mul(float(1).sub(U.night))), U.skyHorizon, farFog);
   })();
 
   // ---------------- buildings / props (one material, vertex colours + a pattern id) ----------------

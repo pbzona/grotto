@@ -1,9 +1,26 @@
 import * as THREE from "three/webgpu";
-import { N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, type World, type GrottoDims } from "./world.ts";
+import { N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, SHOP_DIMS, type World, type GrottoDims } from "./world.ts";
+import { PALETTES } from "./house-model.ts";
 
 export const RES = 4;              // mesh subdivisions per cell
 export const GRID = N * RES + 1;   // vertices per side
 const SKIRT_BOTTOM = BASE_Y - 1.2;
+
+const REFL_RES = 2, REFL_SIZE = N * REFL_RES;
+
+/** Static reflection colour is baked only on structure edits; the wake moves via a uniform. */
+export class WaterMap extends THREE.DataTexture {
+  // Sloop xz, then forward vector scaled by wake strength.
+  readonly wake = new THREE.Vector4(0, 0, 0, 0);
+  readonly reflectionData = new Uint8Array(REFL_SIZE * REFL_SIZE * 4);
+  readonly reflections = new THREE.DataTexture(this.reflectionData, REFL_SIZE, REFL_SIZE);
+
+  constructor(data: Uint8Array) {
+    super(data, GRID, GRID, THREE.RGBAFormat);
+    this.magFilter = this.minFilter = THREE.LinearFilter;
+    this.reflections.magFilter = this.reflections.minFilter = THREE.LinearFilter;
+  }
+}
 
 interface Vault { x: number; z: number; c: number; s: number; g: GrottoDims }
 
@@ -14,7 +31,7 @@ export class Terrain {
   seabed: THREE.Mesh;
   paintTex: THREE.DataTexture;
   /** r = depth below the water line (0..4 units), g = foam from things standing in the water */
-  waterTex: THREE.DataTexture;
+  waterTex: WaterMap;
   private waterData: Uint8Array;
   private geo = new THREE.BufferGeometry();
   /** per vertex: 0 plain, 1 cut away over a grotto shell, 2 carved mouth, 3 restored ground over a vault */
@@ -37,9 +54,7 @@ export class Terrain {
     this.paintTex = new THREE.DataTexture(world.paint, N, N, THREE.RGBAFormat);
     this.paintTex.magFilter = this.paintTex.minFilter = THREE.LinearFilter;
     this.waterData = new Uint8Array(GRID * GRID * 4);
-    this.waterTex = new THREE.DataTexture(this.waterData, GRID, GRID, THREE.RGBAFormat);
-    this.waterTex.magFilter = this.waterTex.minFilter = THREE.LinearFilter;
-    this.waterTex.wrapS = this.waterTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.waterTex = new WaterMap(this.waterData);
     this.rebuild();
   }
 
@@ -180,37 +195,77 @@ export class Terrain {
       }
     }
     this.waterTex.needsUpdate = true;
+    this.bakeReflections();
+  }
+
+  /** Premultiplied linear colour footprints. Two rippled samples in the shader stretch them toward the camera. */
+  private bakeReflections() {
+    const map = this.waterTex.reflections, pixels = this.waterTex.reflectionData, w = this.world;
+    pixels.fill(0);
+    const stamp = (x: number, z: number, angle: number, width: number, depth: number, color: THREE.Color, strength: number) => {
+      const c = Math.cos(angle), s = Math.sin(angle), r = Math.hypot(width, depth) / 2;
+      const i0 = Math.max(0, Math.floor((x - r) * REFL_RES)), i1 = Math.min(REFL_SIZE, Math.ceil((x + r) * REFL_RES));
+      const j0 = Math.max(0, Math.floor((z - r) * REFL_RES)), j1 = Math.min(REFL_SIZE, Math.ceil((z + r) * REFL_RES));
+      for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+        const dx = (i + 0.5) / REFL_RES - x, dz = (j + 0.5) / REFL_RES - z;
+        if (Math.abs(dx * c + dz * s) > width / 2 || Math.abs(dz * c - dx * s) > depth / 2) continue;
+        const k = (j * REFL_SIZE + i) * 4;
+        pixels[k] = color.r * strength; pixels[k + 1] = color.g * strength;
+        pixels[k + 2] = color.b * strength; pixels[k + 3] = strength;
+      }
+    };
+    const wood = new THREE.Color("#815437");
+    for (const e of w.edges.values()) {
+      const a = w.nodes.get(e.a), b = w.nodes.get(e.b);
+      if (!a || !b) continue;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      stamp((a.x + b.x) / 2, (a.z + b.z) / 2, Math.atan2(dz, dx), Math.hypot(dx, dz), e.width, wood, 130);
+    }
+    for (const p of w.props.values()) {
+      if (p.type === "bakery" || p.type === "market" || p.type === "boatyard") {
+        const { w, d } = SHOP_DIMS[p.type];
+        stamp(p.x, p.z, p.rot, w, d, new THREE.Color(p.type === "boatyard" ? "#ac7455" : "#edac72"), 210);
+      } else if (p.type === "hull") {
+        const { len, wid } = hullDims(p);
+        stamp(p.x, p.z, p.rot, len, wid, wood, 235);
+      } else if (p.type === "sloop" || p.type === "rowboat") {
+        stamp(p.x, p.z, p.rot, 0.9, p.type === "sloop" ? 3.8 : 1.9, wood, 175);
+      }
+    }
+    for (const h of w.houses.values()) {
+      const palette = PALETTES[h.palette % PALETTES.length];
+      const tint = new THREE.Color(palette.wall).lerp(new THREE.Color(palette.roof), 0.32);
+      for (const v of h.volumes) stamp((v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2, 0, v.x1 - v.x0, v.z1 - v.z0, tint, 255);
+    }
+    map.needsUpdate = true;
   }
 
   /** The cove's outer walls: sandstone dropping to the seabed. */
   private buildSkirt() {
     const w = this.world;
-    const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
-    const edge: [number, number, number, number][] = [];
+    // Keep the editable rim fixed. Flare the lower rock out in two irregular steps,
+    // sharing corner positions so even a raised map corner has no cracks.
+    const pos: number[] = [], idx: number[] = [];
     const L = N * RES;
-    for (let i = 0; i < L; i++) edge.push([i / RES, 0, 0, -1]);
-    for (let j = 0; j < L; j++) edge.push([N, j / RES, 1, 0]);
-    for (let i = L; i > 0; i--) edge.push([i / RES, N, 0, 1]);
-    for (let j = L; j > 0; j--) edge.push([0, j / RES, -1, 0]);
-    const n = edge.length;
-    for (let e = 0; e < n; e++) {
-      const [x0, z0, nx, nz] = edge[e], [x1, z1] = edge[(e + 1) % n];
-      const y0 = w.height(Math.min(N - 1e-3, Math.max(1e-3, x0)), Math.min(N - 1e-3, Math.max(1e-3, z0)));
-      const y1 = w.height(Math.min(N - 1e-3, Math.max(1e-3, x1)), Math.min(N - 1e-3, Math.max(1e-3, z1)));
-      const b = pos.length / 3;
-      pos.push(x0, y0, z0, x1, y1, z1, x1, SKIRT_BOTTOM, z1, x0, SKIRT_BOTTOM, z0);
-      for (let q = 0; q < 4; q++) nrm.push(nx, 0, nz);
-      idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+    for (let e = 0; e < 4 * L; e++) {
+      const u = e % L / RES;
+      const x = e < L ? u : e < 2 * L ? N : e < 3 * L ? N - u : 0;
+      const z = e < L ? 0 : e < 2 * L ? u : e < 3 * L ? N : N - u;
+      const y = w.height(Math.min(N - 1e-3, Math.max(1e-3, x)), Math.min(N - 1e-3, Math.max(1e-3, z)));
+      const rock = 0.9 + 0.45 * Math.sin(x * 0.83 + z) + 0.19 * Math.cos(x * 2.4 - z * 2);
+      const spread = rock * THREE.MathUtils.smoothstep(y - WATER_Y, 0, 2);
+      const dx = spread * (x / N * 2 - 1), dz = spread * (z / N * 2 - 1);
+      pos.push(x, y, z, x + dx * 0.44, y - (y - SKIRT_BOTTOM) * 0.26, z + dz * 0.44,
+        x + dx * 1.7, SKIRT_BOTTOM, z + dz * 1.7);
+      for (let k = 0; k < 2; k++) {
+        const a = e * 3 + k, b = ((e + 1) % (4 * L)) * 3 + k;
+        idx.push(a, b, b + 1, a, b + 1, a + 1);
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
     g.setIndex(idx);
-    // make sure the faces point outward whichever winding the edge walk produced
-    const t = new THREE.Vector3(), a = new THREE.Vector3(), c = new THREE.Vector3();
-    t.set(pos[3] - pos[0], pos[4] - pos[1], pos[5] - pos[2]); a.set(pos[9] - pos[0], pos[10] - pos[1], pos[11] - pos[2]);
-    c.crossVectors(a, t);
-    if (c.z * edge[0][3] < 0) { for (let i = 0; i < idx.length; i += 3) { const s = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = s; } g.setIndex(idx); }
+    g.computeVertexNormals();
     this.skirt.geometry.dispose();
     this.skirt.geometry = g;
   }

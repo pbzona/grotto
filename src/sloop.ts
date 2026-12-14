@@ -10,7 +10,7 @@ export class VillageSloop {
   pose: SloopPose | null = null;
   private boat: Boat;
 
-  constructor(buildingMat: THREE.Material) {
+  constructor(buildingMat: THREE.Material, private wake: THREE.Vector4) {
     this.boat = buildBoat({ id: "village-sloop", type: "sloop", x: 0, z: 0, rot: 0, seed: 0.37 }, buildingMat);
     this.boat.vis = 0; this.boat.mesh.visible = false;
     this.group.add(this.boat.mesh);
@@ -25,5 +25,9 @@ export class VillageSloop {
     if (p) { b.x = p.x; b.z = p.z; b.rot = p.rot; b.vis = p.vis; b.moving = p.moving; }
     else b.vis = 0;
     updateBoat(b, t);
+    // Match the sail-away scale and ease the wake off as she swings into her berth.
+    const berth = this.plan?.berth;
+    const strength = p?.moving && berth ? p.vis * THREE.MathUtils.smoothstep(Math.hypot(p.x - berth.x, p.z - berth.z), 0, 2) : 0;
+    this.wake.set(b.x, b.z, -Math.sin(b.rot) * strength, Math.cos(b.rot) * strength);
   }
 }

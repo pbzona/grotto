@@ -215,13 +215,17 @@
     ok('the village sloop is moored overnight', sl.pose && sl.pose.vis === 1 && !sl.pose.moving);
     a.hour = 12.5; g.updateVillagers(0);
     ok('the village sloop is off the map at noon', sl.pose.vis === 0);
-    let worst = Infinity, edge = false;
+    const water = a.d.terrain.waterTex;
+    ok('water reflects structures without a wake while the sloop is away', water.reflectionData.some(v => v) && !water.wake.z && !water.wake.w);
+    let worst = Infinity, edge = false, wake = false;
     for (let h = sl.plan.depart; h < sl.plan.depart + sl.plan.travel; h += 0.05) {
       a.hour = h; g.updateVillagers(0);
       const p = sl.pose;
+      if (Math.hypot(water.wake.z, water.wake.w) > 0.5 && water.wake.x === p.x && water.wake.y === p.z) wake = true;
       if (p.vis > 0.05) worst = Math.min(worst, 0.2 - w.height(Math.min(47.9, Math.max(0.1, p.x)), Math.min(47.9, Math.max(0.1, p.z))));
       if (p.x < 0 || p.z < 0 || p.x > 48 || p.z > 48) edge = true;
     }
+    ok('the wake follows the moving sloop', wake);
     ok('the village sloop sails out past the map edge over deep water', edge && worst > 0.4, `depth ${worst.toFixed(2)}`);
     a.hour = hour; g.updateVillagers(0); reset();
   }

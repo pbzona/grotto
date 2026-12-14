@@ -197,7 +197,7 @@ async function boot() {
   const smuggling = new Contraband(mats.building);
   scene.add(smuggling.group);
   // the village sloop: out past the map edge by day, alongside the pier head at night
-  const sloop = new VillageSloop(mats.building);
+  const sloop = new VillageSloop(mats.building, terrain.waterTex.wake);
   scene.add(sloop.group);
   let seenVersion = -1, walkedVersion = -1, sinceSync = 1;
   let paths: Paths = world;
