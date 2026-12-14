@@ -1,5 +1,5 @@
 import { type Prop, type World, SHOP_DIMS, BOATYARD_SLIP, WATER_Y, shopBase, type ShopType } from "./world.ts";
-import { MeshBuilder, M, hexRGB, rng } from "./mesh.ts";
+import { MeshBuilder, M, hexRGB, hsh, rng } from "./mesh.ts";
 import type { Light } from "./houses.ts";
 
 const color = (m: MeshBuilder, hex: string, pattern: number) => m.paint(hexRGB(hex), pattern);
@@ -66,22 +66,37 @@ function market(m: MeshBuilder, p: Prop, L: Light[], onWater: boolean) {
   for (let i = 0; i < 3; i++) {
     const x0 = -hw + i * w / 3, x1 = x0 + w / 3, top = 2.58 + (i % 2) * 0.19;
     const tint = Math.floor(r() * cloth.length);
+    // All stripes share a fold line; hash the slack without advancing the goods RNG.
+    const slack = 0.06 + hsh(p.seed + i * 3.7) * 0.04;
+    const span = hd - 0.15;
+    const folds = [[0, top], [span / 2, (top + 2.22) / 2 - slack], [span, 2.22], [hd + 0.16, 2.12]];
     for (let k = 0; k < 6; k++) {
       const a = x0 + (x1 - x0) * k / 6, b = x0 + (x1 - x0) * (k + 1) / 6;
       color(m, cloth[k % 2 ? tint : (tint + 1) % cloth.length], M.cloth);
-      m.quad([[a, 2.12, -hd - 0.16], [b, 2.12, -hd - 0.16], [b, top, 0], [a, top, 0]], [0, 1, -1]);
-      m.quad([[a, top, 0], [b, top, 0], [b, 2.12, hd + 0.16], [a, 2.12, hd + 0.16]], [0, 1, 1]);
+      for (const side of [-1, 1]) for (let j = 1; j < folds.length; j++) {
+        const [z0, y0] = folds[j - 1], [z1, y1] = folds[j];
+        m.quad([[a, y0, side * z0], [b, y0, side * z0], [b, y1, side * z1], [a, y1, side * z1]], [0, 1, side]);
+      }
     }
     color(m, dark, M.plank); m.beam([x0, top + 0.02, 0], [x1, top + 0.02, 0], [0, 0, 1], 0.025, 0.025);
+  }
+  color(m, cream, M.cloth);
+  for (const side of [-1, 1]) {
+    const z = side * (hd + 0.16);
+    m.quad([[-hw, 2.12, z], [hw, 2.12, z], [hw, 2.07, z + side * 0.01], [-hw, 2.07, z + side * 0.01]], [0, 0, side]);
   }
   // A scalloped front edge gives the pavilion a market silhouette from the quay.
   for (let i = 0; i < 12; i++) {
     const x0 = -hw + i * w / 12, x1 = x0 + w / 12;
     color(m, cloth[i % 3 === 0 ? 2 : i % 2 ? 0 : 1], M.cloth);
-    m.tri([[x0, 2.1, hd + 0.17], [x1, 2.1, hd + 0.17], [(x0 + x1) / 2, 1.88, hd + 0.19]], [0, 0, 1]);
+    m.tri([[x0, 2.07, hd + 0.17], [x1, 2.07, hd + 0.17], [(x0 + x1) / 2, 1.88, hd + 0.19]], [0, 0, 1]);
   }
   const table = (x: number, z: number, goods: "fish" | "produce" | "cloth") => {
-    color(m, plank, M.plank); m.box([x - 0.42, 0.55, z - 0.62], [x + 0.42, 0.68, z + 0.62]);
+    for (let i = -1; i <= 1; i++) {
+      const centre = x + i * 0.28;
+      m.paint(hexRGB(plank, 0.94 + hsh(p.seed + centre) * 0.2), M.plank);
+      m.box([centre - 0.14, 0.55, z - 0.62], [centre + 0.14, 0.68, z + 0.62], i === 0 ? "+x-x" : i < 0 ? "+x" : "-x");
+    }
     for (const xx of [x - 0.34, x + 0.34]) for (const zz of [z - 0.51, z + 0.51]) frame(m, xx, zz, 0.55, 0);
     if (goods === "produce") for (let i = 0; i < 4; i++) basket(m, x + (i % 2 ? 0.24 : -0.24), z - 0.4 + Math.floor(i / 2) * 0.5, 0.68, r());
     else if (goods === "cloth") {
@@ -125,6 +140,8 @@ function market(m: MeshBuilder, p: Prop, L: Light[], onWater: boolean) {
       }
     }
   }
+  color(m, dark, M.cloth);
+  for (const x of [-0.24, 0.24]) m.tube([[x, 2.1, hd - 0.1], [x, 1.85, hd + 0.16]], 0.016, 4);
   color(m, "#806046", M.plank); m.box([-0.32, 1.42, hd + 0.13], [0.32, 1.85, hd + 0.2]);
   if (layout === 0) {
     color(m, "#f1dfb5", M.plain); m.blob([0, 1.64, hd + 0.22], [0.22, 0.075, 0.02], 7, 0);

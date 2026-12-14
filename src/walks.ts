@@ -244,8 +244,9 @@ const jointHalf = (world: World, n: WalkNode) => world.edgesOf(n.id).reduce((m, 
 function post(world: World, mb: MeshBuilder, x: number, z: number, top: number, out: WalkBuild, r = 0.075) {
   const g = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
   if (top - g < 0.15) return;
-  mb.paint(hexRGB(TAR), M.plank);
-  mb.cyl(x, z, g - 0.35, top, r, r * 0.88, 7, true, hsh(x * 3 + z * 7));
+  const grain = hsh(x * 3 + z * 7);
+  mb.paint(hexRGB(TAR, 0.91 + grain * 0.18), M.plank);
+  mb.cyl(x, z, g - 0.35, top, r, r * 0.88, 7, true, grain);
   if (g < WATER_Y) out.foam.push({ x, z, r: r * 0.6 });
 }
 
@@ -346,8 +347,17 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
       const y = yAt(d) + (hsh(i * 1.3 + r0 * 10) - 0.5) * 0.012;
       const tone = 0.8 + hsh(i * 7.9 + r0 * 3) * 0.3;
       const ofs = (hsh(i * 2.1 + r0) - 0.5) * 0.06;
-      mb.paint(hexRGB(DECK, tone), M.plank);
+      const weathered = hsh(i * 4.6 + r0) < 0.18;
+      mb.paint(hexRGB(weathered ? "#a08a70" : DECK, tone), M.plank);
       mb.beam(P(d, -hw + ofs, y - 0.03), P(d, hw + ofs, y - 0.03), u, bw / 2 - 0.012, 0.03);
+      // Square iron heads over the two stringers, flush to the individual board.
+      if (bw > 0.1 && i % 3 === 0) {
+        mb.paint(hexRGB("#56473b"), M.metal);
+        for (const off of [-0.8 * hw, 0.8 * hw]) {
+          const pin = (a: number, b: number) => P(d + a, off + b, y + 0.003);
+          mb.quad([pin(-0.02, -0.02), pin(0.02, -0.02), pin(0.02, 0.02), pin(-0.02, 0.02)], [0, 1, 0]);
+        }
+      }
     }
     // stringers
     mb.paint(hexRGB("#6b4a33"), M.plank);
@@ -477,8 +487,18 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
       }
     } else if (g < WATER_Y - 0.2) {
       // pier end: bollards, a ladder down to the water, often a lantern
-      mb.paint(hexRGB("#3b332c"), M.metal);
-      for (const side of [-1, 1]) mb.cyl(n.x + sx * side * (w / 2 - 0.16) + ux * 0.18, n.z + sz * side * (w / 2 - 0.16) + uz * 0.18, n.y, n.y + 0.22, 0.07, 0.06, 7);
+      for (const side of [-1, 1]) {
+        const x = n.x + sx * side * (w / 2 - 0.16) + ux * 0.18;
+        const z = n.z + sz * side * (w / 2 - 0.16) + uz * 0.18;
+        mb.paint(hexRGB("#3b332c"), M.metal);
+        mb.cyl(x, z, n.y, n.y + 0.18, 0.07, 0.06, 7, false);
+        mb.cyl(x, z, n.y + 0.18, n.y + 0.22, 0.1, 0.09, 7);
+        for (let turn = 0; turn < 3; turn++) {
+          const y = n.y + 0.045 + turn * 0.036;
+          mb.paint(hexRGB("#b89a70", turn === 1 ? 0.8 : 1), M.cloth);
+          mb.cyl(x, z, y, y + 0.031, 0.09, 0.085, 7);
+        }
+      }
       mb.paint(hexRGB("#6b4a33"), M.plank);
       const lx = n.x - ux * 0.05, lz = n.z - uz * 0.05;
       for (const side of [-1, 1]) mb.beam([lx + sx * side * 0.18, WATER_Y - 0.4, lz + sz * side * 0.18], [lx + sx * side * 0.18, n.y + 0.4, lz + sz * side * 0.18], [ux, 0, uz], 0.025, 0.025);
