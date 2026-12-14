@@ -688,9 +688,11 @@ export class Tools {
       const wall = (part: Volume, side: number, a?: number, b?: number) => {
         const S = sideLine(part, side), alongX = side % 2 === 0;
         const lo = a ?? (alongX ? part.x0 : part.z0), hi = b ?? (alongX ? part.x1 : part.z1);
+        // Float above the wall but behind shutters (0.03), frames (0.035) and floor bands (0.05).
+        const washDepth = 0.015;
         const point = (u: number, y: number) => V(
-          (alongX ? u : S.a[0]) + S.n[0] * 0.05 + (y - base) * lay.lean[0], y,
-          (alongX ? S.a[1] : u) + S.n[1] * 0.05 + (y - base) * lay.lean[1],
+          (alongX ? u : S.a[0]) + S.n[0] * washDepth + (y - base) * lay.lean[0], y,
+          (alongX ? S.a[1] : u) + S.n[1] * washDepth + (y - base) * lay.lean[1],
         );
         const top = base + walledFloors(part) * FLOOR_H;
         return [point(lo, base), point(hi, base), point(hi, top), point(lo, top)];

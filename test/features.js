@@ -32,6 +32,29 @@
   const segs = hs().filter(m => m.userData.handle.t === 'seg');
   ok('segment handles revealed on one wall', segs.length >= 2 && segs.every(m => m.userData.handle.side === 0), String(segs.length));
   const sg = segs[0]; // south wall, facing the camera
+  {
+    const { houseLayout, sideLine } = await import('/src/house-model.ts');
+    const { base, lean } = houseLayout(w, h);
+    const checkWash = side => {
+      const { a, n } = sideLine(h.volumes[0], side);
+      const pos = t.layer.wash.geometry.getAttribute('position');
+      if (pos.count !== 6) return false;
+      for (let i = 0; i < pos.count; i++) {
+        const dy = pos.getY(i) - base;
+        const depth = (pos.getX(i) - a[0] - dy * lean[0]) * n[0] + (pos.getZ(i) - a[1] - dy * lean[1]) * n[1];
+        if (!(depth > 0.005 && depth < 0.025)) return false;
+      }
+      return true;
+    };
+    ok('revealed wall tint stays between plaster and trim', checkWash(0));
+    t.layer.setHot(sg);
+    ok('wing segment tint stays behind crossbeams', checkWash(0));
+    for (const m of hs().filter(m => m.userData.handle.t === 'side')) {
+      t.layer.setHot(m);
+      ok('stretch tint follows the leaning wall behind its trim', checkWash(m.userData.handle.side));
+    }
+    t.layer.setHot(null);
+  }
   const nv = h.volumes.length;
   drag(scr(sg.position.x, sg.position.y, sg.position.z), scr(sg.position.x, sg.position.y, sg.position.z + 1.6)); a.update(0);
   const edited = w.houses.get(h.id);
