@@ -114,8 +114,9 @@ export class WorldOps {
     };
     const next = this.walkTarget(target);
     if (!next) return reject("No walkway here");
-    if (next.id === fromId) return reject("Pick another post");
-    if (Math.hypot(next.x - from.x, next.z - from.z) > 14) return reject("That's a long way — add a post in between");
+    const distance = Math.hypot(next.x - from.x, next.z - from.z);
+    if (next.id === fromId || distance < 0.3) return reject("Pick another post");
+    if (distance > 14) return reject("That's a long way — add a post in between");
     const edges = new Set(this.world.edges.keys());
     if (!this.world.edgesOf(fromId).some(e => e.a === next.id || e.b === next.id)) {
       if (style === "path") {

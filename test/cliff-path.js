@@ -45,7 +45,10 @@
   click(water); app.update(0);
   ok('rejected span leaves no posts or cuts', world.nodes.size === 2 && world.edges.size === 1 && world.height(22, 20.5) === cut);
   ok('water rejection recommends a dock', document.querySelector('#toast').textContent.includes('dock'));
-  tools.endChain(); press('Deck');
+  ok('rejection keeps the starting point for a retry', tools.chain && Math.abs(tools.chain.x - 15) < 0.1);
+  tools.endChain(); click(water);
+  ok('a stone path cannot start on water', !tools.chain && !app.edits.active);
+  press('Deck');
   click(aim(15, 28)); click(aim(21, 28)); tools.endChain(); app.update(0);
   ok('deck placement also honors rail choice', [...world.edges.values()].some(e => e.style === 'deck' && e.rail));
   press('Cliff path');

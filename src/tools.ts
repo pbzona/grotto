@@ -1073,6 +1073,9 @@ export class Tools {
   private startWalkAt(p: { x: number; z: number }) {
     this.app.begin(true);
     const target = this.planWalkPoint(p, null);
+    if (this.walkStyle === "path" && (target.y <= WATER_Y || this.world.uncutHeight(target.x, target.z) <= WATER_Y)) {
+      this.app.cancel(); this.toast("Use a dock to cross water"); return;
+    }
     const result = this.app.ops.startWalk(target);
     if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     this.chain = result.value.node; this.chainTemp = result.value.pending;
@@ -1118,7 +1121,10 @@ export class Tools {
     if (!this.app.edits.active) this.app.begin(true);
     const result = this.app.ops.connectWalk(this.chain.id, this.planWalkPoint(p, this.chain), this.walkStyle, this.walkWidth, this.chainTemp, this.walkStyle !== "rope" && this.walkRail);
     if (!result.ok) {
-      this.app.cancel(); this.chain = null; this.chainTemp = null;
+      // A failed attempt should not cost the player the starting point. A provisional
+      // split, however, disappears when the gesture is cancelled.
+      this.app.cancel();
+      this.chain = this.chainTemp ?? this.world.nodes.get(this.chain.id) ?? null;
       if (result.why !== "Pick another post") this.toast(result.why);
       if (result.why.startsWith("Too steep")) this.walkLift = 0;
       return;
