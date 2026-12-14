@@ -623,6 +623,50 @@ export function washingLines(world: World, faces: Face[], mb: MeshBuilder) {
 
 // ---------- natural scatter: scrub, rocks, agaves and stone pines on open ground ----------
 const hash2 = (i: number, j: number, k: number) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
+function coastalTree(mb: MeshBuilder, r: () => number) {
+  // A dark, narrow cypress breaks up the horizontal sweep of the pine crowns.
+  const form = r(), cypress = form < 0.3, swept = form > 0.7;
+  const h = cypress ? 3.1 + r() : swept ? 1.6 + r() * 0.65 : 2.6 + r();
+  const lean = cypress ? 0.12 : (swept ? 0.78 : 0.35) + r() * 0.36;
+  const fork: V3 = [lean * 0.28, h * 0.56, 0], crown: V3 = [lean, h, 0];
+  mb.paint(hexRGB("#735440"), M.plank);
+  mb.tube([[0, -0.1, 0], fork, [lean * 0.8, h * 0.8, 0.08], crown], t => 0.13 - t * 0.08, 6);
+  if (cypress) {
+    for (let k = 0; k < 3; k++) {
+      const w = 0.46 - k * 0.1;
+      mb.paint(hexRGB(["#344f41", "#416144", "#577447"][k]), M.leaf);
+      mb.blob([lean * k, h * (0.44 + k * 0.25), 0], [w, h * 0.29, w], r() * 99, 0);
+    }
+    return;
+  }
+  const width = swept ? 0.64 : 0.83;
+  for (let k = 0; k < 3; k++) {
+    const a = k * Math.PI * 2 / 3 + r() * 0.35;
+    const tip = add(crown, [Math.cos(a) * width, -0.12 - r() * 0.32, Math.sin(a) * width]);
+    mb.paint(hexRGB("#735440"), M.plank);
+    mb.tube([fork, tip], t => 0.075 - t * 0.04, 4);
+    mb.paint(hexRGB(["#526f3f", "#44633c", "#617d44"][k]), M.leaf);
+    mb.blob(tip, [width * 1.15, 0.35, width], r() * 99, 0);
+  }
+  mb.paint(hexRGB("#70894a"), M.leaf);
+  mb.blob(crown, [width * 1.24, swept ? 0.32 : 0.48, width], r() * 99, 1);
+}
+
+function agave(mb: MeshBuilder, r: () => number) {
+  // Broad outer blades and upright new growth, folded along a central ridge.
+  for (let k = 0; k < 9; k++) {
+    const a = k * 2.4, dx = Math.cos(a), dz = Math.sin(a);
+    const reach = 0.48 - k * 0.046 + r() * 0.06, up = 0.23 + k * 0.05 + r() * 0.09;
+    const tip: V3 = [dx * reach, up, dz * reach];
+    const base: V3 = [0, 0, 0];
+    mb.paint(hexRGB(k < 4 ? "#558474" : k < 7 ? "#78a18b" : "#a4b880"), M.leaf);
+    for (const side of [-0.095, 0.095]) {
+      const edge: V3 = [dx * reach * 0.48 - dz * side, up * 0.34, dz * reach * 0.48 + dx * side];
+      mb.tri([edge, base, tip]); mb.tri([edge, tip, base]);
+    }
+  }
+}
+
 export function buildScatter(world: World, mb: MeshBuilder) {
   mb.setOwner("scatter");
   const blocked = (x: number, z: number, r: number) => {
@@ -650,47 +694,47 @@ export function buildScatter(world: World, mb: MeshBuilder) {
     if (h > dens) continue;
     const x = i + 0.2 + hash2(i, j, 2) * 0.6, z = j + 0.2 + hash2(i, j, 3) * 0.6;
     const y = world.height(x, z);
-    const e = 0.4;
-    const slope = Math.max(Math.abs(world.height(x + e, z) - world.height(x - e, z)), Math.abs(world.height(x, z + e) - world.height(x, z - e)));
-    if (slope > 0.12 || y < WATER_Y + 0.9) continue;
+    if (y < WATER_Y + 0.9) continue;
+    const east = world.height(x + 0.4, z), west = world.height(x - 0.4, z);
+    const south = world.height(x, z + 0.4), north = world.height(x, z - 0.4);
+    const ledge = y - Math.min(east, west, south, north) > 0.2;
+    if (ledge) {
+      // The outer edge may fall away, but the roots must sit on the shelf, not the riser.
+      if (Math.min(world.height(x + 0.14, z), world.height(x - 0.14, z),
+                   world.height(x, z + 0.14), world.height(x, z - 0.14)) < y - 0.06) continue;
+    } else if (Math.max(Math.abs(east - west), Math.abs(south - north)) > 0.12) continue;
     const pick = hash2(i, j, 4);
-    const kind = green > 0.4 ? (pick < 0.3 ? "bloom" : "scrub") : top ? (pick < 0.08 ? "pine" : pick < 0.2 ? "agave" : pick < 0.32 ? "rock" : "scrub") : (pick < 0.15 ? "agave" : pick < 0.25 ? "rock" : "scrub");
-    const r = kind === "pine" ? 1.3 : 0.4;
-    if (blocked(x, z, r)) continue;
+    const kind = green > 0.4 ? (pick < 0.3 ? "bloom" : "scrub")
+      : ledge ? (pick < 0.35 ? "rock" : pick < 0.6 ? "agave" : "scrub")
+      : top && pick < 0.12 ? "tree" : pick < 0.23 ? "agave" : pick < 0.35 ? "rock" : "scrub";
+    if (blocked(x, z, kind === "tree" ? 1.3 : 0.4)) continue;
     const rr = rng(h * 1000 + i);
-    const sc = 0.7 + rr() * 0.6;
+    const sc = (ledge ? 0.55 : 0.7) + rr() * (ledge ? 0.32 : 0.6);
     const prev = mb.xf;
-    const rot = rr() * Math.PI * 2, c = Math.cos(rot), s = Math.sin(rot);
+    // Align ledge clusters along the contour, with local +z facing downhill.
+    const rot = ledge ? Math.atan2(east - west, north - south) : rr() * Math.PI * 2;
+    const c = Math.cos(rot), s = Math.sin(rot);
     mb.xf = (q: V3) => [x + (q[0] * c - q[2] * s) * sc, y + q[1] * sc - 0.03, z + (q[0] * s + q[2] * c) * sc];
-    if (kind === "scrub" || kind === "bloom") {
-      const n = 2 + Math.floor(rr() * 2);
-      for (let k = 0; k < n; k++) { mb.paint(hexRGB(["#7b8a4c", "#8e9656", "#6d7d45", "#94904f"][Math.floor(rr() * 4)]), M.leaf); mb.blob([(rr() - 0.5) * 0.5, 0.12 + rr() * 0.08, (rr() - 0.5) * 0.5], [0.22, 0.17, 0.22], rr() * 99, 0); }
-      if (kind === "bloom") for (let k = 0; k < 3; k++) { mb.paint(hexRGB(["#c9577a", "#d36f8f", "#e08a4a"][k]), M.leaf); mb.blob([(rr() - 0.5) * 0.5, 0.26, (rr() - 0.5) * 0.5], [0.08, 0.06, 0.08], rr() * 99, 0); }
-    } else if (kind === "rock") {
-      mb.paint(hexRGB("#d9a36c"), M.rock); mb.blob([0, 0.08, 0], [0.34, 0.22, 0.28], rr() * 99, 0);
-    } else if (kind === "agave") {
-      mb.paint(hexRGB(rr() < 0.5 ? "#7d9a8a" : "#8aa38a"), M.leaf);
-      const nl = 9;
-      for (let k = 0; k < nl; k++) {
-        const a = (k / nl) * Math.PI * 2, len = 0.45 + rr() * 0.15, up = 0.25 + rr() * 0.25;
-        const dx = Math.cos(a), dz = Math.sin(a);
-        const tip: V3 = [dx * len, up, dz * len], b0: V3 = [-dz * 0.07, 0.02, dx * 0.07], b1: V3 = [dz * 0.07, 0.02, -dx * 0.07];
-        mb.tri([b0, b1, tip], [dx, 0.6, dz]); mb.tri([b0, b1, tip], [-dx, -0.6, -dz]);
+    if (kind === "tree") coastalTree(mb, rr);
+    else if (kind === "scrub" || kind === "bloom") {
+      const height = 0.2 + rr() * 0.16;
+      mb.paint(hexRGB(rr() < 0.5 ? "#587645" : "#788647"), M.leaf);
+      mb.blob([0, height * 0.6, 0], [0.33, height, 0.28], rr() * 99, 0);
+      mb.paint(hexRGB(rr() < 0.5 ? "#8e9c56" : "#9e994f"), M.leaf);
+      mb.blob([0.26, 0.1, 0.07], [0.22, 0.18, 0.19], rr() * 99, 0);
+      if (ledge) mb.blob([-0.1, 0, 0.21], [0.17, 0.28, 0.16], rr() * 99, 0);
+      if (kind === "bloom") for (let k = 0; k < 3; k++) {
+        mb.paint(hexRGB(["#c9577a", "#d36f8f", "#e08a4a"][k]), M.leaf);
+        mb.blob([(k - 1) * 0.13, height * 1.3, rr() * 0.2 - 0.1], [0.09, 0.07, 0.09], rr() * 99, 0);
       }
     } else {
-      // stone pine: leaning trunk, flat parasol canopy
-      const lean = 0.5 + rr() * 0.5, H = 2.6 + rr() * 1.0;
-      const pts: V3[] = [];
-      for (let k = 0; k <= 6; k++) { const t = k / 6; pts.push([lean * t * t, t * H, 0]); }
-      mb.paint(hexRGB("#7a5a44"), M.plank); mb.tube(pts, (t: number) => 0.13 - t * 0.06, 6);
-      mb.beam(pts[4], [lean * 0.4 - 0.7, H * 0.95, 0.3], [0, 0, 1], 0.04, 0.04);
-      const top = pts[6];
-      const cols = ["#56703a", "#62793f", "#4d6636"];
-      for (let k = 0; k < 5; k++) {
-        const a = k * 1.3 + rr(), d = k === 0 ? 0 : 0.6 + rr() * 0.3;
-        mb.paint(hexRGB(cols[k % 3]), M.leaf);
-        mb.blob([top[0] + Math.cos(a) * d - (k === 4 ? 0.6 : 0), top[1] + (rr() - 0.5) * 0.2, Math.sin(a) * d], [0.85, 0.28, 0.85], rr() * 99, 1);
+      if (kind === "agave") agave(mb, rr);
+      else {
+        mb.paint(hexRGB(rr() < 0.5 ? "#cb925f" : "#d9a36c"), M.rock);
+        mb.blob([0, 0.06, 0], [0.36, 0.17 + rr() * 0.16, 0.26], rr() * 99, 0);
       }
+      mb.paint(hexRGB("#e3b780"), M.rock);
+      mb.blob([-0.29, 0.04, 0.09], [0.18, 0.13, 0.14], rr() * 99, 0);
     }
     mb.xf = prev;
   }
