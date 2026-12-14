@@ -35,7 +35,7 @@ export function junctionTrim(world: World, n: WalkNode) {
  * How walkways meet at a post: "through" when one runs straight on (no platform, the decks just join),
  * "square" when they meet at right angles (a plain square of decking), "landing" for anything else.
  */
-export type Joint = "end" | "through" | "square" | "bend" | "landing";
+export type Joint = "end" | "through" | "threshold" | "square" | "bend" | "landing";
 const THROUGH = (20 * Math.PI) / 180, SQUARE = (8 * Math.PI) / 180, BEND = (110 * Math.PI) / 180;
 export function jointOf(world: World, n: WalkNode): Joint {
   const es = world.edgesOf(n.id);
@@ -43,8 +43,12 @@ export function jointOf(world: World, n: WalkNode): Joint {
   const dirs: number[] = [];
   for (const e of es) { const o = world.nodes.get(e.a === n.id ? e.b : e.a); if (o) dirs.push(Math.atan2(o.z - n.z, o.x - n.x)); }
   if (dirs.length < 2) return "end";
-  if (es.some(e => e.style === "rope" || e.style === "path")) return "landing";
-  if (dirs.length === 2 && junctionAngle(world, n) >= Math.PI - THROUGH) return "through";
+  if (es.some(e => e.style === "rope")) return "landing";
+  const straight = dirs.length === 2 && junctionAngle(world, n) >= Math.PI - THROUGH;
+  // A house snapped beside a run needs a short level opening between its two rails.
+  if (straight && doorOf(world, n)) return "threshold";
+  if (es.some(e => e.style === "path")) return "landing";
+  if (straight) return "through";
   const q = Math.PI / 2;
   const square = dirs.every(d => { const r = (((d - dirs[0]) % q) + q) % q; return Math.min(r, q - r) <= SQUARE; });
   if (square) return "square";
@@ -73,7 +77,7 @@ export function landingRadius(world: World, n: WalkNode) {
   if (n.pad > 0) return n.pad;
   if (groundRopeJoint(world, n)) return w / 2;
   const j = jointOf(world, n);
-  if (j === "through" || j === "square" || j === "bend") return (w / 2) * 1.14 / OCT;
+  if (j === "through" || j === "square" || j === "bend" || j === "threshold") return (w / 2) * 1.14 / OCT;
   // A switchback needs a turning stone, not a plaza spanning the two flights.
   const compact = es.some(e => {
     const other = world.nodes.get(e.a === n.id ? e.b : e.a);
@@ -142,7 +146,7 @@ function platformReach(world: World, n: WalkNode) {
   if (joint === "bend") return Math.max(...bendKite(world, n).pts.map(([x, z]) => Math.hypot(x - n.x, z - n.z)));
   if (joint === "square") return jointHalf(world, n) * Math.SQRT2;
   if (joint === "landing") return landingRadius(world, n);
-  const door = es.length === 1 ? doorOf(world, n) : null;
+  const door = doorOf(world, n);
   return door ? Math.hypot(Math.max(0.05, door.hit.d), jointHalf(world, n)) : 0;
 }
 
@@ -170,11 +174,13 @@ export function platformOutline(world: World, n: WalkNode): [number, number][] |
     const R = landingRadius(world, n);
     return Array.from({ length: 8 }, (_, k) => { const a = ang + Math.PI / 8 + k * Math.PI / 4; return [n.x + Math.cos(a) * R, n.z + Math.sin(a) * R] as [number, number]; });
   }
-  const door = es.length === 1 ? doorOf(world, n) : null;
+  const door = doorOf(world, n);
   if (!door) return null;
-  // the threshold a walkway lays up to a door
-  const [nx, nz] = door.line.n, hw = es[0].width / 2, d = Math.max(0.05, door.hit.d);
-  return [[n.x + nz * hw, n.z - nx * hw], [n.x - nz * hw, n.z + nx * hw], [n.x - nx * d - nz * hw, n.z - nz * d + nx * hw], [n.x - nx * d + nz * hw, n.z - nz * d - nx * hw]];
+  // A side door fills the strip across the run as well as the last few centimetres to the wall.
+  const [nx, nz] = door.line.n, hw = Math.max(...es.map(e => e.width)) / 2, d = Math.max(0.05, door.hit.d);
+  const outer = joint === "threshold" ? hw : 0;
+  const at = (along: number, out: number): [number, number] => [n.x + nx * out + nz * along, n.z + nz * out - nx * along];
+  return [at(hw, outer), at(-hw, outer), at(-hw, -d), at(hw, -d)];
 }
 
 /** A piece of walkway something can stand on: its outline from above, and the plane of its top (height `y` at (x, z), sloping by gx, gz). */
@@ -256,6 +262,7 @@ function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   const j = jointOf(world, n);
   // running straight on: the decks overrun the post a touch so a slight kink leaves no gap
   if (j === "through") return -(w / 2) * Math.tan((Math.PI - junctionAngle(world, n)) / 2) - 0.01;
+  if (j === "threshold") return w * 0.42;
   if (j === "square") return jointHalf(world, n) - 0.01;
   if (j === "bend") return bendKite(world, n).t - 0.01;
   if (j === "landing") return Math.min(landingRadius(world, n) * OCT - 0.05, Math.max((w / 2) * 0.55, junctionTrim(world, n)));
@@ -448,11 +455,17 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   }
   if (path && !e.rail) return;
   // Posts in pairs, with a cross beam. Path rail posts socket directly into the stone.
+  // Very short path pieces trim less than half a doorway. Pull their rail ends back
+  // independently of the walking surface so neither a post nor a rope crosses the door.
+  const start = e.rail && s0 < 0.44 && jointOf(world, A) === "threshold" ? 0.44 : s0;
+  const end = e.rail && L - s1 < 0.44 && jointOf(world, B) === "threshold" ? L - 0.44 : s1;
+  const rail = e.rail && end - start > 0.1;
+  if (path && !rail) return;
   const np = Math.max(1, Math.round((s1 - s0) / 1.3));
-  const rail = e.rail;
+  const postAt = (i: number) => rail ? start + (end - start) * i / np : s0 + (s1 - s0) * i / np;
   const railOffset = hw - (path ? 0.075 : 0.02);
   for (let i = 0; i <= np; i++) {
-    const d = s0 + (s1 - s0) * i / np;
+    const d = postAt(i);
     // at a junction end the landing carries the deck, but a rope rail still needs a post to tie off to
     const endAtLanding = (i === 0 && tA > 0) || (i === np && tB > 0);
     if (endAtLanding && !rail) continue;
@@ -472,7 +485,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     if (y - g > 0.5) { mb.paint(hexRGB("#6b4a33"), M.plank); mb.beam(P(d, -hw, y - 0.22), P(d, hw, y - 0.22), u, 0.04, 0.05); }
     if (y - Math.max(g, WATER_Y) > 1.2 && i < np) {
       // X bracing between post pairs on tall stretches
-      const d2 = s0 + (s1 - s0) * (i + 1) / np;
+      const d2 = postAt(i + 1);
       const y2 = yAt(d2);
       const lo = Math.max(g, WATER_Y - 0.1) + 0.2;
       mb.paint(hexRGB("#6b4a33", 0.85), M.plank);
@@ -482,7 +495,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   if (rail) {
     for (const side of [-1, 1]) {
       for (let i = 0; i < np; i++) {
-        const da = s0 + (s1 - s0) * i / np, db = s0 + (s1 - s0) * (i + 1) / np;
+        const da = postAt(i), db = postAt(i + 1);
         ropeLine(mb, P(da, side * railOffset, yAt(da) + 0.62), P(db, side * railOffset, yAt(db) + 0.62), 0.06);
       }
     }
@@ -569,8 +582,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     if (R > 1.1) post(world, mb, n.x, n.z, n.y - 0.06, out, 0.09);
     return;
   }
-  if (deg === 1) {
-    const o = other[0];
+  if (deg === 1 || joint === "threshold") {
     const g = world.height(n.x, n.z);
     const ux = Math.cos(ang), uz = Math.sin(ang);
     const sx = -uz, sz = ux;
@@ -579,13 +591,14 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     const door = doorOf(world, n);
     if (door) {
       // a door: the deck runs on to the wall as a threshold
-      const [nx, nz] = door.line.n, tx = -nz, tz = nx, d = Math.max(0.05, door.hit.d);
-      const nb = Math.max(1, Math.ceil(d / 0.21)), bw = d / nb;
+      const [a, b, c, d] = platformOutline(world, n)!;
+      const [nx, nz] = door.line.n, length = Math.hypot(a[0] - d[0], a[1] - d[1]);
+      const nb = Math.max(1, Math.ceil(length / 0.21)), bw = length / nb;
+      const at = (p: number[], q: number[], t: number): V3 => [p[0] + (q[0] - p[0]) * t, top - 0.03, p[1] + (q[1] - p[1]) * t];
       for (let i = 0; i < nb; i++) {
-        const o = (i + 0.5) * bw;
-        const cx = n.x - nx * o, cz = n.z - nz * o;
+        const t = (i + 0.5) / nb;
         mb.paint(hexRGB(DECK, 0.8 + hsh(i * 4.3 + n.x * 2.1 + n.z) * 0.3), M.plank);
-        mb.beam([cx - tx * w / 2, top - 0.03, cz - tz * w / 2], [cx + tx * w / 2, top - 0.03, cz + tz * w / 2], [nx, 0, nz], bw / 2 - 0.012, 0.03);
+        mb.beam(at(a, d, t), at(b, c, t), [nx, 0, nz], bw / 2 - 0.012, 0.03);
       }
     } else if (g < WATER_Y - 0.2) {
       // pier end: bollards, a ladder down to the water, often a lantern
@@ -607,7 +620,6 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
       for (let y = WATER_Y - 0.2; y < n.y + 0.3; y += 0.25) mb.beam([lx - sx * 0.18, y, lz - sz * 0.18], [lx + sx * 0.18, y, lz + sz * 0.18], [0, 1, 0], 0.015, 0.015);
       if (hsh(n.x * 3.7 + n.z * 1.1) < 0.7) lanternPost(mb, n.x + sx * (w / 2 - 0.12) + ux * 0.3, n.z + sz * (w / 2 - 0.12) + uz * 0.3, n.y, out);
     }
-    void o;
   }
 }
 

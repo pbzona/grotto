@@ -70,7 +70,25 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     }
   }
   for (const v of h.volumes) {
-    if (lay.rock) {
+    if (h.benchY !== undefined) {
+      // The downhill edge can drop a terrace beyond houseGround's inset samples.
+      // Bed the sandstone in that edge and keep the coping below the path's seated sill.
+      let low = Math.min(lay.gmin, base - 0.18);
+      for (let side = 0; side < 4; side++) {
+        const { a, b, n } = sideLine(v, side);
+        const count = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25);
+        for (let i = 0; i <= count; i++) {
+          const x = a[0] + (b[0] - a[0]) * i / count + n[0] * 0.06;
+          const z = a[1] + (b[1] - a[1]) * i / count + n[1] * 0.06;
+          low = Math.min(low, world.height(x, z));
+        }
+      }
+      mb.paint(hexRGB("#b38b63"), M.stone);
+      mb.box([v.x0 - 0.06, low - 0.25, v.z0 - 0.06], [v.x1 + 0.06, base - 0.15, v.z1 + 0.06], "+y-y");
+      mb.paint(hexRGB("#d2ae80"), M.stone);
+      mb.box([v.x0 - 0.11, base - 0.15, v.z0 - 0.11], [v.x1 + 0.11, base - 0.045, v.z1 + 0.11]);
+      mb.box([v.x0, base - 0.045, v.z0], [v.x1, base, v.z1], "-y");
+    } else if (lay.rock) {
       rockBase(mb, world, v, base, lay.gmin, h.seed);
       mb.paint(wood, M.plank);
       mb.box([v.x0 - 0.06, base - 0.12, v.z0 - 0.06], [v.x1 + 0.06, base, v.z1 + 0.06]);

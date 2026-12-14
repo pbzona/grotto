@@ -133,12 +133,12 @@ export const DOOR_REACH = 0.65;
 const DOOR_INSET = 0.15;
 /** Whether (x,z) is within door reach of any of the house's walls (a cheap footprint test, no storey check). */
 export const nearWalls = (h: House, x: number, z: number, reach = DOOR_REACH) =>
-  h.volumes.some(v => x > v.x0 - reach && x < v.x1 + reach && z > v.z0 - reach && z < v.z1 + reach);
+  h.volumes.some(v => x >= v.x0 - reach && x <= v.x1 + reach && z >= v.z0 - reach && z <= v.z1 + reach);
 /** The house wall a walkway post opens a door in, if any: the house, its floor height and the wall hit. */
 export function doorOf(world: World, n: WalkNode) {
   for (const h of world.houses.values()) {
     if (!nearWalls(h, n.x, n.z)) continue;
-    const base = houseLayout(world, h).base;
+    const base = h.benchY ?? houseFoundation(world, h).base;
     const hit = nodeWall(h, n, base);
     if (hit) return { house: h, base, hit, line: sideLine(h.volumes[hit.vi], hit.side) };
   }
@@ -151,7 +151,7 @@ export function nodeWall(h: House, n: WalkNode, base: number) {
       const L = sideLine(v, s);
       const dx = n.x - L.a[0], dz = n.z - L.a[1];
       const out = dx * L.n[0] + dz * L.n[1];
-      if (out < -DOOR_INSET || out > DOOR_REACH) continue;
+      if (out < -DOOR_INSET || out > DOOR_REACH + 1e-6) continue;
       const tx = L.b[0] - L.a[0], tz = L.b[1] - L.a[1], len = Math.hypot(tx, tz);
       const t = (dx * tx + dz * tz) / len;
       if (t < 0.25 || t > len - 0.25) continue;
@@ -195,10 +195,11 @@ export function lookoutLanterns(world: World): { house: string; x: number; y: nu
   return out.sort((a, b) => (a.house < b.house ? -1 : 1));
 }
 
-export function houseLayout(world: World, h: House): Layout {
+function houseFoundation(world: World, h: House) {
   const { gmin, gmax, over } = houseGround(world, h);
   let base: number, stilts = false, plinth = false, rock = false;
-  if (h.foundation === "stilts") { base = Math.max(DECK_Y, gmax + 0.8); stilts = true; }
+  if (h.benchY !== undefined) { base = h.benchY; plinth = true; }
+  else if (h.foundation === "stilts") { base = Math.max(DECK_Y, gmax + 0.8); stilts = true; }
   else if (h.foundation === "rock" || (h.foundation === "auto" && !over && gmax - gmin > 1.1)) {
     // perched on a sandstone outcrop, keyed into the slope: the floor sits a little below the high side
     // never so deep the hill climbs past the lowest storey's windows
@@ -210,7 +211,12 @@ export function houseLayout(world: World, h: House): Layout {
   else if (over) { base = Math.max(DECK_Y, gmax + PLINTH); stilts = true; }
   else if (gmax - gmin > 0.55) { base = gmax + PLINTH; stilts = true; }
   else { base = gmax + PLINTH; plinth = true; }
-  base = Math.round(base * 20) / 20;
+  if (h.benchY === undefined) base = Math.round(base * 20) / 20;
+  return { base, gmin, gmax, over, stilts, plinth, rock };
+}
+
+export function houseLayout(world: World, h: House): Layout {
+  const foundation = houseFoundation(world, h), { base } = foundation;
   const r = rng(h.seed + 0.37);
   const lean: [number, number] = [(r() - 0.5) * 0.05, (r() - 0.5) * 0.05];
   const doors = walkDoors(world, h, base);
@@ -237,15 +243,20 @@ export function houseLayout(world: World, h: House): Layout {
         if (!open[k]) { k++; continue; }
         let e = k; while (e < ns && open[e]) e++;
         const r0 = k * seg, r1 = e * seg, rl = r1 - r0;
-        const nb = Math.max(1, Math.round(rl / 1.15));
-        const bw = rl / nb;
         const forced = doors.get(`${vi}:${s}:${f}`);
+        let nb = Math.max(1, Math.round(rl / 1.15));
+        // A centred path snap must open one central door, not two flanking the post.
+        if (forced !== undefined && Math.abs(forced - (r0 + r1) / 2) < 1e-5 && nb % 2 === 0) {
+          nb += rl / (nb + 1) >= 0.8 ? 1 : -1;
+        }
+        const bw = rl / nb;
+        const doorBay = forced === undefined || forced < r0 || forced > r1 ? -1 : Math.min(nb - 1, Math.floor((forced - r0) / bw));
         for (let b = 0; b < nb; b++) {
           const t0 = r0 + b * bw, t1 = t0 + bw;
           const slot = Math.round((t0 + t1));
           const key = `${s}:${f}:${slot}`;
           let kind2: Bay["kind"] = bw < 0.7 || vkind(v) === "tower" && f === 0 ? "wall" : hsh(h.seed * 13.1 + vi * 7.7 + s * 3.3 + f * 1.9 + slot * 0.71) < 0.64 ? "window" : "wall";
-          if (forced !== undefined && forced >= t0 && forced <= t1) kind2 = "door";
+          if (b === doorBay) kind2 = "door";
           const o = v.openings?.[key];
           if (o) kind2 = o;
           bays.push({
@@ -288,7 +299,7 @@ export function houseLayout(world: World, h: House): Layout {
     const mid = list[Math.floor((list.length - 1) / 2)];
     if (!h.volumes[mid.vi].openings?.[mid.key]) mid.kind = "door";
   }
-  return { base, gmin, gmax, over, stilts, plinth, rock, bays, lean, top, lived: doors.size > 0 };
+  return { ...foundation, bays, lean, top, lived: doors.size > 0 };
 }
 
 export function makeHouse(id: string, seed: number, volumes: Volume[], palette?: number): House {
