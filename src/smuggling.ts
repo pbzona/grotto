@@ -10,17 +10,15 @@
 //   landing, no lookout:                               nobody comes
 import { World, WATER_Y, DECK_Y, grottoDims, grottoDocks, grottoTieAt, type Prop } from "./world.ts";
 import { seaRoute } from "./voyages.ts";
-import { ropeSag } from "./walkway-rules.ts";
-import { route, edgeBetween, walkGraph, type Home, type Paths } from "./villagers.ts";
+import { route, edgeBetween, walkGraph, walkingHeight, type Home, type Paths } from "./villagers.ts";
 
 type Pt = [number, number];
 export interface Lookout { house: string; x: number; y: number; z: number }
 export interface Landing { kind: "grotto" | "pier"; id: string; node: string | null; x: number; z: number }
-interface Seg { ax: number; ay: number; az: number; bx: number; by: number; bz: number; L: number; rope: boolean }
+interface Seg { ax: number; ay: number; az: number; bx: number; by: number; bz: number; L: number; rope: boolean; height: (d: number, x: number, z: number) => number }
 interface Trip { start: number; pickup: number; drop: number; end: number }
 
 export interface RunPlan {
-  ground: (x: number, z: number) => number;
   lookouts: Lookout[];
   /** "run": a boat is coming; "dark": a lookout with nowhere a boat can land; null: no lookout. */
   signal: "run" | "dark" | null;
@@ -112,15 +110,14 @@ function walkHome(world: Paths, from: string, homes: Home[]) {
 
 /** Plan tonight's run (if any). `lookouts` come from the houses, `homes` are the villager homes. */
 /** `moored`: where the village sloop lies overnight (kept clear). */
-export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored: Pt[] = []): RunPlan {
+export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored: Pt[] = [], graph?: Paths): RunPlan {
   const plan: RunPlan = {
-    ground: (x, z) => world.height(x, z),
     lookouts, signal: lookouts.length ? "dark" : null, landing: null, path: null, cum: [0], length: 0,
     travel: 0, arrive: 0, leave: 0, home: null, walk: [], walkLength: 0, speed: WALK_SPEED, crates: CRATES, carriers: [], stack: null,
   };
   if (!lookouts.length) return plan;
   // people walk grotto docks in under the arch, so the carriers load from the dock beside the boat
-  const paths = walkGraph(world);
+  const paths = graph ?? walkGraph(world);
   // landings: smugglers want a cave; a pier head will do when no cave has a way home
   const tries: { landing: Landing; path: Pt[] }[] = [];
   const grottos = [...world.props.values()].filter(p => p.type === "grotto").sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -165,7 +162,10 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
   plan.home = walk.home.house;
   for (let i = 1; i < walk.nodes.length; i++) {
     const a = paths.nodes.get(walk.nodes[i - 1])!, b = paths.nodes.get(walk.nodes[i])!;
-    plan.walk.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, L: Math.hypot(b.x - a.x, b.z - a.z), rope: edgeBetween(paths, a.id, b.id)?.style === "rope" });
+    const edge = edgeBetween(paths, a.id, b.id)!;
+    plan.walk.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z,
+      L: Math.hypot(b.x - a.x, b.z - a.z), rope: edge.style === "rope",
+      height: (d, x, z) => walkingHeight(paths, edge, a, b, d, x, z) });
   }
   const L = plan.walkLength = walk.L, trips = Math.ceil(CRATES / CARRIERS);
   const schedule = (v: number) => Math.max(SIGNAL + 0.6, plan.arrive - L / v);
@@ -208,8 +208,7 @@ function walkAt(plan: RunPlan, s: number, lane: number) {
   const g = plan.walk[i], t = Math.max(0, Math.min(1, s / (g.L || 1)));
   const ux = (g.bx - g.ax) / (g.L || 1), uz = (g.bz - g.az) / (g.L || 1), off = lane * Math.min(1, Math.sin(Math.PI * t) * 3);
   const x = g.ax + (g.bx - g.ax) * t - uz * off, z = g.az + (g.bz - g.az) * t + ux * off;
-  let y = g.ay + (g.by - g.ay) * t;
-  if (g.rope) y = Math.max(y - Math.sin(Math.PI * t) * ropeSag(g.L, g.ay, g.by), plan.ground(x, z) + 0.05);
+  const y = g.height(t * g.L, x, z);
   return { x, y, z, ux, uz };
 }
 

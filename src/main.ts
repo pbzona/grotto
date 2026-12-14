@@ -6,6 +6,7 @@ import { depthAwareBlur } from "three/addons/tsl/display/depthAwareBlur.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { inject } from "@vercel/analytics";
 import { World, N, WATER_Y } from "./world.ts";
+import { walkProfile } from "./walks.ts";
 import { Terrain } from "./terrain.ts";
 import { createMaterials, U } from "./materials.ts";
 import { skyAt, LightMap } from "./lighting.ts";
@@ -223,13 +224,13 @@ async function boot() {
     // people re-route straight away (cheap), so nobody walks a deleted plank;
     // the boat planners are heavier and wait for edits to settle
     if (world.version !== walkedVersion) { walkedVersion = world.version;
-      paths = walkGraph(world);
+      paths = walkGraph(world, (e, a, b) => walkProfile(world, e, a, b));
       villagers.sync(paths, villagerHomes(world), villagerVisits(world));
     }
     if (world.version !== seenVersion && sinceSync > 0.3) { seenVersion = world.version; sinceSync = 0;
       const homes = villagerHomes(world);
       sloop.replan(world);
-      smuggling.replan(world, lookoutLanterns(world), homes, sloop.berth);
+      smuggling.replan(world, lookoutLanterns(world), homes, sloop.berth, paths);
       const schools = planSchools(world, seagrassCells(world));
       fish.plan(schools);
       harbour.plan(world, villagers.people, schools, id => app.chimney(id));

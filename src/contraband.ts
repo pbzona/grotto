@@ -4,7 +4,7 @@ import { People } from "./life.ts";
 import { buildBoat, updateBoat, boatFreeboard, type Boat } from "./props.ts";
 import { rng } from "./mesh.ts";
 import { CRATES, planRun, runAt, type RunPlan, type RunState, type Lookout } from "./smuggling.ts";
-import type { Home } from "./villagers.ts";
+import type { Home, Paths } from "./villagers.ts";
 
 /** A seed whose rowboat comes out in the dark green-black paint (index 3 of the boat colours). */
 function darkSeed() {
@@ -52,8 +52,8 @@ export class Contraband {
   }
 
   /** Re-plan tonight's run from the world (call when it changes). */
-  replan(world: World, lookouts: Lookout[], homes: Home[], moored: [number, number][] = []) {
-    this.plan = planRun(world, lookouts, homes, moored);
+  replan(world: World, lookouts: Lookout[], homes: Home[], moored: [number, number][] = [], paths?: Paths) {
+    this.plan = planRun(world, lookouts, homes, moored, paths);
     const key = lookouts.map(l => `${l.x.toFixed(2)},${l.y.toFixed(2)},${l.z.toFixed(2)}`).join(";");
     if (key === this.lookoutKey) return;
     this.lookoutKey = key;

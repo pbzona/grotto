@@ -1,8 +1,24 @@
 import { DECK_Y, grottoTieAt, grottoDockWalk, isShop, shopEntrance, shopBase, hullDims, HULL_OPTS, propOpt, type World, type WalkNode, type WalkEdge } from "./world.ts";
-import { ropeSag } from "./walkway-rules.ts";
+import { isStairs, ropeSag } from "./walkway-rules.ts";
+
+/** The builder knows where landings end. Keep its geometry out of the simulation. */
+interface Profile {
+  yAt(d: number): number;
+  steps?: number;
+}
+type ProfileFor = (edge: WalkEdge, a: WalkNode, b: WalkNode) => Profile;
 
 /** The walkable network: walkway nodes and edges, plus any grotto docks they tie on to. */
-export type Paths = Pick<World, "nodes" | "edges"> & Partial<Pick<World, "height">>;
+export type Paths = Pick<World, "nodes" | "edges"> & Partial<Pick<World, "height">> & {
+  profile?: (edge: WalkEdge) => Profile | undefined;
+};
+
+/** A tread is level with its higher end. Ease over each riser instead of popping up a whole step. */
+function stairHeight(low: number, high: number, progress: number, steps: number) {
+  const t = Math.max(0, Math.min(1, progress)) * steps;
+  const i = Math.floor(t), f = Math.min(1, (t - i) * 2);
+  return low + (high - low) * (i + f * f * (3 - 2 * f)) / steps;
+}
 
 /**
  * Villagers: a few people per house, living only on the walkway network. They are derived from the
@@ -146,6 +162,7 @@ export class Villagers {
       if (!home || k >= (want.get(v.house) ?? 0)) { this.leave(v, true); continue; }
       have.set(v.house, Math.max(have.get(v.house) ?? 0, k + 1));
       if (!this.valid(world, v, home) || (v.visit && (!this.visits.has(v.visit) || previous.get(v.visit)?.node !== this.visits.get(v.visit)!.node || !component(world, home.node).has(this.visits.get(v.visit)!.node)))) this.leave(v, false);
+      else if (v.phase !== "home" && v.phase !== "out") this.place(world, v);
     }
     for (const [house, n] of want) for (let k = have.get(house) ?? 0; k < n; k++) {
       const home = this.homes.get(house)!;
@@ -264,7 +281,7 @@ export class Villagers {
       const a = world.nodes.get(v.from), b = world.nodes.get(v.path[0]);
       if (!a || !b) { this.leave(v, false); return; }
       const L = Math.hypot(b.x - a.x, b.z - a.z);
-      const go = Math.min(left, L - v.d);
+      const go = Math.min(left, Math.max(0, L - v.d));
       v.d += go; left -= go; v.stride += go;
       if (v.d >= L - 1e-6) { v.from = v.path.shift()!; v.d = 0; }
     }
@@ -290,17 +307,33 @@ export class Villagers {
     if (!b) { v.x = a.x; v.y = a.y; v.z = a.z; return; }
     const e = edgeBetween(world, a.id, b.id);
     const dx = b.x - a.x, dz = b.z - a.z, L = Math.max(1e-6, Math.hypot(dx, dz));
+    v.d = Math.min(v.d, L); // a moved post may have shortened the current leg
     const t = v.d / L, ux = dx / L, uz = dz / L;
     // ease into the lane away from the posts so junctions don't make people jump sideways
     const lane = v.lane * ((e?.width ?? 1) / 2 - 0.15) * Math.min(1, Math.sin(Math.PI * t) * 3);
     v.x = a.x + dx * t - uz * lane; v.z = a.z + dz * t + ux * lane;
-    v.y = a.y + (b.y - a.y) * t;
-    if (e?.style === "rope") {
-      v.y -= Math.sin(Math.PI * t) * ropeSag(L, a.y, b.y);
-      if (world.height) v.y = Math.max(v.y, world.height(v.x, v.z) + 0.05);
-    }
+    v.y = e ? walkingHeight(world, e, a, b, v.d, v.x, v.z) : a.y + (b.y - a.y) * t;
     v.heading = Math.atan2(ux, uz);
   }
+}
+
+/** Sample a real or virtual leg in travel order. Profiles are stored in the edge's original order. */
+export function walkingHeight(paths: Paths, e: WalkEdge, a: WalkNode, b: WalkNode, d: number, x: number, z: number) {
+  const L = Math.max(1e-6, Math.hypot(b.x - a.x, b.z - a.z));
+  const profile = paths.profile?.(e);
+  const along = a.id === e.a ? d : L - d;
+  const t = d / L;
+  const y = profile ? profile.yAt(along) : a.y + (b.y - a.y) * t;
+  if (e.style === "rope") {
+    const deck = profile ? y : y - Math.sin(Math.PI * t) * ropeSag(L, a.y, b.y);
+    return paths.height ? Math.max(deck, paths.height(x, z) + 0.05) : deck;
+  }
+  // The profile already accounts for both landing trims. Measure progress from the low end
+  // so a tread has the same height in either direction, regardless of edge orientation.
+  const steps = profile ? profile.steps : isStairs(a, b) ? Math.max(2, Math.ceil(Math.abs(b.y - a.y) / 0.21)) : 0;
+  if (!steps || a.y === b.y) return y;
+  const low = Math.min(a.y, b.y), high = Math.max(a.y, b.y);
+  return stairHeight(low, high, (y - low) / (high - low), steps);
 }
 
 export function edgeBetween(world: Paths, a: string, b: string) {
@@ -352,9 +385,22 @@ export function route(world: Paths, a: string, b: string): string[] | null {
  * The walkways as people walk them: where a walkway ties on to a grotto's dock, the dock carries on
  * in under the arch as a couple of extra stops. Built per sync; shares the real nodes.
  */
-export function walkGraph(world: World): Paths {
+export function walkGraph(world: World, profileFor?: ProfileFor): Paths {
   const grottos = [...world.props.values()].filter(p => p.type === "grotto");
-  if (!grottos.length) return world;
+  if (!grottos.length && !profileFor) return world;
+  // Trims depend on neighbouring legs. Cache only visited edges, for the lifetime of this sync.
+  const profiles = new Map<WalkEdge, Profile>();
+  const profile = (e: WalkEdge) => {
+    if (!profileFor || !world.edges.has(e.id)) return undefined;
+    let p = profiles.get(e);
+    if (!p) {
+      p = profileFor(e, world.nodes.get(e.a)!, world.nodes.get(e.b)!);
+      profiles.set(e, p);
+    }
+    return p;
+  };
+  const height = world.height.bind(world);
+  if (!grottos.length) return { nodes: world.nodes, edges: world.edges, height, profile };
   const nodes = new Map(world.nodes), edges = new Map(world.edges);
   for (const tie of world.nodes.values()) {
     if (!world.edgesOf(tie.id).length) continue;
@@ -369,5 +415,5 @@ export function walkGraph(world: World): Paths {
       nodes.set(n.id, n); edges.set(e.id, e); prev = n;
     });
   }
-  return { nodes, edges, height: world.height.bind(world) };
+  return { nodes, edges, height, profile };
 }
