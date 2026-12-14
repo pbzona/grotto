@@ -326,7 +326,7 @@ export class UI {
       <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface · <kbd>O</kbd> toggles a slow orbit</td></tr>
       <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd></td></tr>
       <tr><td>Tools</td><td><kbd>1</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> remove</td></tr>
-      <tr><td>Houses</td><td>Drag out a footprint (or click). Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
+      <tr><td>Houses</td><td>Drag out a footprint (or click). A marker shows where a nearby walkway meets a door. Hold <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> to place houses and walkways without snapping. Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
       <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
       <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> raise/lower the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
@@ -457,11 +457,12 @@ export class UI {
   private hintText() {
     const t = this.tools;
     const k = (x: string) => `<kbd>${x}</kbd>`;
+    const free = `hold ${k("Cmd")}/${k("Ctrl")} for no snap`;
     switch (t.tool) {
       case "select": return t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
-      case "house": return t.placingSpecial ? t.placingType === "boatyard" ? `click near shallow shore · ${k("R")} turn · entrance on land` : t.placingType === "bakery" ? `land or beside a dock · stone quay · ${k("R")} turn` : t.placingType === "market" ? `land or water · ${k("R")} turn · connect a walkway` : `click to place · ${k("R")} turn` : `drag or click · ${k("R")} turn`;
-      case "walk": return t.chain ? `click to add · ${k("[")}${k("]")} height · ${k("Esc")} finish`
-        : t.walkStyle === "path" ? `click or drag on land · ${k("[")} cut deeper · ${k("]")} raise` : `click or drag · snaps to docks & walls`;
+      case "house": return t.placingSpecial ? t.placingType === "boatyard" ? `click near shallow shore · ${k("R")} turn · entrance on land` : t.placingType === "bakery" ? `land or beside a dock · stone quay · ${k("R")} turn` : t.placingType === "market" ? `land or water · ${k("R")} turn · connect a walkway` : `click to place · ${k("R")} turn` : `click or drag · snaps to walks · ${k("R")} turn · ${free}`;
+      case "walk": return t.chain ? `click to add · ${k("[")}${k("]")} height · ${k("Esc")} finish · ${free}`
+        : t.walkStyle === "path" ? `drag or click on land · ${k("[")} cut deeper · ${k("]")} raise · ${free}` : `click or drag · snaps to docks & walls · ${free}`;
       case "terrain": case "paint": return `drag to ${t.tool === "paint" ? "paint" : t.terrainOp} · ${k("[")}${k("]")} size`;
       case "prop": return t.propType === "grotto" ? `snaps into a cliff · ${k("R")} dock side` : `click to place · ${k("R")} turn`;
       case "erase": return `click to remove · ${k("Ctrl")}${k("Z")} undo`;
@@ -602,7 +603,12 @@ export class UI {
         }
         stepper(row("Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
         const fr = row("Base");
-        for (const k of ["auto", "stilts", "rock", "keyed"]) chip(fr, FOUND[k], h.foundation === k, () => t.houseEdit("foundation", k), { auto: "Auto", stilts: "Stilts", rock: "Rock outcrop", keyed: "Stone plinth" }[k], "ic");
+        if (h.benchY !== undefined) {
+          const note = document.createElement("small");
+          note.innerHTML = "<b>Cliff terrace</b><br>Changing the base removes the terrace.";
+          fr.appendChild(note);
+        }
+        for (const k of ["auto", "stilts", "rock", "keyed"]) chip(fr, FOUND[k], h.benchY === undefined && h.foundation === k, () => t.houseEdit("foundation", k), { auto: "Auto", stilts: "Stilts", rock: "Rock outcrop", keyed: "Stone plinth" }[k], "ic");
         const dr = row("Details");
         chip(dr, I('<path d="M5 4h5v16H5zM14 4h5v16h-5z"/><path d="M5 9h5M14 9h5M5 14h5M14 14h5"/>'), h.shutters, () => t.houseEdit("toggle", "shutters"), "Shutters", "ic");
         chip(dr, I('<path d="M4 14h16l-2 6H6z"/><circle cx="8" cy="10" r="2"/><circle cx="16" cy="10" r="2"/><circle cx="12" cy="8" r="2"/>'), h.boxes, () => t.houseEdit("toggle", "boxes"), "Flower boxes", "ic");

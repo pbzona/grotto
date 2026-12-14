@@ -2,7 +2,8 @@ import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
 import { MeshBuilder, type V3 } from "./mesh.ts";
-import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
+import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, sideLine, HouseBuild, Bay } from "./houses.ts";
+import { nearestWallDock } from "./house-snap.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
 import { defaultPathY } from "./walkway-rules.ts";
@@ -35,7 +36,7 @@ type Drag =
   | { t: "side"; side: number; grab: number; plane: number; orig: House; extrude: boolean; wingVi?: number; doors: DoorEnd[] }
   | { t: "move"; start: THREE.Vector3; orig: House; doors: DoorEnd[] }
   | { t: "floors"; y0: number; floors0: number }
-  | { t: "rect"; a: THREE.Vector3; b: THREE.Vector3 }
+  | { t: "rect"; a: THREE.Vector3; b: THREE.Vector3; moved: boolean }
   | { t: "stroke"; last: number; flat?: number; changed: boolean }
   | { t: "nodeMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
   | { t: "nodeY"; id: string; y0: number; oy: number; changed: boolean }
@@ -137,6 +138,7 @@ export class Tools {
   private downAt = { x: 0, y: 0 };
   private keys = new Set<string>();
   shift = false;
+  private bypassSnap = false;
 
   constructor(private app: App, private dom: HTMLElement) {
     const m = app.d.mats;
@@ -177,15 +179,17 @@ export class Tools {
     // a chord never latches a key and losing focus forgets everything.
     window.addEventListener("keydown", e => {
       this.shift = e.shiftKey;
+      this.setBypassSnap(e.metaKey || e.ctrlKey || e.key === "Meta" || e.key === "Control");
       if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
       if (PAN_KEYS.has(e.code)) this.keys.add(e.code);
     });
     window.addEventListener("keyup", e => {
       this.shift = e.shiftKey;
+      this.setBypassSnap(e.metaKey || e.ctrlKey);
       if (e.key === "Meta" || e.key === "Control" || e.key === "Alt") this.keys.clear();
       else this.keys.delete(e.code);
     });
-    const forget = () => { this.keys.clear(); this.shift = false; };
+    const forget = () => { this.keys.clear(); this.shift = false; this.setBypassSnap(false); };
     window.addEventListener("blur", forget);
     document.addEventListener("visibilitychange", () => { if (document.hidden) forget(); });
   }
@@ -207,7 +211,16 @@ export class Tools {
   }
 
   // ---------- picking ----------
+  /** A modifier can change while the cursor is still, including on focus loss. */
+  private setBypassSnap(bypass: boolean) {
+    if (this.bypassSnap === bypass) return;
+    this.bypassSnap = bypass;
+    if (this.tool === "walk" || (this.tool === "house" && !this.placingSpecial)) this.updateGhost();
+    else if (this.drag?.t === "extend" && this.drag.changed) this.dragExtend(this.drag);
+  }
   private setRay(e: PointerEvent | WheelEvent | MouseEvent) {
+    // Pointer events supply their own state even when the modifier was pressed outside the canvas.
+    this.bypassSnap = e.metaKey || e.ctrlKey;
     const r = this.dom.getBoundingClientRect();
     this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.app.d.camera);
@@ -321,7 +334,8 @@ export class Tools {
         if (this.placingSpecial) { this.placeProp(); break; }
         const g = this.ground(); if (!g) return;
         const a = new THREE.Vector3(snap(g.x), g.y, snap(g.z));
-        this.drag = { t: "rect", a, b: a.clone() };
+        this.drag = { t: "rect", a, b: a.clone(), moved: false };
+        this.updateGhost();
         this.dom.setPointerCapture(e.pointerId);
         break;
       }
@@ -357,7 +371,15 @@ export class Tools {
       return;
     }
     switch (d.t) {
-      case "rect": { const g = this.ground(); if (g) { d.b.set(snap(g.x), g.y, snap(g.z)); this.updateGhost(); } break; }
+      case "rect": {
+        const g = this.ground();
+        if (g) {
+          d.b.set(snap(g.x), g.y, snap(g.z));
+          d.moved = this.pointerMoved(e);
+          this.updateGhost();
+        }
+        break;
+      }
       case "stroke": { const g = this.ground(); if (g) { this.hover = g; this.applyStroke(g, false); this.updateBrush(); } break; }
       case "walk": {
         this.hover = this.placeSpot();
@@ -405,6 +427,7 @@ export class Tools {
       }
     }
   }
+  private pointerMoved(e: PointerEvent) { return Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6; }
   private up(e: PointerEvent) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const d = this.drag;
@@ -413,10 +436,15 @@ export class Tools {
     this.app.endInteraction();
     try { this.dom.releasePointerCapture(this.pointerId); } catch { /* not captured */ }
     if (!d) return;
+    const previousBypass = this.bypassSnap;
     this.setRay(e);
-    const moved = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6;
+    const moved = this.pointerMoved(e);
     switch (d.t) {
-      case "rect": this.commitHouse(d.a, d.b, moved); break;
+      case "rect": {
+        const g = moved && this.ground();
+        if (g) d.b.set(snap(g.x), g.y, snap(g.z));
+        this.commitHouse(d.a, d.b, moved); break;
+      }
       case "stroke": if (!d.changed) this.app.cancel(); else if (this.tool === "terrain") { const change = this.app.ops.settleTerrainWalks(); if (change) this.app.recordChange(change); } break;
       case "walk": {
         const g = this.placeSpot() ?? d.down;
@@ -431,6 +459,7 @@ export class Tools {
         break;
       }
       case "extend":
+        if (d.changed && previousBypass !== this.bypassSnap) this.dragExtend(d);
         if (!d.changed || !d.node) this.app.cancel();
         else {
           const result = this.app.ops.finishExtension(d.from, d.node.id);
@@ -529,7 +558,7 @@ export class Tools {
     let x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z);
     if (!moved || x1 - x0 < 1 || z1 - z0 < 1) {
       const w = this.houseTurn ? P.d : P.w, dd = this.houseTurn ? P.w : P.d;
-      x0 = snap(a.x - w / 2); z0 = snap(a.z - dd / 2); x1 = x0 + w; z1 = z0 + dd;
+      x0 = snap(snap(a.x) - w / 2); z0 = snap(snap(a.z) - dd / 2); x1 = x0 + w; z1 = z0 + dd;
     }
     return { x0, z0, x1, z1 };
   }
@@ -550,12 +579,10 @@ export class Tools {
   private commitHouse(a: THREE.Vector3, b: THREE.Vector3, moved: boolean) {
     this.hover = b.clone();
     const r = this.rectFrom(a, b, moved);
-    if (!this.world.footprintFree(r.x0, r.z0, r.x1, r.z1)) { this.toast("Not enough room there"); this.updateGhost(); return; }
-    const h = this.previewHouse(r);
-    if (this.steep(h)) { this.toast("Too steep here"); this.updateGhost(); return; }
+    const proposal = this.previewHouse(r);
     this.app.begin();
-    const result = this.app.ops.placeHouse(h);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+    const result = this.app.ops.placeHouse(proposal, !this.bypassSnap);
+    if (!result.ok) { this.app.cancel(); this.toast(result.why); this.updateGhost(); return; }
     this.ghostSeed = Math.random();
     this.app.recordChange(result.change);
     this.updateGhost(); this.onChange?.();
@@ -929,7 +956,7 @@ export class Tools {
     const from = this.world.nodes.get(d.from); if (!from) return;
     const g = this.surface(); if (!g) return;
     // pulled up to a house it docks at the wall, so it really opens a door
-    const dock = this.wallDock(g, () => from.y);
+    const dock = this.bypassSnap ? null : nearestWallDock(this.world, g, () => from.y);
     const x = dock?.x ?? Math.round(g.x * 4) / 4, z = dock?.z ?? Math.round(g.z * 4) / 4;
     if (Math.hypot(x - from.x, z - from.z) < 0.6) return;
     const result = this.app.ops.previewExtension(from.id, x, z, d.node?.id, dock?.y);
@@ -998,7 +1025,7 @@ export class Tools {
     const vols = d.orig.volumes.map(v => ({ ...v, x0: v.x0 + dx, x1: v.x1 + dx, z0: v.z0 + dz, z1: v.z1 + dz }));
     if (vols.every((v, i) => v.x0 === h.volumes[i].x0 && v.z0 === h.volumes[i].z0)) return;
     if (!vols.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, h))) return;
-    if (this.steep({ ...h, volumes: vols }, siteDrop(this.world, d.orig))) return;
+    if (h.benchY === undefined && this.steep({ ...h, volumes: vols }, siteDrop(this.world, d.orig))) return;
     const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols }, { origin: d.orig, doors: d.doors });
     if (!result.ok) return;
     this.housesChanged = true;
@@ -1019,12 +1046,13 @@ export class Tools {
 
   // ---------- walkways ----------
   private walkDragged(e: PointerEvent, start: THREE.Vector3, end: THREE.Vector3) {
-    return Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6 && start.distanceTo(end) > 0.5;
+    return this.pointerMoved(e) && start.distanceTo(end) > 0.5;
   }
   /** Magnetic snapping for walkways: an existing post nearby wins, then a point along an existing stretch. */
   snapWalk(p: { x: number; z: number }, skip?: WalkNode | null, splitEdge?: string):
     | { kind: "node"; node: WalkNode; x: number; z: number; y: number }
     | { kind: "edge"; edge: WalkEdge; a: WalkNode; b: WalkNode; t: number; x: number; z: number; y: number } | null {
+    if (this.bypassSnap) return null;
     const w = this.world;
     let best: WalkNode | null = null, bd = Infinity;
     for (const n of w.nodes.values()) {
@@ -1053,16 +1081,16 @@ export class Tools {
     const w = this.world;
     const sn = this.snapWalk(p, prev, splitEdge);
     if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
-    const q = this.quayAt(p);
+    const q = this.bypassSnap ? null : this.quayAt(p);
     if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
-    const shop = shopDoorAt(w, p.x, p.z);
+    const shop = this.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
     if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
     if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
     // Level runs start at the chosen cut depth. During the first drag, that offset
     // is already on the start point, not a second rise to apply at the far end.
     const level = this.walkStyle === "path" && this.walkLevel && prev;
     const lift = level && !this.chain ? 0 : this.walkLift;
-    const dock = this.wallDock(p, base => (prev?.y ?? base) + lift);
+    const dock = this.bypassSnap ? null : nearestWallDock(w, p, base => (prev?.y ?? base) + lift);
     if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0, snap: "door" };
     const { x, z } = p, pad = this.walkPad ? 1.2 : 0;
     if (this.walkStyle === "path") return { kind: "new", x, z, y: (level ? level.y : defaultPathY(w, x, z)) + lift, pad };
@@ -1090,28 +1118,6 @@ export class Tools {
       for (const t of ties) {
         const dx = p.x - t.x, dz = p.z - t.z, c = Math.cos(g.rot), s = Math.sin(g.rot);
         if (Math.max(Math.abs(dx * c + dz * s), Math.abs(-dx * s + dz * c)) < QUAY_HALF + margin) return { x: t.x, z: t.z, prop: g, half: QUAY_HALF };
-      }
-    }
-    return null;
-  }
-  /** Where a walkway ending near p would open a door: 0.6 out from the nearest wall, at the storey nearest want(base). */
-  private wallDock(p: { x: number; z: number }, want: (base: number) => number) {
-    const w = this.world;
-    for (const h of w.houses.values()) {
-      if (!nearWalls(h, p.x, p.z, 0.9)) continue;
-      const lay = houseLayout(w, h);
-      for (const v of h.volumes) {
-        if (p.x < v.x0 - 0.9 || p.x > v.x1 + 0.9 || p.z < v.z0 - 0.9 || p.z > v.z1 + 0.9) continue;
-        // nearest side
-        const ds = [v.z1 - p.z, v.x1 - p.x, p.z - v.z0, p.x - v.x0].map(Math.abs);
-        const side = ds.indexOf(Math.min(...ds));
-        const [nx, nz] = SIDE_N[side];
-        let x: number, z: number;
-        if (side % 2 === 0) { z = (nz > 0 ? v.z1 : v.z0) + nz * 0.6; x = Math.min(v.x1 - 0.5, Math.max(v.x0 + 0.5, p.x)); }
-        else { x = (nx > 0 ? v.x1 : v.x0) + nx * 0.6; z = Math.min(v.z1 - 0.5, Math.max(v.z0 + 0.5, p.z)); }
-        const f = Math.max(0, Math.min(v.floors - 1, Math.round((want(lay.base) - lay.base) / FLOOR_H)));
-        const y = lay.base + f * FLOOR_H;
-        if (nodeWall(h, { x, z, y } as WalkNode, lay.base)) return { x, z, y, house: h };
       }
     }
     return null;
@@ -1252,7 +1258,21 @@ export class Tools {
     const on = (this.tool === "terrain" || this.tool === "paint") && h ? 1 : 0;
     U.brush.value.set(h?.x ?? 0, h?.z ?? 0, this.tool === "paint" ? this.brush * 0.8 + 0.4 : this.brush, on);
   }
+  /** Same raised pin and halo for either direction of a house/walkway connection. */
+  private snapMarker(mb: MeshBuilder, p: Pick<WalkNode, "x" | "y" | "z">, radius: number) {
+    const ring: V3[] = [];
+    for (let i = 0; i <= 32; i++) {
+      const angle = i / 32 * Math.PI * 2;
+      ring.push([p.x + Math.cos(angle) * radius, p.y + 0.12, p.z + Math.sin(angle) * radius]);
+    }
+    mb.paint([0.3, 1, 0.85], 0);
+    mb.tube(ring, 0.05, 5);
+    mb.cyl(p.x, p.z, p.y + 0.14, p.y + 0.51, 0.02, 0.18, 6);
+    mb.cyl(p.x, p.z, p.y + 0.51, p.y + 0.63, 0.18, 0.02, 6);
+    this.snapped = true;
+  }
   updateGhost() {
+    this.snapped = false;
     this.updateBrush();
     type Foot = { circle: [number, number, number]; y?: number } | { rect: [number, number, number, number]; y?: number } | { poly: [number, number][]; y?: number };
     const setG = (g: THREE.BufferGeometry | null, bad = false, foot?: Foot) => {
@@ -1278,14 +1298,18 @@ export class Tools {
     if (this.tool === "house" && !this.placingSpecial) {
       const d = this.drag;
       let r: ReturnType<Tools["rectFrom"]> | null = null;
-      if (d?.t === "rect") r = this.rectFrom(d.a, d.b, true);
+      if (d?.t === "rect") r = this.rectFrom(d.a, d.b, d.moved);
       else if (this.hover) r = this.rectFrom(this.hover, this.hover, false);
       if (!r) return setG(null);
-      const h = this.previewHouse(r);
+      const proposal = this.previewHouse(r);
+      const result = this.app.ops.previewHouse(proposal, !this.bypassSnap);
+      const { house, world, dock } = result.ok ? result.value : { house: proposal, world: w, dock: null };
       const mb = new MeshBuilder();
       const out: HouseBuild = { mb, lights: [], anchors: [], foam: [] };
-      buildHouse(w, h, out);
-      return setG(mb.toGeometry(), !w.footprintFree(r.x0, r.z0, r.x1, r.z1) || this.steep(h), { rect: [r.x0, r.z0, r.x1, r.z1], y: houseLayout(w, h).base + 0.03 });
+      buildHouse(world, house, out);
+      if (dock) this.snapMarker(mb, dock, 0.52);
+      const v = house.volumes[0];
+      return setG(mb.toGeometry(), !result.ok, { rect: [v.x0, v.z0, v.x1, v.z1], y: houseLayout(world, house).base + 0.03 });
     }
     if ((this.tool === "prop" || this.placingSpecial) && this.hover) {
       const type = this.placingType;
@@ -1329,8 +1353,8 @@ export class Tools {
       const bad = span ? !preview?.ok : this.walkStyle === "path" &&
         (b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5);
       mb.paint([1, 1, 1], 0);
-      // every quay in view gets a faint outline, so there's an obvious place to tie on
-      for (const p of w.props.values()) {
+      // Show tie points only while the corresponding magnets are active.
+      if (!this.bypassSnap) for (const p of w.props.values()) {
         if (p.type !== "grotto") continue;
         const c = Math.cos(p.rot), s = Math.sin(p.rot);
         for (const t of grottoTies(p)) {
@@ -1357,12 +1381,8 @@ export class Tools {
       endpoint(tip);
       const r = target.snap === "quay" ? QUAY_HALF * 1.2 : target.kind === "node" ? landingRadius(w, b) + 0.3
         : target.snap ? 0.85 : b.pad || width / 2;
-      if (target.snap) {
-        const ring: V3[] = [];
-        for (let i = 0; i <= 32; i++) { const angle = i / 32 * Math.PI * 2; ring.push([b.x + Math.cos(angle) * (r + 0.16), tip.y + 0.1, b.z + Math.sin(angle) * (r + 0.16)]); }
-        mb.tube(ring, 0.045, 4);
-      }
-      this.snapped = !!target.snap;
+      if (from?.snap && a) this.snapMarker(mb, preview?.ok ? preview.start : a, 0.52);
+      if (target.snap) this.snapMarker(mb, tip, r + 0.16);
       return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1 });
     }
     setG(null);
