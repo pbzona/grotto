@@ -31,6 +31,14 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 | **Paint** (5) | Sandy paths, cobbles, greenery (with bougainvillea blooms) and sand. |
 | **Props & boats** (6) | Palms, bougainvillea, barrels, crates, lanterns, drying nets, laundry, a crane, hanging fruit garlands, vendor pennants, rowboats and sloops that bob at their moorings, and the sea grotto. Buildings and the grotto are sited rather than dropped: the ghost searches around the cursor for ground that fits and clears existing structures. The hull tavern beds into a beach along the shore (R flips it); the grotto cuts into a cliff with water in front (R swaps the dock side). The hull has size, cabin, roof, masts and annex variants; the grotto has size, arch and dock variants. Moving or removing a grotto restores the cliff it cut. |
 
+**Connecting houses and walks:** A turquoise marker shows when a new house will connect to a nearby
+walkway end or split a span at its door. Walkways also snap to nearby exposed walls. Hold Cmd or
+Ctrl to bypass snapping while placing either. A house snapped to a cliff path can cut a terrace at the
+path height; removing the house or changing its foundation releases the cut.
+
+Leave at least 60° between branches, or 80° if either is a stair. Landings take up part of the run,
+so give climbs extra length. To double back, use two right-angle turns with a short level stretch between.
+
 Camera: right-drag to orbit, scroll to zoom, WASD or the arrow keys to pan, Q/E to turn, F to reset.
 O toggles a slow orbit; U hides the interface. N plays the day, and `,` `.` step the hour. Press `?` in the app for every shortcut.
 

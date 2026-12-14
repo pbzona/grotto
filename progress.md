@@ -8,3 +8,7 @@ Implemented the illustrated catalog, repeated placement, keyboard focus restorat
 Graphics pass: lowered terrace decks with rigid rails, fitted corner posts under concave roofs, and corrected the sloop berth and both turns. Added lighting, coastal scenery, water, harbour animation, placement feedback, slow orbit and quality settings. No save format changes.
 
 `pnpm run check` passed (88 tests, typecheck and build). `pnpm run test:browser` passed both modes. Checked the night berth and concave eaves close up. Follow-up: profile quality settings on physical mobile devices; the generated-world sweep found safe berths in 29/48 coves, so retain coverage when changing route rules.
+
+Wall highlights now sit behind trim. Walkways preview settled graph geometry and support reversible cliff paths, level grading and optional rails. Houses and walks snap in both directions with Cmd/Ctrl bypass. New junctions require 60 degrees between spans (80 for stairs) and enough run between landings. Existing saves are not rerouted.
+
+Final verification: pnpm run check (128 tests, typecheck and build) and pnpm run test:browser passed. Inspected desktop and narrow controls, a railed stone shelf with stairs, a snapped cliff house, and rejected versus accepted turns.
