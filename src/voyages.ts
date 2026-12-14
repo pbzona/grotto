@@ -4,7 +4,7 @@
 // the dial slides them along their routes. Routes run on a half-unit water grid that keeps each hull
 // clear of land, shallows, houses, posts, landmarks and moored boats. Rowboats may slip under
 // walkways with real headroom; sloops never go under a deck. Placed boats are plain props and stay put.
-import { World, N, WATER_Y, isLandmark, landmarkSamples, quaySamples, grottoDims, type Prop } from "./world.ts";
+import { World, N, WATER_Y, isLandmark, landmarkSamples, quaySamples, grottoDims, type Prop, type WalkNode } from "./world.ts";
 
 const RES = 2;                 // grid cells per unit
 const G = N * RES;
@@ -165,7 +165,10 @@ function tidy(g: NavGrid, pts: Pt[]): Pt[] {
  * route stops at the open water nearest the berth instead of at it (alongside a pier head).
  */
 export function seaRoute(world: World, big: boolean, x: number, z: number, extra: Pt[] = [], reach = 2.5, exact = true): Pt[] | null {
-  const g = navGrid(world, big);
+  return gridRoute(navGrid(world, big), x, z, extra, reach, exact);
+}
+
+function gridRoute(g: NavGrid, x: number, z: number, extra: Pt[], reach: number, exact: boolean): Pt[] | null {
   let start = -1, best = Infinity;
   for (let j = Math.floor((z - reach) * RES); j <= Math.ceil((z + reach) * RES); j++) for (let i = Math.floor((x - reach) * RES); i <= Math.ceil((x + reach) * RES); i++) {
     if (i < 0 || j < 0 || i >= G || j >= G || !g.free[j * G + i]) continue;
@@ -201,44 +204,97 @@ const segDist = (px: number, pz: number, ax: number, az: number, bx: number, bz:
   return Math.hypot(px - ax - dx * t, pz - az - dz * t);
 };
 
-/**
- * The village sloop: lies alongside a pier head (a low pad over deep water), lying along the pad's
- * side, clear of every deck and boat; null when no pier head has room or no way out to sea.
- */
-export function planSloop(world: World): SloopPlan | null {
-  const pads = [...world.nodes.values()]
-    .filter(n => n.pad > 0 && world.edgesOf(n.id).length && n.y < 1.6 && world.height(n.x, n.z) < WATER_Y - 0.4)
-    .sort((a, b) => (a.id < b.id ? -1 : 1));
-  for (const n of pads) {
-    let best: { x: number; z: number; rot: number } | null = null, deep = Infinity;
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2, ox = Math.round(Math.cos(a)), oz = Math.round(Math.sin(a));
-      for (const slide of [0, 0.6, -0.6]) {
-        const r = n.pad / 2 + 0.95, bx = n.x + ox * r - oz * slide, bz = n.z + oz * r + ox * slide;
-        const fx = -oz, fz = ox;   // along the pad's side
-        const ends: Pt[] = [[bx - fx * 1.9, bz - fz * 1.9], [bx, bz], [bx + fx * 1.9, bz + fz * 1.9]];
-        if (ends.some(([x, z]) => x < 0.5 || z < 0.5 || x > N - 0.5 || z > N - 0.5 || world.height(x, z) > WATER_Y - 0.6 || world.houseAt(x, z, 0.5))) continue;
-        let ok = true;
-        for (const e of world.edges.values()) {
-          const A = world.nodes.get(e.a), B = world.nodes.get(e.b);
-          if (A && B && ends.some(([x, z]) => segDist(x, z, A.x, A.z, B.x, B.z) < e.width / 2 + 0.6)) { ok = false; break; }
-        }
-        for (const o of world.nodes.values()) if (o.pad > 0 && o.id !== n.id && ends.some(([x, z]) => Math.abs(x - o.x) < o.pad / 2 + 0.6 && Math.abs(z - o.z) < o.pad / 2 + 0.6)) ok = false;
-        for (const p of world.props.values()) {
-          if (isBoat(p) && ends.some(([x, z]) => Math.hypot(p.x - x, p.z - z) < (p.type === "sloop" ? 2 : 1.3))) ok = false;
-          else if (isLandmark(p.type) && landmarkSamples(p).some(([sx, sz]) => ends.some(([x, z]) => Math.hypot(sx - x, sz - z) < 1))) ok = false;
-        }
-        const h = world.height(bx, bz);
-        if (ok && h < deep - 0.05) { deep = h; best = { x: bx, z: bz, rot: Math.atan2(-fx, fz) }; }
+// A platform extends one pad on each side and follows the first incident edge (walks.ts:nodeMesh).
+function padAngle(world: World, n: WalkNode) {
+  const e = world.edgesOf(n.id)[0];
+  const other = e && world.nodes.get(e.a === n.id ? e.b : e.a);
+  return other ? Math.atan2(other.z - n.z, other.x - n.x) : 0;
+}
+
+/** Check the whole hull, not just the centre cell used by the route finder. The home pad
+ * has its own oriented test: its circumscribed circle would block a perfectly clear berth. */
+function hullCheck(world: World, n: WalkNode) {
+  const angle = padAngle(world, n), c = Math.cos(angle), s = Math.sin(angle);
+  const decks = [...world.edges.values()].map(e => ({ a: world.nodes.get(e.a)!, b: world.nodes.get(e.b)!, radius: e.width / 2 + SLOOP.beam + 0.1 }));
+  const obstacles: { x: number; z: number; radius: number }[] = [];
+  for (const o of world.nodes.values()) if (o.pad > 0 && o !== n) obstacles.push({ x: o.x, z: o.z, radius: o.pad * Math.SQRT2 + SLOOP.beam });
+  for (const p of world.props.values()) {
+    if (isBoat(p)) {
+      const boat = p.type === "sloop" ? SLOOP : ROW;
+      obstacles.push({ x: p.x, z: p.z, radius: Math.hypot(boat.halfLen, boat.beam) + SLOOP.beam + 0.04 });
+    } else if (isLandmark(p.type)) {
+      for (const [x, z] of landmarkSamples(p)) obstacles.push({ x, z, radius: 1 });
+    }
+  }
+  return (x: number, z: number, yaw: number, berthed: boolean) => {
+    const dx = x - n.x, dz = z - n.z;
+    const u = Math.abs(dx * c + dz * s), v = Math.abs(dz * c - dx * s);
+    const a = Math.abs(Math.cos(yaw - angle)), b = Math.abs(Math.sin(yaw - angle));
+    if (Math.max(u - a * SLOOP.beam - b * SLOOP.halfLen, v - b * SLOOP.beam - a * SLOOP.halfLen) < n.pad + 0.12) return false;
+    const fx = -Math.sin(yaw), fz = Math.cos(yaw);
+    for (let i = -4; i <= 4; i++) {
+      const offset = SLOOP.halfLen * i / 4;
+      const px = x + fx * offset, pz = z + fz * offset;
+      if (berthed && (px < 0.5 || pz < 0.5 || px > N - 0.5 || pz > N - 0.5 || world.height(px, pz) > WATER_Y - 0.6)) return false;
+      if (world.houseAt(px, pz, SLOOP.beam)) return false;
+      for (const e of decks) if (segDist(px, pz, e.a.x, e.a.z, e.b.x, e.b.z) < e.radius) return false;
+      for (const o of obstacles) if ((px - o.x) ** 2 + (pz - o.z) ** 2 < o.radius ** 2) return false;
+      for (const across of [-SLOOP.beam, 0, SLOOP.beam]) {
+        if (world.height(px + across * fz, pz - across * fx) > WATER_Y - SLOOP.draft) return false;
       }
     }
-    if (!best) continue;
-    const path = seaRoute(world, true, best.x, best.z, [], 2);
-    if (!path) continue;
-    const cum = [0];
-    for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
-    const length = cum[cum.length - 1], r1 = hash(n.x * 7.1 + n.z * 3.3), r2 = hash(n.x * 1.7 + n.z * 9.1 + 4);
-    return { pad: n.id, berth: best, path, cum, length, travel: Math.max(0.6, Math.min(2.2, length / 8)), depart: 6.4 + r1, back: 16.3 + r2 };
+    return true;
+  };
+}
+
+/** Try the broadside first. A narrower opening can still take a sloop stern-to. */
+function berths(world: World, n: WalkNode, stern: boolean, gap: number, clear: ReturnType<typeof hullCheck>) {
+  const angle = padAngle(world, n), candidates = [];
+  const slides = [0, 0.6, -0.6, 1.2, -1.2, 1.5, -1.5, 1.8, -1.8, 2.1, -2.1];
+  for (let k = 0; k < 4; k++) {
+    const a = angle + k * Math.PI / 2, ox = Math.cos(a), oz = Math.sin(a);
+    const fx = stern ? ox : -oz, fz = stern ? oz : ox;
+    for (const slide of slides) {
+      if (Math.abs(slide) > n.pad + (stern ? 0 : 0.6)) continue;
+      const r = n.pad + (stern ? SLOOP.halfLen : SLOOP.beam) + gap;
+      const bx = n.x + ox * r - oz * slide, bz = n.z + oz * r + ox * slide;
+      const rot = rotOf(fx, fz);
+      if (clear(bx, bz, rot, true)) candidates.push({ x: bx, z: bz, rot });
+    }
+  }
+  return candidates.sort((a, b) => world.height(a.x, a.z) - world.height(b.x, b.z));
+}
+
+/** Check both turns with the same heading interpolation as sloopAt. Further out the
+ * grid steers the hull; still recheck any stretch that doubles back near this pad. */
+function clearsApproach(plan: SloopPlan, n: WalkNode, clear: ReturnType<typeof hullCheck>) {
+  const reach = n.pad * Math.SQRT2 + Math.hypot(SLOOP.halfLen, SLOOP.beam) + 0.12;
+  for (let d = 0; d <= plan.length; d += 0.08) {
+    const t = plan.length - d, [x, z] = along(plan, t);
+    if (d > 4 && Math.hypot(x - n.x, z - n.z) > reach) continue;
+    if (!clear(x, z, heading(plan, t, true), false) || !clear(x, z, heading(plan, t, false), false)) return false;
+  }
+  return true;
+}
+
+/** The village sloop needs both a low pier head and a navigable approach from the open sea. */
+export function planSloop(world: World): SloopPlan | null {
+  const pads = [...world.nodes.values()]
+    .filter(n => n.pad > 0 && world.edgesOf(n.id).length && n.y < 1.6)
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  let grid: NavGrid | undefined;
+  for (const n of pads) {
+    const clear = hullCheck(world, n);
+    for (const stern of [false, true]) for (const gap of [0.25, 0.55, 0.8]) for (const berth of berths(world, n, stern, gap, clear)) {
+      grid ??= navGrid(world, true);
+      const path = gridRoute(grid, berth.x, berth.z, [], 2, true);
+      if (!path) continue;
+      const cum = [0];
+      for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+      const length = cum[cum.length - 1], r1 = hash(n.x * 7.1 + n.z * 3.3), r2 = hash(n.x * 1.7 + n.z * 9.1 + 4);
+      const plan = { pad: n.id, berth, path, cum, length, travel: Math.max(0.6, Math.min(2.2, length / 8)), depart: 6.4 + r1, back: 16.3 + r2 };
+      if (clearsApproach(plan, n, clear)) return plan;
+    }
   }
   return null;
 }
@@ -259,11 +315,15 @@ export function sloopAt(p: SloopPlan, hour: number): SloopPose {
   if (hour >= t2 && hour < t3) return { ...p.berth, vis: 0, moving: false };
   // s: distance from the map edge along the route in
   const out = hour < t2, s = out ? (1 - ease((hour - t1) / p.travel)) * p.length : ease((hour - t3) / p.travel) * p.length;
-  const [x, z] = along(p, s), a = along(p, s - 0.7), b = along(p, s + 0.7);
+  const [x, z] = along(p, s);
+  return { x, z, rot: heading(p, s, out), vis: sstep(s / 2), moving: true };
+}
+
+function heading(p: SloopPlan, s: number, out: boolean) {
+  const a = along(p, s - 0.7), b = along(p, s + 0.7);
   const dir = out ? -1 : 1, head = rotOf((b[0] - a[0]) * dir, (b[1] - a[1]) * dir);
-  // swing off (or onto) the berth heading over the last stretch; shrink away out past the edge
-  const rot = turn(p.berth.rot, head, sstep((p.length - s) / 2.5));
-  return { x, z, rot, vis: sstep(s / 2), moving: true };
+  // Finish turning before coming alongside: a swinging bow reaches much farther than the beam.
+  return turn(p.berth.rot, head, sstep((p.length - s - 0.65) / 2.8));
 }
 
 const rotOf = (dx: number, dz: number) => Math.atan2(-dx, dz);
