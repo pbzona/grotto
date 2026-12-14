@@ -1,4 +1,4 @@
-import { N, WATER_Y, DECK_Y, type World, type WalkNode } from "./world.ts";
+import { N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
 
 export const WALK_W = 1.1;
 export const defaultDeckY = (world: World, x: number, z: number) => {
@@ -23,6 +23,53 @@ export function ropeSag(L: number, ay: number, by: number) {
 }
 /** The steepest a staircase may climb (about 37°): rickety, but still something you'd walk up. */
 export const MAX_STAIR = 0.75;
+/** A path's y is the walking surface. Never snap to the trench it cut on the previous frame. */
+export const defaultPathY = (world: World, x: number, z: number) => world.uncutHeight(x, z) + 0.12;
+
+type PathPoint = Pick<WalkNode, "x" | "y" | "z"> & { pad?: number };
+/** Shared by the ghost and model edits. Uphill ground may be cut away and the downhill
+ * edge can be exposed, but the centre of a stone path still needs solid support. */
+export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: number): string | null {
+  const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+  if (![length, width, a.y, b.y].every(Number.isFinite) || width < 0.1 || width > 5 || length < 0.1) return "Invalid path";
+  if (length > 14) return "That's a long way — add a post in between";
+  if (Math.abs(a.y - b.y) > MAX_STAIR * length + 1e-6) return "Too steep for a path — make a longer run or lower the high end";
+  const margin = PATH_SHOULDER + PATH_FEATHER;
+  const reach = width / 2 + margin;
+  const endReach = (n: PathPoint) => Math.max(reach, (n.pad ?? 0) * Math.SQRT2 + margin);
+  // At grade the paving only beds into the surface by two centimetres. A threshold
+  // may touch that shallow bedding, but never a trench cut into a foundation.
+  const undermines = (x: number, z: number, y: number) => world.uncutHeight(x, z) > y - PATH_CUT_DEPTH + 0.025;
+  const count = Math.ceil(length / 0.2);
+  for (let i = 0; i <= count; i++) {
+    const t = i / count, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (b.y - a.y) * t;
+    const ground = world.uncutHeight(x, z);
+    if (ground <= WATER_Y || y <= WATER_Y) return "Use a dock to cross water";
+    if (y - ground > 1.5 + 1e-6) return "Too high above the ground for a stone path — use a deck";
+    const radius = i === 0 ? endReach(a) : i === count ? endReach(b) : reach;
+    for (const h of world.houses.values()) for (const v of h.volumes) {
+      const px = Math.max(v.x0, Math.min(v.x1, x)), pz = Math.max(v.z0, Math.min(v.z1, z));
+      if (Math.hypot(x - px, z - pz) >= radius) continue;
+      const inside = x > v.x0 + 0.15 && x < v.x1 - 0.15 && z > v.z0 + 0.15 && z < v.z1 - 0.15;
+      if (inside || undermines(px, pz, y)) return "That path would cut into a house";
+    }
+  }
+  for (const p of world.props.values()) if (isLandmark(p.type)) {
+    const door = isShop(p.type) ? shopEntrance(p) : null;
+    const atDoor = (node: PathPoint) => door && !node.pad && Math.hypot(node.x - door.x, node.z - door.z) < 0.35;
+    for (const [x, z] of landmarkSamples(p)) {
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (length * length)));
+      const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+      const cut = d < reach && undermines(x, z, a.y + (b.y - a.y) * t);
+      const landing = (n: PathPoint) => Math.hypot(n.x - x, n.z - z) < endReach(n) && undermines(x, z, n.y);
+      if (cut || landing(a) || landing(b)) return "That path would cut into a landmark";
+      // Shop samples include the doorstep out in front of the facade.
+      if (d < width / 2 && !(atDoor(a) && t * length < 0.5) && !(atDoor(b) && (1 - t) * length < 0.5)) return "A landmark is in the way";
+    }
+  }
+  return null;
+}
+
 /** Clamp a new height for post `n` so none of its stretches gets steeper than MAX_STAIR (left alone if they already are). */
 export function clampStair(world: World, n: WalkNode, y: number) {
   let lo = -Infinity, hi = Infinity;
