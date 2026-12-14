@@ -6,7 +6,7 @@ import { PALETTES } from "./houses.ts";
 import { PROP_INFO, isGreenery } from "./props.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "./shops.ts";
 import { formatHour } from "./lighting.ts";
-import { type PropType, type Prop, type CoveKind, COVES, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
+import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
 import { CROWDS, CROWD_KEY } from "./villagers.ts";
 
 // Hand-inked chart glyphs: slightly uneven strokes, drawn to sit on paper.
@@ -110,6 +110,7 @@ export function injectStyles() {
   .pl { font: 500 12px var(--small); color: var(--dim); letter-spacing: .02em; }
   .pc { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
   .chip { border: 1px solid var(--rule); background: rgba(255,250,235,.45); color: var(--ink); border-radius: 2px; padding: 3px 7px 4px; font: 500 13px var(--body); cursor: pointer; line-height: 1.15; }
+  .walk-styles .chip { padding-inline: 4px; white-space: nowrap; }
   .chip:hover { border-color: var(--ink); background: rgba(255,250,235,.8); }
   .chip.on { background: var(--acc); color: var(--acc-ink); border-color: var(--ink); }
   .chip.ic { padding: 3px; width: 29px; height: 27px; display: grid; place-items: center; }
@@ -328,7 +329,7 @@ export class UI {
       <tr><td>Houses</td><td>Drag out a footprint (or click). Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
       <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
-      <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> raise/lower the next post — steep runs become stairs. Rope style makes sagging bridges. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
+      <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> raise/lower the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
       <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
       <tr><td>Wings & height variety</td><td>Hover a wall and pull an annex handle to add a wing. Hover the roof and drag a lift handle to raise one section a floor higher — the rest becomes a roof terrace with a door onto it (drag down to cut a terrace in instead).</td></tr>
       <tr><td>Built into the rock</td><td>Houses on steep ground perch on a sandstone outcrop automatically; pick <b>Rock outcrop</b> in the panel to force it.</td></tr>
@@ -392,7 +393,7 @@ export class UI {
   }
 
   private key(e: KeyboardEvent) {
-    if ((e.target as HTMLElement)?.tagName === "INPUT" && (e.target as HTMLInputElement).type !== "range") return;
+    if (e.target instanceof HTMLInputElement && e.target.type !== "range" && e.target.type !== "checkbox") return;
     if (this.asking) { if (e.key === "Escape") this.asking(false); return; }
     const k = e.key, t = this.tools, mod = e.ctrlKey || e.metaKey;
     if (mod && k.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
@@ -459,7 +460,8 @@ export class UI {
     switch (t.tool) {
       case "select": return t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
       case "house": return t.placingSpecial ? t.placingType === "boatyard" ? `click near shallow shore · ${k("R")} turn · entrance on land` : t.placingType === "bakery" ? `land or beside a dock · stone quay · ${k("R")} turn` : t.placingType === "market" ? `land or water · ${k("R")} turn · connect a walkway` : `click to place · ${k("R")} turn` : `drag or click · ${k("R")} turn`;
-      case "walk": return t.chain ? `click to add · ${k("[")}${k("]")} height · ${k("Esc")} finish` : `click to start · snaps to docks & walls`;
+      case "walk": return t.chain ? `click to add · ${k("[")}${k("]")} height · ${k("Esc")} finish`
+        : t.walkStyle === "path" ? `click or drag on land · ${k("[")} cut deeper · ${k("]")} raise` : `click or drag · snaps to docks & walls`;
       case "terrain": case "paint": return `drag to ${t.tool === "paint" ? "paint" : t.terrainOp} · ${k("[")}${k("]")} size`;
       case "prop": return t.propType === "grotto" ? `snaps into a cliff · ${k("R")} dock side` : `click to place · ${k("R")} turn`;
       case "erase": return `click to remove · ${k("Ctrl")}${k("Z")} undo`;
@@ -520,6 +522,16 @@ export class UI {
       host.appendChild(b); return b;
     };
     const seg = (host: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(host, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
+    const walkStyles = (style: WalkStyle, choose: (v: WalkStyle) => void) => {
+      const styles = row("Style"); styles.classList.add("walk-styles");
+      seg(styles, [["deck", "Deck"], ["rope", "Rope"], ["path", "Cliff path", "Cut a sandstone shelf into the cliff"]], style, v => choose(v as WalkStyle));
+    };
+    const rail = (checked: boolean, change: (v: boolean) => void) => {
+      const label = document.createElement("label"), box = document.createElement("input");
+      box.type = "checkbox"; box.checked = checked; box.style.accentColor = "var(--ink)";
+      box.onchange = () => change(box.checked);
+      label.append(box, " Add rails"); row("Rail").appendChild(label);
+    };
     const slider = (host: HTMLElement, min: number, max: number, step: number, val: number, fn: (v: number) => void) => {
       const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
       const editing = t.tool === "select" && !!t.sel;
@@ -600,16 +612,16 @@ export class UI {
         actions([[h.volumes.length > 1 && s.vi > 0 ? "Remove part" : "Remove", () => t.deleteSelection(), "warn"]]);
       } else if (s.kind === "node") {
         const n = app.world.nodes.get(s.id); if (!n) return;
-        title("Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
+        title(app.world.edgesOf(n.id).some(e => e.style === "path") ? "Path point" : "Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
         stepper(row("Height"), n.y.toFixed(2), () => this.nodeEdit(s.id, "y", -0.25), () => this.nodeEdit(s.id, "y", 0.25));
         seg(row("Landing"), [["0", "None"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => this.nodeEdit(s.id, "pad", +v2));
         actions([["Remove", () => t.deleteSelection(), "warn"]]);
       } else if (s.kind === "edge") {
         const e = app.world.edges.get(s.id); if (!e) return;
         title("Walkway", [["#8fd3f0", "move ends"]]);
-        seg(row("Style"), [["deck", "Deck"], ["rope", "Rope"]], e.style, v2 => this.edgeEdit(s.id, "style", v2));
+        walkStyles(e.style, v => this.edgeEdit(s.id, "style", v));
         slider(row("Width"), 0.7, 2, 0.1, e.width, x => this.edgeEdit(s.id, "width", x));
-        chip(row("Rail"), e.rail ? "On" : "Off", e.rail, () => this.edgeEdit(s.id, "rail", !e.rail));
+        if (e.style !== "rope") rail(e.rail, v => this.edgeEdit(s.id, "rail", v));
         actions([["Remove", () => t.deleteSelection(), "warn"]]);
       } else if (s.kind === "prop") {
         const pr = app.world.props.get(s.id); if (!pr) return;
@@ -653,10 +665,15 @@ export class UI {
         break;
       }
       case "walk":
-        title("Docks");
-        seg(row("Style"), [["deck", "Deck"], ["rope", "Rope"]], t.walkStyle, v => { t.walkStyle = v as any; this.refresh(); });
+        title("Docks & walkways");
+        walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); this.refresh(); });
+        if (t.walkStyle === "path") seg(row("Grade"), [["terrain", "Terrain", "Start each point at ground height"], ["level", "Level", "Continue at the previous point’s height"]], t.walkLevel ? "level" : "terrain", v => {
+          t.walkLevel = v === "level"; if (t.chain) t.walkLift = 0;
+          t.updateGhost(); this.refresh();
+        });
+        if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); });
         stepper(row("Height"), `${t.walkLift >= 0 ? "+" : ""}${t.walkLift.toFixed(2)}`, () => t.nudgeLift(-1), () => t.nudgeLift(1));
-        chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; this.refresh(); });
+        chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; t.updateGhost(); this.refresh(); });
         if (t.chain) actions([["Finish", () => t.endChain()]]);
         break;
       case "terrain":
@@ -686,15 +703,15 @@ export class UI {
   private nodeEdit(id: string, op: "y" | "pad", v: number) {
     this.app.begin();
     const result = this.app.ops.editNode(id, op === "y" ? { lift: v } : { pad: v });
-    if (!result.ok) { this.app.cancel(); return; }
+    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     if (result.value.clamped) this.toast("That's as steep as stairs go");
     this.app.recordChange(result.change); this.tools.refreshHandles(); this.refresh();
   }
   private edgeEdit(id: string, op: "style" | "width" | "rail", v: string | number | boolean) {
     if (!this.app.edits.active) this.app.begin();
-    const patch = op === "style" ? { style: v as "deck" | "rope" } : op === "width" ? { width: v as number } : { rail: v as boolean };
+    const patch = op === "style" ? { style: v as WalkStyle } : op === "width" ? { width: v as number } : { rail: v as boolean };
     const result = this.app.ops.editEdge(id, patch);
-    if (!result.ok) { this.app.cancel(); return; }
-    this.app.recordChange(result.change); if (!this.app.edits.active) this.refresh();
+    if (!result.ok) { this.app.cancel(); this.toast(result.why); this.refresh(); return; }
+    this.app.recordChange(result.change); this.tools.refreshHandles(); if (!this.app.edits.active) this.refresh();
   }
 }

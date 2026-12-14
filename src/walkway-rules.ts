@@ -33,6 +33,7 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
   const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
   if (![length, width, a.y, b.y].every(Number.isFinite) || width < 0.1 || width > 5 || length < 0.1) return "Invalid path";
   if (length > 14) return "That's a long way — add a post in between";
+  if (Math.min(a.y, b.y, world.uncutHeight(a.x, a.z), world.uncutHeight(b.x, b.z)) <= WATER_Y) return "Use a dock to cross water";
   if (Math.abs(a.y - b.y) > MAX_STAIR * length + 1e-6) return "Too steep for a path — make a longer run or lower the high end";
   const margin = PATH_SHOULDER + PATH_FEATHER;
   const reach = width / 2 + margin;

@@ -1,10 +1,11 @@
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
-import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
-import { MeshBuilder } from "./mesh.ts";
+import { World, N, snap, pathInset, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
+import { MeshBuilder, type V3 } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, nodeWall, nearWalls, sideLine, HouseBuild, Bay } from "./houses.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
-import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit } from "./walks.ts";
+import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, walkProfile } from "./walks.ts";
+import { MAX_STAIR, slopeOf, pathProblem, defaultPathY } from "./walkway-rules.ts";
 import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
@@ -12,6 +13,7 @@ import { doorEnds, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { U } from "./materials.ts";
 import { HandleLayer } from "./handles.ts";
 
+type WalkPlan = WalkTarget & { x: number; y: number; z: number; pad: number; snap?: "node" | "edge" | "quay" | "door" };
 export type ToolId = "select" | "house" | "walk" | "terrain" | "paint" | "prop" | "erase";
 export type { TerrainOp } from "./world-ops.ts";
 export type Selection =
@@ -38,7 +40,7 @@ type Drag =
   | { t: "nodeMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
   | { t: "nodeY"; id: string; y0: number; oy: number; changed: boolean }
   | { t: "propMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
-  | { t: "walk"; down: THREE.Vector3; sx: number; sy: number }
+  | { t: "walk"; down: THREE.Vector3; segment: boolean }
   | { t: "seg"; side: number; a: number; b: number; orig: House; vi: number; wall: number }
   | { t: "lift"; alongX: boolean; a: number; b: number; orig: House; vi: number; y0: number; df: number }
   | { t: "extend"; from: string; node: WalkNode | null; changed: boolean };
@@ -102,6 +104,9 @@ export class Tools {
   preset = "cottage";
   walkStyle: WalkEdge["style"] = "deck";
   walkPad = false;
+  walkRail = false;
+  walkLevel = false;
+  private get walkWidth() { return this.walkStyle === "rope" ? 0.9 : WALK_W; }
   /** height nudge applied to the next walkway node (for stairs and bridges) */
   walkLift = 0;
   sel: Selection | null = null;
@@ -228,7 +233,7 @@ export class Tools {
     return d && (!s || d.t < s.distanceTo(r.origin)) ? new THREE.Vector3(d.x, d.y, d.z) : s;
   }
   /** The pointer's spot for whatever is being placed. */
-  private placeSpot() { return this.tool === "prop" && !isLandmark(this.placingType) ? this.standing() : this.surface(); }
+  private placeSpot() { return this.tool === "walk" || (this.tool === "prop" && !isLandmark(this.placingType)) ? this.standing() : this.surface(); }
   private pick(): { owner: string; point: THREE.Vector3; normal: THREE.Vector3 } | null {
     for (const b of this.app.boats) b.mesh.updateMatrixWorld();
     const objs: THREE.Object3D[] = [this.app.structures, ...this.app.boats.map(b => b.mesh)];
@@ -329,8 +334,9 @@ export class Tools {
         break;
       }
       case "walk": {
-        const g = this.surface(); if (!g) return;
-        this.drag = { t: "walk", down: g.clone(), sx: e.clientX, sy: e.clientY };
+        const g = this.placeSpot(); if (!g) return;
+        this.drag = { t: "walk", down: g.clone(), segment: false };
+        this.hover = g; this.updateGhost();
         this.dom.setPointerCapture(e.pointerId);
         break;
       }
@@ -353,7 +359,11 @@ export class Tools {
     switch (d.t) {
       case "rect": { const g = this.ground(); if (g) { d.b.set(snap(g.x), g.y, snap(g.z)); this.updateGhost(); } break; }
       case "stroke": { const g = this.ground(); if (g) { this.hover = g; this.applyStroke(g, false); this.updateBrush(); } break; }
-      case "walk": { this.hover = this.surface(); this.updateGhost(); break; }
+      case "walk": {
+        this.hover = this.placeSpot();
+        d.segment = !!this.hover && this.walkDragged(e, d.down, this.hover);
+        this.updateGhost(); break;
+      }
       case "side": this.dragSide(d); break;
       case "seg": this.dragSeg(d); break;
       case "lift": this.dragLift(d, e); break;
@@ -363,12 +373,14 @@ export class Tools {
       case "nodeY": {
         const n = this.world.nodes.get(d.id); if (!n) break;
         const dy = (d.oy - e.clientY) / 40 * 0.25;
-        const y = Math.round((d.y0 + dy) / 0.25) * 0.25;
-        const g = this.world.height(n.x, n.z);
-        const ny = Math.max(Math.max(g, WATER_Y) + 0.2, clampStair(this.world, n, Math.min(12, y)));
+        const path = this.world.edgesOf(n.id).some(edge => edge.style === "path");
+        const y = path ? d.y0 + Math.round(dy * 4) / 4 : Math.round((d.y0 + dy) * 4) / 4;
+        const floor = path ? WATER_Y : Math.max(this.world.height(n.x, n.z), WATER_Y) + 0.2;
+        const ny = Math.max(floor, clampStair(this.world, n, Math.min(12, y)));
         if (ny !== n.y) {
           const result = this.app.ops.moveNode(n.id, n.x, n.z, ny);
-          if (result.ok) { d.changed = true; this.app.recordChange(result.change); this.refreshHandles(); }
+          if (result.ok) { d.changed = true; this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight(); }
+          else this.toastSoft(result.why);
         }
         break;
       }
@@ -378,7 +390,7 @@ export class Tools {
         if (d.t === "nodeMove") {
           const n = this.world.nodes.get(d.id); if (!n) break;
           const result = this.app.ops.moveNode(n.id, Math.round(x * 4) / 4, Math.round(z * 4) / 4);
-          if (!result.ok) break;
+          if (!result.ok) { this.toastSoft(result.why); break; }
           d.changed = true; this.app.recordChange(result.change);
           this.refreshHandles(); this.refreshHighlight();
           break;
@@ -407,14 +419,15 @@ export class Tools {
       case "rect": this.commitHouse(d.a, d.b, moved); break;
       case "stroke": if (!d.changed) this.app.cancel(); else if (this.tool === "terrain") { const change = this.app.ops.settleTerrainWalks(); if (change) this.app.recordChange(change); } break;
       case "walk": {
-        const g = this.surface() ?? d.down;
-        if (moved && d.down.distanceTo(g) > 0.5) {
+        const g = this.placeSpot() ?? d.down;
+        this.hover = g;
+        if (this.walkDragged(e, d.down, g)) {
           // press-drag-release: a whole segment
           if (!this.chain) this.startWalkAt(d.down);
           this.walkTo(g);
         } else if (!this.chain) this.startWalkAt(d.down);
         else this.walkTo(g);
-        this.updateGhost();
+        this.updateGhost(); this.onChange?.();
         break;
       }
       case "extend":
@@ -743,11 +756,11 @@ export class Tools {
       L.add(top, { t: "floors" }, { glyph: "floors", label: "Change storeys", wash: () => walls(v), color: C.height, slot: 1 });
     } else if (s.kind === "node") {
       const n = this.world.nodes.get(s.id); if (!n) return;
-      const at = V(n.x, n.y + 0.2, n.z);
-      L.add(at, { t: "nodeXZ", id: n.id }, { glyph: "move", label: "Move post", color: C.move });
-      L.add(at, { t: "nodeY" }, { glyph: "updown", label: "Change post height", color: C.height, slot: 1 });
+      const at = V(n.x, n.y + 0.2, n.z), es = this.world.edgesOf(n.id);
+      const path = es.some(e => e.style === "path");
+      L.add(at, { t: "nodeXZ", id: n.id }, { glyph: "move", label: path ? "Move path point" : "Move post", color: C.move });
+      L.add(at, { t: "nodeY" }, { glyph: "updown", label: path ? "Change path height" : "Change post height", color: C.height, slot: 1 });
       // a dead end can be pulled onward
-      const es = this.world.edgesOf(n.id);
       if (es.length === 1) {
         const o = this.world.nodes.get(es[0].a === n.id ? es[0].b : es[0].a);
         if (o) {
@@ -759,7 +772,7 @@ export class Tools {
       const e = this.world.edges.get(s.id); if (!e) return;
       for (const id of [e.a, e.b]) {
         const n = this.world.nodes.get(id); if (!n) continue;
-        L.add(V(n.x, n.y + 0.2, n.z), { t: "nodeXZ", id: n.id }, { glyph: "move", label: "Move post", color: C.move });
+        L.add(V(n.x, n.y + 0.2, n.z), { t: "nodeXZ", id: n.id }, { glyph: "move", label: e.style === "path" ? "Move path point" : "Move post", color: C.move });
       }
     } else if (s.kind === "prop") {
       const p = this.world.props.get(s.id); if (!p) return;
@@ -1005,9 +1018,11 @@ export class Tools {
   }
 
   // ---------- walkways ----------
-  /** Resolve a pointer point to a walkway node: reuse a node, split an edge, dock against a house wall, or make a new one. */
+  private walkDragged(e: PointerEvent, start: THREE.Vector3, end: THREE.Vector3) {
+    return Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6 && start.distanceTo(end) > 0.5;
+  }
   /** Magnetic snapping for walkways: an existing post nearby wins, then a point along an existing stretch. */
-  snapWalk(p: { x: number; z: number }, skip?: WalkNode | null):
+  snapWalk(p: { x: number; z: number }, skip?: WalkNode | null, splitEdge?: string):
     | { kind: "node"; node: WalkNode; x: number; z: number; y: number }
     | { kind: "edge"; edge: WalkEdge; a: WalkNode; b: WalkNode; t: number; x: number; z: number; y: number } | null {
     const w = this.world;
@@ -1021,7 +1036,7 @@ export class Tools {
     let be: { e: WalkEdge; a: WalkNode; b: WalkNode; t: number; d: number } | null = null;
     for (const e of w.edges.values()) {
       const a = w.nodes.get(e.a), b = w.nodes.get(e.b); if (!a || !b) continue;
-      if (skip && (a === skip || b === skip)) continue;
+      if (e.id === splitEdge || (skip && (a === skip || b === skip))) continue;
       const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
       const t = ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2;
       if (t < 0.08 || t > 0.92) continue;
@@ -1032,21 +1047,28 @@ export class Tools {
     if (be) { const { a, b, t } = be; return { kind: "edge", edge: be.e, a, b, t, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, y: a.y + (b.y - a.y) * t }; }
     return null;
   }
-  private planWalkPoint(p: { x: number; z: number }, prev: WalkNode | null): WalkTarget {
+  /** Resolve snapping once for both the model target and its exact preview position. During
+   *  a drag the starting edge hasn't split yet; its two halves won't be snap candidates. */
+  private planWalkPoint(p: { x: number; z: number }, prev: WalkNode | null, splitEdge?: string): WalkPlan {
     const w = this.world;
-    const sn = this.snapWalk(p, prev);
-    if (sn?.kind === "node") return { kind: "node", id: sn.node.id };
+    const sn = this.snapWalk(p, prev, splitEdge);
+    if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
     const q = this.quayAt(p);
-    if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0 };
+    if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
     const shop = shopDoorAt(w, p.x, p.z);
-    if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0 };
-    if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t };
-    const dock = this.wallDock(p, base => prev ? prev.y + this.walkLift : base + this.walkLift);
-    if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0 };
-    const { x, z } = p;
+    if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
+    if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
+    // Level runs start at the chosen cut depth. During the first drag, that offset
+    // is already on the start point, not a second rise to apply at the far end.
+    const level = this.walkStyle === "path" && this.walkLevel && prev;
+    const lift = level && !this.chain ? 0 : this.walkLift;
+    const dock = this.wallDock(p, base => (prev?.y ?? base) + lift);
+    if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0, snap: "door" };
+    const { x, z } = p, pad = this.walkPad ? 1.2 : 0;
+    if (this.walkStyle === "path") return { kind: "new", x, z, y: (level ? level.y : defaultPathY(w, x, z)) + lift, pad };
     let y = defaultDeckY(w, x, z) + this.walkLift;
     if (prev && Math.abs(this.walkLift) < 1e-3 && prev.y > y && Math.hypot(prev.x - x, prev.z - z) < 8 && this.walkStyle === "rope") y = prev.y;
-    return { kind: "new", x, z, y: Math.max(y, Math.max(w.height(x, z), WATER_Y) + 0.2), pad: this.walkPad ? 1.2 : 0 };
+    return { kind: "new", x, z, y: Math.max(y, Math.max(w.height(x, z), WATER_Y) + 0.2), pad };
   }
   private startWalkAt(p: { x: number; z: number }) {
     this.app.begin(true);
@@ -1054,6 +1076,7 @@ export class Tools {
     const result = this.app.ops.startWalk(target);
     if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     this.chain = result.value.node; this.chainTemp = result.value.pending;
+    if (this.walkStyle === "path" && this.walkLevel) this.walkLift = 0;
     if (target.kind === "edge") this.app.recordChange(result.change);
   }
   /** The tie point of the grotto quay p is on or just beside, if any. */
@@ -1093,8 +1116,7 @@ export class Tools {
   private walkTo(p: { x: number; z: number }) {
     if (!this.chain) return;
     if (!this.app.edits.active) this.app.begin(true);
-    const width = this.walkStyle === "rope" ? 0.9 : WALK_W;
-    const result = this.app.ops.connectWalk(this.chain.id, this.planWalkPoint(p, this.chain), this.walkStyle, width, this.chainTemp);
+    const result = this.app.ops.connectWalk(this.chain.id, this.planWalkPoint(p, this.chain), this.walkStyle, this.walkWidth, this.chainTemp, this.walkStyle !== "rope" && this.walkRail);
     if (!result.ok) {
       this.app.cancel(); this.chain = null; this.chainTemp = null;
       if (result.why !== "Pick another post") this.toast(result.why);
@@ -1104,7 +1126,6 @@ export class Tools {
     this.chain = result.value; this.chainTemp = null; this.walkLift = 0;
     this.app.recordChange(result.change);
     this.app.commit();
-    this.onChange?.();
   }
 
   // ---------- terrain + paint ----------
@@ -1225,6 +1246,48 @@ export class Tools {
     const on = (this.tool === "terrain" || this.tool === "paint") && h ? 1 : 0;
     U.brush.value.set(h?.x ?? 0, h?.z ?? 0, this.tool === "paint" ? this.brush * 0.8 + 0.4 : this.brush, on);
   }
+  /** Lightweight walking surface, not a provisional graph edit. Follow the same vertical
+   *  profile as the finished mesh, with level treads on stairs and sag on bridges. */
+  private walkSpan(mb: MeshBuilder, a: WalkNode, b: WalkNode, length: number, splitStart: boolean, splitEnd: boolean) {
+    const style = this.walkStyle, width = this.walkWidth;
+    const edge: WalkEdge = { id: "preview", a: a.id, b: b.id, width, style, rail: this.walkRail };
+    const profile = walkProfile(this.world, edge, a, b);
+    const { stairs, steps } = profile;
+    const stone = style === "path", rope = style === "rope";
+    // Unlike the finished mesh, the preview edge is not yet counted in either junction.
+    const inset = (n: WalkNode, split: boolean) => pathInset(n, width, length, split || this.world.edgesOf(n.id).length > 0);
+    const s0 = stone ? inset(a, splitStart) : profile.s0;
+    const s1 = stone ? length - inset(b, splitEnd) : profile.s1;
+    const yAt = stone ? (d: number) => a.y + (b.y - a.y) * Math.max(0, Math.min(1, (d - s0) / (s1 - s0))) : profile.yAt;
+    const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
+    const side: V3 = [-dz, 0, dx];
+    const at = (d: number, y: number, offset = 0): V3 => [a.x + dx * d - dz * offset, y, a.z + dz * d + dx * offset];
+    const count = stairs ? steps : Math.max(1, Math.ceil((s1 - s0) / (stone ? 0.55 : 0.28)));
+    const half = stone ? 0.095 : 0.045;
+    const slab = (start: number, end: number, y0: number, y1: number) => {
+      mb.beam(at(start, y0 - half), at(end, y1 - half), side, width / 2, half);
+    };
+    mb.paint(stone ? [0.94, 0.66, 0.37] : [0.63, 0.4, 0.22], 0);
+    if (s0 > 0.01) slab(0, s0, a.y, a.y);
+    if (length - s1 > 0.01) slab(s1, length, b.y, b.y);
+    for (let i = 0; i < count; i++) {
+      const d0 = s0 + (s1 - s0) * i / count, d1 = s0 + (s1 - s0) * (i + 1) / count;
+      const y = Math.max(yAt(d0), yAt(d1));
+      slab(d0, d1 - Math.min((d1 - d0) * 0.08, 0.014), stairs ? y : yAt(d0), stairs ? y : yAt(d1));
+    }
+    if (!rope && !edge.rail) return;
+    mb.paint([0.88, 0.72, 0.47], 0);
+    const posts = Math.max(1, Math.ceil(length / 1.6));
+    for (const off of [-1, 1]) {
+      const rail: V3[] = [];
+      for (let i = 0; i <= posts * 3; i++) {
+        const d = length * i / (posts * 3), y = yAt(d), p = at(d, y + (rope ? 0.95 : 0.65), off * (width / 2 - 0.05));
+        rail.push(p);
+        if (i % 3 === 0) mb.cyl(p[0], p[2], y - 0.08, p[1] + 0.06, 0.045, 0.045, 5);
+      }
+      mb.tube(rail, 0.032, 4);
+    }
+  }
   updateGhost() {
     this.updateBrush();
     type Foot = { circle: [number, number, number]; y?: number } | { rect: [number, number, number, number]; y?: number } | { poly: [number, number][]; y?: number };
@@ -1286,14 +1349,18 @@ export class Tools {
     }
     if (this.tool === "walk" && this.hover) {
       const mb = new MeshBuilder();
-      const h0 = this.hover;
-      let sn = this.snapWalk(h0, this.chain);
-      // a grotto quay wins over splitting a walkway, as it does on click
-      const q = sn?.kind === "node" ? null : this.quayAt(h0);
-      const shop = sn?.kind === "node" || q ? null : shopDoorAt(w, h0.x, h0.z);
-      if (q || shop) sn = null;
-      const hx = q ? q.x : shop ? shop.x : sn ? sn.x : h0.x, hz = q ? q.z : shop ? shop.z : sn ? sn.z : h0.z;
-      const y = q ? DECK_Y : shop ? shop.y : sn ? sn.y : defaultDeckY(w, hx, hz) + this.walkLift;
+      const drag = this.drag?.t === "walk" ? this.drag : null;
+      const from = !this.chain && drag?.segment ? this.planWalkPoint(drag.down, null) : null;
+      const point = (plan: WalkPlan, id: string): WalkNode => plan.kind === "node" ? w.nodes.get(plan.id)!
+        : { id, x: plan.x, y: plan.y, z: plan.z, pad: plan.pad };
+      const a = this.chain ?? (from && point(from, "preview:start"));
+      const target = this.planWalkPoint(!a && drag ? drag.down : this.hover, a, from?.kind === "edge" ? from.id : undefined);
+      const b = point(target, "preview:end");
+      const width = this.walkWidth, length = a ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
+      const span = a && length >= 0.1;
+      const bad = this.walkStyle === "path"
+        ? span ? !!pathProblem(w, a, b, width) : b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5
+        : !!span && (length > 14 || slopeOf(a, b) > MAX_STAIR + 1e-6);
       mb.paint([1, 1, 1], 0);
       // every quay in view gets a faint outline, so there's an obvious place to tie on
       for (const p of w.props.values()) {
@@ -1302,25 +1369,29 @@ export class Tools {
         for (const t of grottoTies(p)) {
           const k = QUAY_HALF + 0.12, sq: [number, number, number][] = [];
           for (const [a, b] of [[-k, -k], [k, -k], [k, k], [-k, k], [-k, -k]]) sq.push([t.x + a * c - b * s, DECK_Y + 0.12, t.z + a * s + b * c]);
-          mb.tube(sq, q && Math.hypot(q.x - t.x, q.z - t.z) < 0.01 ? 0.05 : 0.025, 4);
+          mb.tube(sq, target.snap === "quay" && Math.hypot(b.x - t.x, b.z - t.z) < 0.01 ? 0.05 : 0.025, 4);
         }
       }
-      mb.cyl(hx, hz, Math.max(w.height(hx, hz), WATER_Y) - 0.05, y + 0.05, 0.12, 0.12, 8);
-      mb.cyl(hx, hz, y, y + 0.08, 0.5, 0.5, 12);
-      if (this.chain) {
-        const a = this.chain;
-        const side: [number, number, number] = [-(hz - a.z), 0, hx - a.x];
-        if (Math.hypot(side[0], side[2]) > 0.05) mb.beam([a.x, a.y, a.z], [hx, y, hz], side, WALK_W / 2, 0.04);
-      }
-      // a snapped target gets a bigger ring around the post (or join point) it will connect to
-      const r = q ? QUAY_HALF * 1.2 : sn?.kind === "node" ? landingRadius(w, sn.node) + 0.3 : sn || shop ? 0.85 : 0.55;
-      if (sn || shop) { // a second, raised ring so a snap reads at a glance
-        const ring: [number, number, number][] = [];
-        for (let i = 0; i <= 32; i++) { const a = i / 32 * Math.PI * 2; ring.push([hx + Math.cos(a) * (r + 0.16), y + 0.1, hz + Math.sin(a) * (r + 0.16)]); }
+      if (span) this.walkSpan(mb, a, b, length, from?.kind === "edge", target.kind === "edge");
+      // Mark both walking heights, including a cut below the original terrain.
+      mb.paint([1, 1, 1], 0);
+      const endpoint = (n: WalkNode) => {
+        const ground = Math.max(w.height(n.x, n.z), WATER_Y);
+        mb.cyl(n.x, n.z, Math.min(ground, n.y) - 0.04, Math.max(ground, n.y) + 0.06, 0.065, 0.065, 6);
+        const radius = n.pad || width / 2;
+        mb.cyl(n.x, n.z, n.y, n.y + 0.065, radius, radius, 12);
+      };
+      if (span) endpoint(a);
+      endpoint(b);
+      const r = target.snap === "quay" ? QUAY_HALF * 1.2 : target.kind === "node" ? landingRadius(w, b) + 0.3
+        : target.snap ? 0.85 : b.pad || width / 2;
+      if (target.snap) {
+        const ring: V3[] = [];
+        for (let i = 0; i <= 32; i++) { const angle = i / 32 * Math.PI * 2; ring.push([b.x + Math.cos(angle) * (r + 0.16), b.y + 0.1, b.z + Math.sin(angle) * (r + 0.16)]); }
         mb.tube(ring, 0.045, 4);
       }
-      this.snapped = !!sn || !!q;
-      return setG(mb.toGeometry(), false, { circle: [hx, hz, r], y: y + 0.1 });
+      this.snapped = !!target.snap;
+      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: b.y + 0.1 });
     }
     setG(null);
   }

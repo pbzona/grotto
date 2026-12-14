@@ -1,0 +1,60 @@
+(async () => {
+  const { app, tools, ui, world, camera, controls, renderer } = window.__grotto;
+  const { RES, GRID } = await import('/src/terrain.ts');
+  const canvas = renderer.domElement, results = [];
+  const ok = (name, pass) => { if (!pass) throw new Error(name); results.push('PASS ' + name); };
+  const press = label => [...ui.panel.querySelectorAll('button')].find(b => b.textContent.trim() === label).click();
+  const aim = (x, z) => {
+    const p = camera.position.clone().set(x, Math.max(0.2, world.height(x, z)), z).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { clientX: r.left + (1 + p.x) * r.width / 2, clientY: r.top + (1 - p.y) * r.height / 2 };
+  };
+  const pointer = (type, p) => canvas.dispatchEvent(new PointerEvent(type, { ...p, pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true }));
+  const click = p => { for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p); };
+  // A raised shoulder along the north bank. Drag from low ground onto the lip, then climb away from it.
+  world.clear(); world.heights.fill(9);
+  for (let z = 0; z < 48; z++) for (let x = 0; x < 48; x++) {
+    if (z >= 27) world.setLevel(x, z, 0);
+    else if (z < 19 || (x >= 18 && z < 21)) world.setLevel(x, z, 14);
+  }
+  app.markAll(); app.update(0);
+  camera.position.set(20, 24, 26); controls.target.set(20, 2, 22); controls.update(); camera.updateMatrixWorld();
+  tools.setTool('walk'); press('Cliff path'); press('Level');
+  ui.panel.querySelector('input[type=checkbox]').click();
+  ok('level cut and rails are armed together', tools.walkLevel && tools.walkRail && tools.walkStyle === 'path');
+  const start = aim(15, 20.5), end = aim(23, 20.5), hill = world.height(22, 20.5);
+  const drag = () => { pointer('pointermove', start); pointer('pointerdown', start); pointer('pointermove', end); };
+  drag();
+  ok('a valid drag previews the whole shelf before committing', tools.ghost.visible && tools.ghost.geometry.getAttribute('position').count > 100 && !world.edges.size);
+  pointer('pointercancel', end);
+  ok('cancel leaves the cliff untouched', !world.edges.size && !tools.chain && world.height(22, 20.5) === hill);
+  drag(); pointer('pointerup', end); app.update(0);
+  const edge = [...world.edges.values()][0];
+  ok('drag lays one railed stone path at the starting height', world.edges.size === 1 && edge.style === 'path' && edge.rail && world.nodes.get(edge.a).y === world.nodes.get(edge.b).y);
+  const cut = world.height(22, 20.5);
+  ok('carving reaches the terrain mesh', hill - cut > 1 && Math.abs(app.d.terrain.mesh.geometry.getAttribute('position').getY(20.5 * RES * GRID + 22 * RES) - cut) < 0.02);
+  ok('stone belongs to the selectable edge', app.structures.userData.owners.includes(`w:e:${edge.id}`));
+  tools.endChain(); ui.undo(); app.update(0);
+  ok('undo restores rock as well as the walkway graph', !world.edges.size && world.height(22, 20.5) === hill);
+  ui.redo(); app.update(0);
+  ok('redo recuts the shelf', world.edges.get(edge.id)?.rail && world.height(22, 20.5) === cut);
+  press('Terrain'); click(aim(15, 24));
+  const water = aim(15, 28);
+  pointer('pointermove', water);
+  ok('open water previews as invalid', tools.ghostBad.visible && !tools.ghost.visible);
+  click(water); app.update(0);
+  ok('rejected span leaves no posts or cuts', world.nodes.size === 2 && world.edges.size === 1 && world.height(22, 20.5) === cut);
+  ok('water rejection recommends a dock', document.querySelector('#toast').textContent.includes('dock'));
+  tools.endChain(); press('Deck');
+  click(aim(15, 28)); click(aim(21, 28)); tools.endChain(); app.update(0);
+  ok('deck placement also honors rail choice', [...world.edges.values()].some(e => e.style === 'deck' && e.rail));
+  press('Cliff path');
+  click(aim(23, 20.5));
+  const top = aim(27, 19);
+  pointer('pointermove', top);
+  ok('terrain grade previews a climb', tools.ghost.visible && !tools.ghostBad.visible);
+  click(top); tools.endChain(); app.update(0);
+  const climb = [...world.edges.values()].find(e => e.style === 'path' && Math.abs(world.nodes.get(e.a).y - world.nodes.get(e.b).y) > 2);
+  ok('clicking the shelf end builds a connected stair', climb && [climb.a, climb.b].includes(edge.b));
+  return results.join('\n');
+})()
