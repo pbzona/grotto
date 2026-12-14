@@ -11,6 +11,7 @@ import { buildWalks } from "./walks.ts";
 import { buildProps, buildBoat, updateBoat, stringLights, washingLines, PROP_INFO, buildScatter, type Boat } from "./props.ts";
 import { Edits } from "./edits.ts";
 import { WorldOps, type WorldChange } from "./world-ops.ts";
+import { PlacementEffects } from "./placement-effects.ts";
 import { CROWDS, CROWD_KEY, DEFAULT_CROWD } from "./villagers.ts";
 
 const SAVE_KEY = "grotto.cove.v1";
@@ -49,8 +50,14 @@ export class App {
   saveError: string | null = null;
   onSaveError: ((message: string) => void) | null = null;
 
+  private readonly effects: PlacementEffects;
+  private pendingEffect: ((effects: PlacementEffects) => void) | null = null;
+
   constructor(public d: AppDeps) {
-    this.ops = new WorldOps(d.world);
+    this.effects = new PlacementEffects(d.scene);
+    this.ops = new EditorOps(d.world, effect => {
+      if (this.edits.active) this.pendingEffect = effect;
+    });
     this.edits = new Edits(d.world, {
       capture: includeHour => ({ cove: this.cove, ...(includeHour ? { hour: this.hour } : {}) }),
       restore: value => {
@@ -111,12 +118,19 @@ export class App {
 
   // ---------- undo ----------
   begin(gesture = false, includeHour = false) { this.commit(); this.edits.begin(includeHour); this.gesture = gesture; }
-  commit() { const changed = this.edits.commit(); this.gesture = false; this.endInteraction(); if (changed) this.scheduleSave(); return changed; }
-  cancel() { const changed = this.edits.cancel(); this.gesture = false; this.endInteraction(); if (changed) this.markAll(); }
+  commit() {
+    const effect = this.pendingEffect;
+    this.pendingEffect = null;
+    const changed = this.edits.commit();
+    this.gesture = false; this.endInteraction();
+    if (changed) { this.scheduleSave(); effect?.(this.effects); }
+    return changed;
+  }
+  cancel() { this.pendingEffect = null; const changed = this.edits.cancel(); this.gesture = false; this.endInteraction(); if (changed) this.markAll(); }
   undo() { this.cancel(); if (!this.edits.undo()) return false; this.markAll(); return true; }
   redo() { this.cancel(); if (!this.edits.redo()) return false; this.markAll(); return true; }
 
-  markAll() { this.world.rebuildCarving(); this.dirty = { terrain: true, paint: true, structures: true }; this.world.version++; if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.(); }
+  markAll() { this.pendingEffect = null; this.effects.clear(); this.world.rebuildCarving(); this.dirty = { terrain: true, paint: true, structures: true }; this.world.version++; if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.(); }
   recordChange(change: WorldChange) { this.changed(change); }
   changed(d: Partial<App["dirty"]>) {
     if (d.terrain || d.structures) this.world.rebuildCarving();
@@ -226,13 +240,18 @@ export class App {
     this.time += dt;
     if (this.playing) this.hour = (this.hour + dt * this.speed * 24 / 300) % 24;
     this.rebuild();
+    this.effects.update(dt);
     for (const b of this.boats) updateBoat(b, this.time);
   }
 
   // Public browser/test facade; all world rules live in WorldOps.
   addNode(...args: Parameters<WorldOps["addNode"]>) { return this.ops.addNode(...args); }
   addEdge(...args: Parameters<WorldOps["addEdge"]>) { return this.ops.addEdge(...args); }
-  addProp(...args: Parameters<WorldOps["addProp"]>) { return this.ops.addProp(...args); }
+  addProp(...args: Parameters<WorldOps["addProp"]>) {
+    const prop = this.ops.addProp(...args);
+    if (this.edits.active) this.pendingEffect = effects => effects.prop(this.world, prop);
+    return prop;
+  }
   settleWalks(...args: Parameters<WorldOps["settleWalks"]>) { return this.ops.settleWalks(...args); }
   easeStairs(...args: Parameters<WorldOps["easeStairs"]>) { return this.ops.easeStairs(...args); }
   fairStairs(...args: Parameters<WorldOps["fairStairs"]>) { return this.ops.fairStairs(...args); }
@@ -265,3 +284,33 @@ export class App {
 }
 
 function hashBytes(a: Uint8Array) { let h = 2166136261; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
+
+/** Capture placement intent before settling can split a new dock or merge it into an old one.
+ * Only App.commit plays the queued effect; previews and model generation stay silent. */
+class EditorOps extends WorldOps {
+  constructor(world: World, private queue: (effect: (effects: PlacementEffects) => void) => void) { super(world); }
+
+  override placeHouse(...args: Parameters<WorldOps["placeHouse"]>) {
+    const r = super.placeHouse(...args);
+    if (r.ok) this.queue(fx => fx.house(this.world, r.value));
+    return r;
+  }
+  override placeLandmark(...args: Parameters<WorldOps["placeLandmark"]>) {
+    const r = super.placeLandmark(...args);
+    if (r.ok) this.queue(fx => fx.prop(this.world, r.value));
+    return r;
+  }
+  override connectWalk(...args: Parameters<WorldOps["connectWalk"]>) {
+    const [id, , style, width, pending] = args;
+    const from = this.world.nodes.get(id) ?? pending;
+    const r = super.connectWalk(...args);
+    if (r.ok && from && style === "deck") this.queue(fx => fx.dock(this.world, from, r.value, width));
+    return r;
+  }
+  override finishExtension(...args: Parameters<WorldOps["finishExtension"]>) {
+    const [id, end] = args, from = this.world.nodes.get(id), edge = this.world.edgesOf(end)[0];
+    const r = super.finishExtension(...args);
+    if (r.ok && from && edge?.style === "deck") this.queue(fx => fx.dock(this.world, from, r.value, edge.width));
+    return r;
+  }
+}

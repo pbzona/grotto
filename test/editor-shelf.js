@@ -59,13 +59,19 @@
   app.update(0);
   const added = [...world.houses.values()].filter(h => !before.has(h.id));
   assert('canvas click places one two-storey townhouse', added.length === 1 && added[0].volumes[0].floors === 2);
+  const ripples = () => app.d.scene.children.filter(m => m.isInstancedMesh && m.geometry.type === 'RingGeometry');
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  assert('water placement emits one short ripple unless motion is reduced', ripples().length === Number(motion));
   assert('successful placement keeps Buildings open with townhouse armed', tools.tool === 'house' && shown(shelf()) && pressed('townhouse'));
 
   for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p);
   assert('occupied site leaves the same home armed without adding a house', world.houses.size === before.size + 1 && shown(shelf()) && pressed('townhouse'));
+  assert('occupied site emits no extra ripple', ripples().length === Number(motion));
   window.__grotto.ui.undo();
   assert('undo removes just the placed home and keeps the shelf open', world.houses.size === before.size && pressed('townhouse'));
+  assert('undo clears transient effects', !ripples().length);
   window.__grotto.ui.redo();
+  assert('redo does not replay effects', !ripples().length);
   assert('redo restores that home without leaving Buildings', world.houses.has(added[0].id) && pressed('townhouse'));
 
   tool('Props & boats'); browse('Boats', 'rowboat'); choose('rowboat');
