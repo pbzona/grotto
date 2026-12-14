@@ -52,7 +52,8 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
       const px = Math.max(v.x0, Math.min(v.x1, x)), pz = Math.max(v.z0, Math.min(v.z1, z));
       if (Math.hypot(x - px, z - pz) >= radius) continue;
       const inside = x > v.x0 + 0.15 && x < v.x1 - 0.15 && z > v.z0 + 0.15 && z < v.z1 - 0.15;
-      if (inside || undermines(px, pz, y)) return "That path would cut into a house";
+      const foundation = h.benchY !== undefined ? y < h.benchY - 0.025 : undermines(px, pz, y);
+      if (inside || foundation) return "That path would cut into a house";
     }
   }
   for (const p of world.props.values()) if (isLandmark(p.type)) {
