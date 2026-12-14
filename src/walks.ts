@@ -1,5 +1,5 @@
-import { WATER_Y, N, grottoTieAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
-import { MeshBuilder, M, hexRGB, hsh, add, scl, lerp3, type V3 } from "./mesh.ts";
+import { WATER_Y, N, grottoTieAt, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3 } from "./mesh.ts";
 import { doorOf, type Light } from "./houses.ts";
 
 /**
@@ -43,7 +43,7 @@ export function jointOf(world: World, n: WalkNode): Joint {
   const dirs: number[] = [];
   for (const e of es) { const o = world.nodes.get(e.a === n.id ? e.b : e.a); if (o) dirs.push(Math.atan2(o.z - n.z, o.x - n.x)); }
   if (dirs.length < 2) return "end";
-  if (es.some(e => e.style === "rope")) return "landing";
+  if (es.some(e => e.style === "rope" || e.style === "path")) return "landing";
   if (dirs.length === 2 && junctionAngle(world, n) >= Math.PI - THROUGH) return "through";
   const q = Math.PI / 2;
   const square = dirs.every(d => { const r = (((d - dirs[0]) % q) + q) % q; return Math.min(r, q - r) <= SQUARE; });
@@ -74,7 +74,13 @@ export function landingRadius(world: World, n: WalkNode) {
   if (groundRopeJoint(world, n)) return w / 2;
   const j = jointOf(world, n);
   if (j === "through" || j === "square" || j === "bend") return (w / 2) * 1.14 / OCT;
-  return Math.max((w / 2) * 1.14 / OCT, junctionTrim(world, n) + 0.12);
+  // A switchback needs a turning stone, not a plaza spanning the two flights.
+  const compact = es.some(e => {
+    const other = world.nodes.get(e.a === n.id ? e.b : e.a);
+    return e.style === "path" || (e.style === "deck" && other && Math.abs(other.y - n.y) > 0.01);
+  });
+  const radius = (w / 2) * 1.14 / OCT;
+  return compact ? w / (2 * OCT) : Math.max(radius, junctionTrim(world, n) + 0.12);
 }
 
 export function buildWalks(world: World, mb: MeshBuilder, out: WalkBuild) {
@@ -184,16 +190,20 @@ export function decks(world: World, near?: { x: number; z: number }): Deck[] {
   }
   for (const e of world.edges.values()) {
     const A = world.nodes.get(e.a), B = world.nodes.get(e.b);
-    if (!A || !B || e.style === "rope" || isStairs(A, B)) continue;
+    if (!A || !B || e.style === "rope") continue;
     const reach = e.width / 2 + 1;
     if (near && (near.x < Math.min(A.x, B.x) - reach || near.x > Math.max(A.x, B.x) + reach || near.z < Math.min(A.z, B.z) - reach || near.z > Math.max(A.z, B.z) + reach)) continue;
     const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz);
     if (L < 0.05) continue;
-    const ux = dx / L, uz = dz / L, hw = e.width / 2, s0 = trimFor(world, A, e.width, e), s1 = L - trimFor(world, B, e.width, e);
-    if (s1 - s0 < 0.02) continue;
+    const ux = dx / L, uz = dz / L, hw = e.width / 2;
     const at = (d: number, off: number): [number, number] => [A.x + ux * d - uz * off, A.z + uz * d + ux * off];
-    const k = (B.y - A.y) / L;
-    out.push({ pts: [at(s0, -hw), at(s1, -hw), at(s1, hw), at(s0, hw)], x: A.x, z: A.z, y: A.y, gx: k * ux, gz: k * uz });
+    const { breaks, yAt, stairs } = walkProfile(world, e, A, B);
+    if (stairs) continue;
+    for (let i = 1; i < breaks.length; i++) {
+      const a = breaks[i - 1], b = breaks[i], [x, z] = at(a, 0), y = yAt(a);
+      const k = (yAt(b) - y) / (b - a);
+      out.push({ pts: [at(a, -hw), at(b, -hw), at(b, hw), at(a, hw)], x, z, y, gx: k * ux, gz: k * uz });
+    }
   }
   return out;
 }
@@ -236,17 +246,45 @@ function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   if (j === "through") return -(w / 2) * Math.tan((Math.PI - junctionAngle(world, n)) / 2) - 0.01;
   if (j === "square") return jointHalf(world, n) - 0.01;
   if (j === "bend") return bendKite(world, n).t - 0.01;
-  if (j === "landing") return Math.max((w / 2) * 0.55, junctionTrim(world, n));
+  if (j === "landing") return Math.min(landingRadius(world, n) * OCT - 0.05, Math.max((w / 2) * 0.55, junctionTrim(world, n)));
   return 0;
+}
+
+/** Distance along A→B is horizontal. Landings are level, including on the low end of stairs.
+ * Mesh, standing planes and walkers share the same profile; walkers smooth over individual risers. */
+export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode) {
+  const L = Math.hypot(B.x - A.x, B.z - A.z);
+  const trim = (n: WalkNode) => e.style === "path" ? pathTrim(world, n, e.width, L) : trimFor(world, n, e.width, e);
+  const ta = trim(A), tb = trim(B);
+  // Two close corners must still leave space for the flight between them.
+  const scale = ta + tb > L * 0.7 ? L * 0.7 / (ta + tb) : 1;
+  const s0 = ta * scale, s1 = L - tb * scale, rise = B.y - A.y;
+  const stairs = e.style !== "rope" && (isStairs(A, B) || Math.abs(rise) > (s1 - s0) * 0.42);
+  const steps = stairs ? Math.max(2, Math.ceil(Math.abs(rise) / 0.21)) : 0;
+  const sag = e.style === "rope" ? ropeSag(L, A.y, B.y) : 0;
+  // Long boardwalks recover the original grade at midspan, away from each trimmed approach.
+  const inset = Math.max(ta, tb);
+  const recover = e.style === "deck" && !stairs && rise !== 0 && inset > 0 && Math.abs(rise) <= (L - 2 * inset) * 0.42;
+  const breaks = recover ? [s0, L / 2, s1] : [s0, s1];
+  const yAt = (d: number) => {
+    if (d <= s0) return A.y;
+    if (d >= s1) return B.y;
+    let t = (d - s0) / (s1 - s0);
+    if (recover) t = d < L / 2 ? (d - s0) / (L - 2 * s0) : 1 - (s1 - d) / (2 * s1 - L);
+    return A.y + rise * t - sag * Math.sin(Math.PI * t);
+  };
+  return { s0, s1, yAt, stairs, steps, breaks, sag };
 }
 const jointHalf = (world: World, n: WalkNode) => world.edgesOf(n.id).reduce((m, e) => Math.max(m, e.width), WALK_W) / 2;
 
 function post(world: World, mb: MeshBuilder, x: number, z: number, top: number, out: WalkBuild, r = 0.075) {
   const g = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
-  if (top - g < 0.15) return;
+  // At a cliff lip the centre alone can sit on a higher terrace than the visible foot.
+  const foot = Math.min(g, world.height(x - r, z), world.height(x + r, z), world.height(x, z - r), world.height(x, z + r));
+  if (top - foot < 0.15) return;
   const grain = hsh(x * 3 + z * 7);
   mb.paint(hexRGB(TAR, 0.91 + grain * 0.18), M.plank);
-  mb.cyl(x, z, g - 0.35, top, r, r * 0.88, 7, true, grain);
+  mb.cyl(x, z, foot - 0.35, top, r, r * 0.88, 7, true, grain);
   if (g < WATER_Y) out.foam.push({ x, z, r: r * 0.6 });
 }
 
@@ -257,27 +295,36 @@ function ropeLine(mb: MeshBuilder, a: V3, b: V3, sag: number, r = 0.02) {
   mb.tube(pts, r, 4);
 }
 
+/** A light sandstone coping over darker retaining masonry. Sample between corners as well:
+ * even a short section can cross a terrace lip. The buried bottom needn't be capped. */
+function stoneFace(world: World, mb: MeshBuilder, a: V3, b: V3, normal: V3) {
+  const low = (p: V3) => Math.min(p[1] - 0.18, world.height(p[0], p[2]) - 0.18);
+  const foot = Math.min(low(a), low(lerp3(a, b, 0.5)), low(b));
+  const c: V3 = [a[0], a[1] - 0.1, a[2]], d: V3 = [b[0], b[1] - 0.1, b[2]];
+  mb.paint(hexRGB("#c39c70"), M.stone);
+  mb.quad([a, b, d, c], normal);
+  mb.paint(hexRGB("#a87f59"), M.stone);
+  mb.quad([c, d, [b[0], foot, b[2]], [a[0], foot, a[2]]], normal);
+}
+
 function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: WalkNode, out: WalkBuild) {
   const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz);
   if (L < 0.05) return;
   const u: V3 = [dx / L, 0, dz / L], s: V3 = [-u[2], 0, u[0]];
   const w = e.width, hw = w / 2;
-  const tA = trimFor(world, A, w, e), tB = trimFor(world, B, w, e);
-  const s0 = tA, s1 = L - tB;
-  if (s1 - s0 < 0.02) return;
-  const yAt = (d: number) => A.y + (B.y - A.y) * (d / L);
+  const { s0, s1, yAt, stairs, steps, breaks, sag } = walkProfile(world, e, A, B);
+  const tA = s0, tB = L - s1;
   const P = (d: number, off: number, y: number): V3 => [A.x + u[0] * d + s[0] * off, y, A.z + u[2] * d + s[2] * off];
   const r0 = hsh(e.id.length * 7.1 + A.x * 3.3 + B.z * 1.7);
 
   if (e.style === "rope") {
-    const sag = ropeSag(L, A.y, B.y);
-    const deckY = (d: number) => yAt(d) - Math.sin(Math.PI * (d - s0) / (s1 - s0)) * sag;
+    const deckY = yAt;
     const ground = (d: number, off: number) => {
       const p = P(d, off, 0);
       return world.height(Math.min(N - 0.01, Math.max(0.01, p[0])), Math.min(N - 0.01, Math.max(0.01, p[2])));
     };
     const floating = (d: number) => deckY(d) - Math.max(ground(d, 0), ground(d, -hw * 0.85), ground(d, hw * 0.85)) > 0.28;
-    const railY = (d: number, side: number) => Math.max(yAt(d) + 0.95 - Math.sin(Math.PI * (d - s0) / (s1 - s0)) * sag * 0.85, ground(d, side * hw * 0.85) + 0.85);
+    const railY = (d: number, side: number) => Math.max(yAt(d) + 0.95 + Math.sin(Math.PI * (d - s0) / (s1 - s0)) * sag * 0.15, ground(d, side * hw * 0.85) + 0.85);
     const n = Math.max(2, Math.ceil((s1 - s0) / 0.3));
     for (let i = 0; i < n; i++) {
       const d = s0 + (i + 0.5) * (s1 - s0) / n;
@@ -324,20 +371,41 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     return;
   }
 
-  const stairs = isStairs(A, B);
-  if (stairs) {
-    const rise = B.y - A.y;
-    const n = Math.max(2, Math.ceil(Math.abs(rise) / 0.21));
+  const path = e.style === "path";
+  if (stairs || path) {
+    const n = steps || Math.ceil((s1 - s0) / 0.55);
     for (let i = 0; i < n; i++) {
       const d0 = s0 + (s1 - s0) * i / n, d1 = s0 + (s1 - s0) * (i + 1) / n;
-      const y = A.y + rise * ((i + 0.5) / n) + rise / n * 0.5 * Math.sign(rise) * 0;
-      const ty = rise > 0 ? A.y + rise * (i + 1) / n : A.y + rise * i / n;
-      mb.paint(hexRGB(DECK, 0.85 + hsh(i * 5.3 + r0) * 0.2), M.plank);
-      mb.beam(P((d0 + d1) / 2, -hw * 0.9, ty - 0.03), P((d0 + d1) / 2, hw * 0.9, ty - 0.03), u, (d1 - d0) / 2 + 0.02, 0.03);
-      void y;
+      const ty = Math.max(yAt(d0), yAt(d1));
+      const shade = hsh(i * 5.3 + r0);
+      if (path) {
+        const a = stairs ? ty : yAt(d0), b = stairs ? ty : yAt(d1);
+        mb.paint(hexRGB("#d4b389", 0.92 + shade * 0.14), M.stone);
+        mb.quad([P(d0, -hw, a), P(d0, hw, a), P(d1, hw, b), P(d1, -hw, b)], [0, 1, 0]);
+        for (const side of [-1, 1]) stoneFace(world, mb, P(d0, side * hw, a), P(d1, side * hw, b), scl(s, side));
+        if (i === 0) stoneFace(world, mb, P(d0, -hw, a), P(d0, hw, a), scl(u, -1));
+        if (i === n - 1) stoneFace(world, mb, P(d1, -hw, b), P(d1, hw, b), u);
+        if (stairs && i > 0) {
+          const prev = yAt(s0 + (s1 - s0) * (i - 1) / n);
+          const h = Math.max(prev, yAt(d0));
+          mb.paint(hexRGB("#b28b64"), M.stone);
+          mb.quad([P(d0, -hw, h), P(d0, hw, h), P(d0, hw, ty), P(d0, -hw, ty)], ty > h ? scl(u, -1) : u);
+        }
+      } else {
+        mb.paint(hexRGB(DECK, 0.85 + shade * 0.2), M.plank);
+        mb.beam(P((d0 + d1) / 2, -hw, ty - 0.03), P((d0 + d1) / 2, hw, ty - 0.03), u, (d1 - d0) / 2 + 0.012, 0.03);
+        // Close the lower riser onto the landing instead of leaving a gap under the first tread.
+        if ((i === 0 && A.y < B.y) || (i === n - 1 && B.y < A.y)) {
+          const d = A.y < B.y ? d0 : d1, base = Math.min(A.y, B.y) - 0.04;
+          mb.paint(hexRGB("#795538"), M.plank);
+          mb.beam(P(d, -hw, (base + ty) / 2 - 0.02), P(d, hw, (base + ty) / 2 - 0.02), u, 0.012, (ty - base) / 2 - 0.02);
+        }
+      }
     }
-    mb.paint(hexRGB("#6b4a33"), M.plank);
-    for (const side of [-1, 1]) mb.beam(P(s0, side * hw, A.y - 0.1), P(s1, side * hw, B.y - 0.1), [0, 1, 0], 0.04, 0.1);
+    if (!path) {
+      mb.paint(hexRGB("#6b4a33"), M.plank);
+      for (const side of [-1, 1]) mb.beam(P(s0, side * (hw - 0.04), A.y - 0.045), P(s1, side * (hw - 0.04), B.y - 0.045), [0, 1, 0], 0.085, 0.05);
+    }
   } else {
     // deck boards across the walkway
     const n = Math.max(1, Math.floor((s1 - s0) / 0.21));
@@ -361,12 +429,16 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     }
     // stringers
     mb.paint(hexRGB("#6b4a33"), M.plank);
-    for (const side of [-0.8, 0.8]) mb.beam(P(s0, side * hw, yAt(s0) - 0.13), P(s1, side * hw, yAt(s1) - 0.13), [0, 1, 0], 0.05, 0.06);
+    for (let i = 1; i < breaks.length; i++) {
+      const a = breaks[i - 1], b = breaks[i];
+      for (const side of [-0.8, 0.8]) mb.beam(P(a, side * hw, yAt(a) - 0.12), P(b, side * hw, yAt(b) - 0.12), [0, 1, 0], 0.07, 0.06);
+    }
   }
-  // posts in pairs, with a cross beam
+  if (path && !e.rail) return;
+  // Posts in pairs, with a cross beam. Path rail posts socket directly into the stone.
   const np = Math.max(1, Math.round((s1 - s0) / 1.3));
-  const high = Math.max(A.y, B.y) - Math.max(WATER_Y, Math.min(world.height(A.x, A.z), world.height(B.x, B.z)));
-  const rail = e.rail || high > 1.5;
+  const rail = e.rail;
+  const railOffset = hw - (path ? 0.075 : 0.02);
   for (let i = 0; i <= np; i++) {
     const d = s0 + (s1 - s0) * i / np;
     // at a junction end the landing carries the deck, but a rope rail still needs a post to tie off to
@@ -375,17 +447,21 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     // where a walkway runs straight on, the first of its two edges carries the shared pair of posts
     const endNode = i === 0 ? A : i === np ? B : null;
     if (endNode && (i === 0 ? tA : tB) < 0 && world.edgesOf(endNode.id)[0]?.id !== e.id) continue;
-    const y = stairs ? Math.min(A.y, B.y) + Math.abs(B.y - A.y) * (B.y > A.y ? d / L : 1 - d / L) : yAt(d);
+    const y = yAt(d);
     for (const side of [-1, 1]) {
-      const p = P(d, side * (hw - 0.02), 0);
-      post(world, mb, p[0], p[2], y - 0.06 + (rail ? 0.72 : 0), out);
+      const p = P(d, side * railOffset, 0);
+      if (path) {
+        mb.paint(hexRGB(TAR), M.plank);
+        mb.cyl(p[0], p[2], y - 0.04, y + 0.68, 0.05, 0.045, 6);
+      } else post(world, mb, p[0], p[2], y - 0.06 + (rail ? 0.72 : 0), out);
     }
+    if (path) continue;
     const g = Math.min(world.height(P(d, -hw, 0)[0], P(d, -hw, 0)[2]), world.height(P(d, hw, 0)[0], P(d, hw, 0)[2]));
     if (y - g > 0.5) { mb.paint(hexRGB("#6b4a33"), M.plank); mb.beam(P(d, -hw, y - 0.22), P(d, hw, y - 0.22), u, 0.04, 0.05); }
     if (y - Math.max(g, WATER_Y) > 1.2 && i < np) {
       // X bracing between post pairs on tall stretches
       const d2 = s0 + (s1 - s0) * (i + 1) / np;
-      const y2 = stairs ? y : yAt(d2);
+      const y2 = yAt(d2);
       const lo = Math.max(g, WATER_Y - 0.1) + 0.2;
       mb.paint(hexRGB("#6b4a33", 0.85), M.plank);
       for (const side of [-1, 1]) mb.beam(P(d, side * hw, lo), P(d2, side * hw, Math.min(y, y2) - 0.3), s, 0.025, 0.03);
@@ -395,8 +471,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     for (const side of [-1, 1]) {
       for (let i = 0; i < np; i++) {
         const da = s0 + (s1 - s0) * i / np, db = s0 + (s1 - s0) * (i + 1) / np;
-        const ya = stairs ? A.y + (B.y - A.y) * (da / L) : yAt(da), yb = stairs ? A.y + (B.y - A.y) * (db / L) : yAt(db);
-        ropeLine(mb, P(da, side * (hw - 0.02), ya + 0.62), P(db, side * (hw - 0.02), yb + 0.62), 0.06);
+        ropeLine(mb, P(da, side * railOffset, yAt(da) + 0.62), P(db, side * railOffset, yAt(db) + 0.62), 0.06);
       }
     }
   }
@@ -408,6 +483,21 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
   if (!es.length && n.pad <= 0) return;
   // tied on to a grotto quay: the quay is the landing
   if (grottoTieAt(world, n.x, n.z)) return;
+  if (es.some(e => e.style === "path")) {
+    // Reuse the standing outline, including explicit pads and thresholds at house doors.
+    const pts = platformOutline(world, n);
+    if (!pts) return;
+    const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
+    const cz = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
+    for (let i = 0; i < pts.length; i++) {
+      const [x, z] = pts[i], [xx, zz] = pts[(i + 1) % pts.length];
+      const a: V3 = [x, top, z], b: V3 = [xx, top, zz];
+      mb.paint(hexRGB("#d1af85"), M.stone);
+      mb.tri([[cx, top, cz], a, b], [0, 1, 0]);
+      stoneFace(world, mb, a, b, [(x + xx) / 2 - cx, 0, (z + zz) / 2 - cz]);
+    }
+    return;
+  }
   const w = es.reduce((m, e) => Math.max(m, e.width), WALK_W);
   const deg = es.length;
   const other = es.map(e => world.nodes.get(e.a === n.id ? e.b : e.a)).filter(Boolean) as WalkNode[];
@@ -519,4 +609,3 @@ export function lanternPost(mb: MeshBuilder, x: number, z: number, y: number, ou
   mb.box([x + 0.2, y + 0.95, z - 0.06], [x + 0.32, y + 1.12, z + 0.06]);
   out.lights.push({ x: x + 0.26, y: y + 1.0, z, r: 3.0, i: 0.85 });
 }
-void add; void scl;
