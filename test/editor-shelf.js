@@ -108,7 +108,26 @@
       assert(`${name} ${cancel.type} restores preview`, !app.edits.active && read() === valid);
     }
   }
+  const card = document.querySelector('#panel.inspector');
+  assert('inspector clears toolbar', card.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top);
+  assert('named swatches and roof drawings', card.querySelectorAll('.sw[aria-pressed]').length === 8 && card.querySelector('[title="Gable"] svg'));
+  card.querySelector('summary').click();
+  card.scrollTop = 60;
+  const scroll = card.scrollTop;
+  range('Eaves').focus({ preventScroll: true });
+  window.__grotto.ui.refresh();
+  assert('inspector keeps focus, scroll and disclosure', document.activeElement === range('Eaves') && card.scrollTop === scroll && card.querySelector('details').open);
   gesture('Eaves', 'editHouse', () => world.houses.get(added[0].id).volumes[0].overhang, .15, .45);
+  card.querySelector('[title="Flat terrace"]').click();
+  assert('flat roof omits advanced slopes', !card.querySelector('details') && !range('Pitch'));
+  const multi = [...world.houses.values()].find(h => h.volumes.length > 1);
+  tools.select({ kind: 'house', id: multi.id, vi: 1 });
+  assert('scope of edits is visible', card.textContent.includes('Part 2 of') && card.textContent.includes('Whole house'));
+  for (const type of ['market', 'palm', 'barrels']) {
+    const prop = [...world.props.values()].find(p => p.type === type);
+    tools.select({ kind: 'prop', id: prop.id });
+    assert(`${type} illustrated and tailored`, card.querySelector('.ph svg') && (type === 'market' ? card.textContent.includes('Vendor') : type === 'palm' ? range('Lean') && range('Size') : !card.querySelector('.pr')));
+  }
   const edge = [...world.edges.values()].find(e => e.style === 'deck' && e.width > .8);
   tools.select({ kind: 'edge', id: edge.id });
   gesture('Width', 'editEdge', () => world.edges.get(edge.id).width, .8, 2);

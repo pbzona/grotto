@@ -124,17 +124,39 @@ export function injectStyles() {
   .dot { display: block; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--ink); }
   .val { min-width: 40px; text-align: center; font: 15px var(--display); }
   .pa { display: flex; gap: 4px; justify-content: flex-end; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
-  .sws { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin: 2px 0 8px; }
-  .sws .sw { height: 20px; }
+  #panel.inspector { width: 314px; overscroll-behavior: contain; }
+  #panel.inspector .ph { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 2px 10px; }
+  .inspector .ph svg { width: 62px; height: 44px; grid-row: 1 / 3; }
+  .inspector h3 { display: flex; align-items: baseline; justify-content: space-between; font: 17px var(--display); margin: 10px 0 4px; }
+  .inspector h3 small, .inspector .pl, .inspector .leg { color: var(--dim); font: 500 13px var(--body); }
+  .inspector .pr { grid-template-columns: 56px minmax(0, 1fr); }
+  .inspector .pr:has(.samples) { display: block; }
+  .inspector .pr:has(.samples:not(.foundation)) .pl { display: none; }
+  .inspector .chip { padding: 4px; }
+  .inspector .samples { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: stretch; }
+  .samples:has(small) { grid-template-columns: repeat(4, 1fr); }
+  .samples small { grid-column: 1 / -1; grid-row: 1; }
+  .samples:has(small) .chip { grid-row: 2; }
+  .inspector .chip.ic { width: auto; min-width: 0; height: auto; padding: 3px 1px; font-size: 12px; }
+  .inspector .chip.ic svg { width: 24px; height: 22px; }
+  .inspector summary { cursor: pointer; color: var(--sea); font: 600 14px/2.2 var(--body); }
+  .inspector .pa { justify-content: start; }
+  .inspector .ph + .pa { border: none; padding-top: 0; }
+  .inspector summary:focus-visible, input[type=range]:focus-visible { outline: 2px dashed var(--sea); }
+  .inspector .warn { margin-left: auto; }
+  .sws { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .sws .chip { background: none; padding: 2px; }
+  .sws .chip.on { box-shadow: inset 0 -2px var(--acc); }
+  .sws .chip::before { content: ""; display: block; height: 15px; background: linear-gradient(105deg, var(--wall) 68%, var(--trim) 69%); border: 1px solid var(--hair); margin-bottom: 2px; }
+  .sample { display: inline-block; width: 12px; height: 13px; vertical-align: middle; margin-right: 3px; border: 1px solid var(--rule); background: #f7dbb6; }
+  .plank { background: repeating-linear-gradient(#a36c46 0 1px, #deb17e 1px 4px); }
+  .stone { background: linear-gradient(90deg, transparent 45%, #856f58 45% 55%, transparent 55%), repeating-linear-gradient(#856f58 0 1px, #ccbfa3 1px 6px); }
   .lbl { font: 13px var(--small); color: var(--dim); margin: 12px 0 6px; }
   .seg { display: flex; flex-wrap: wrap; gap: 4px; }
   .btn { border: 1px solid transparent; background: transparent; color: var(--ink); border-radius: 2px; padding: 5px 9px; font: 500 15px var(--body); cursor: pointer; }
   .btn:hover { border-color: var(--rule); background: rgba(255,250,235,.6); }
   .btn.on { background: var(--acc); color: var(--acc-ink); border-color: var(--ink); }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .sw { height: 26px; border-radius: 1px; border: 1px solid var(--rule); cursor: pointer; position: relative; overflow: hidden; }
-  .sw.on { outline: 2px solid var(--ink); outline-offset: 1px; }
-  .sw i { position: absolute; right: 0; top: 0; bottom: 0; width: 34%; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
   .row b { width: 34px; text-align: right; font-weight: 500; color: var(--dim); }
   /* sliders: an inked rule with a terracotta bead */
@@ -501,9 +523,19 @@ export class UI {
 
   private buildPanel() {
     const p = this.panel, shelf = this.tools.tool === "house" || this.tools.tool === "prop";
-    const restore = shelf && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
+    const sel = this.tools.sel;
+    const key = this.tools.tool === "select" && (sel?.kind === "house" || sel?.kind === "prop") ? `${sel.kind}:${sel.id}` : "";
+    const same = !!key && key === p.dataset.selection;
+    const scroll = same ? p.scrollTop : 0;
+    const expanded = same && !!p.querySelector("details[open]");
+    p.dataset.selection = key;
+    p.classList.toggle("inspector", !!key);
+    const restore = (same || shelf) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
     p.classList.toggle("shelf", shelf);
     this.renderPanel();
+    const details = p.querySelector("details");
+    if (details) details.open = expanded;
+    if (key) p.scrollTop = scroll;
     if (restore) p.querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)?.focus({ preventScroll: true });
   }
   private renderPanel() {
@@ -518,11 +550,21 @@ export class UI {
       h.innerHTML = `<h2>${text}</h2>` + (legend ? `<div class="leg">${legend.map(([c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>` : "");
       p.appendChild(h);
     };
+    const illustration = (id: string) => p.querySelector(".ph")!.insertAdjacentHTML("afterbegin", catalogArt(id));
+    const heading = (label: string, scope = "") => {
+      const h = document.createElement("h3"); h.textContent = label;
+      if (scope) h.append(Object.assign(document.createElement("small"), { textContent: scope }));
+      p.append(h);
+    };
     /** one labelled row; returns the control container */
     const row = (label: string) => { const r = document.createElement("div"); r.className = "pr"; r.innerHTML = `<span class="pl">${label}</span><div class="pc"></div>`; p.appendChild(r); return r.querySelector(".pc") as HTMLDivElement; };
     const chip = (host: HTMLElement, content: string, on: boolean, fn: () => void, tip?: string, cls = "") => {
       const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip; b.onclick = fn;
-      if (p.classList.contains("shelf")) b.dataset.focus = `${host.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
+      b.dataset.focus = `${host.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
+      if (tip && cls === "ic" && p.classList.contains("inspector")) {
+        b.append(tip);
+        if (tip !== "Turn ridge" && tip !== "Reroll details") b.setAttribute("aria-pressed", String(on));
+      }
       host.appendChild(b); return b;
     };
     const seg = (host: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(host, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
@@ -540,6 +582,7 @@ export class UI {
       const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
       const editing = t.tool === "select" && !!t.sel;
       i.setAttribute("aria-label", host.parentElement!.querySelector(".pl")!.textContent!);
+      i.dataset.focus = i.getAttribute("aria-label")!;
       i.oninput = () => { if (editing && !app.edits.active) app.begin(true); fn(+i.value); };
       // Returning the thumb to its initial value need not fire change.
       const finish = () => { if (editing && app.edits.active) { app.commit(); this.refresh(); } };
@@ -587,40 +630,56 @@ export class UI {
         const h = app.world.houses.get(s.id); if (!h) return;
         const v = h.volumes[s.vi] ?? h.volumes[0];
         const kind = v.kind ?? "room";
-        title((kind === "lookout" ? "Lookout" : kind === "tower" ? "Tower" : "House") + (h.volumes.length > 1 ? ` <small>${s.vi + 1}/${h.volumes.length}</small>` : ""),
+        const part = h.volumes.length > 1 ? `Part ${s.vi + 1} of ${h.volumes.length}` : "";
+        const art = kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+        title(`${HOUSE_PRESETS[art].label}${part ? ` <small>${part}</small>` : ""}`,
           [["#fff1c9", "stretch"], ["#8fd3f0", "move"], ["#e6a676", "floors"]]);
+        illustration(art);
+        heading("Colours & walls", part && "Whole house");
         const g = document.createElement("div"); g.className = "sws";
         PALETTES.forEach((pal, i) => {
-          const d = document.createElement("div"); d.className = "sw" + (h.palette === i ? " on" : ""); d.title = pal.name;
-          d.style.background = pal.wall; d.innerHTML = `<i style="background:${pal.trim}"></i>`;
-          d.onclick = () => t.houseEdit("palette", i); g.appendChild(d);
+          const d = chip(g, pal.name, h.palette === i, () => t.houseEdit("palette", i), pal.name, "sw");
+          d.style.setProperty("--wall", pal.wall); d.style.setProperty("--trim", pal.trim);
+          d.setAttribute("aria-pressed", String(h.palette === i));
         });
         p.appendChild(g);
-        seg(row("Walls"), [["plaster", "Plaster"], ["plank", "Plank"], ["stone", "Stone"]], h.style, v2 => t.houseEdit("style", v2));
+        const walls = row("Walls");
+        for (const [value, name] of [["plaster", "Plaster"], ["plank", "Plank"], ["stone", "Stone"]]) {
+          const b = chip(walls, `<i class="sample ${value}"></i>${name}`, h.style === value, () => t.houseEdit("style", value), name);
+          b.setAttribute("aria-pressed", String(h.style === value));
+        }
         if (kind !== "lookout") {
-          const r = row("Roof");
+          heading("Roof", part);
+          const r = row("Shape"); r.classList.add("samples");
           for (const k of ["gable", "hip", "flat", "shed"]) chip(r, ROOF[k], v.roof === k, () => t.houseEdit("roof", k), { gable: "Gable", hip: "Hip", flat: "Flat terrace", shed: "Lean-to" }[k], "ic");
           chip(r, I('<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/>'), false, () => t.houseEdit("ridge"), "Turn ridge", "ic");
           if (v.roof !== "flat") {
+            const fine = document.createElement("details");
+            fine.innerHTML = '<summary data-focus="fine">Fine-tune roof</summary>';
+            p.append(fine);
             slider(row("Pitch"), 0.5, 1.6, 0.05, v.pitch, x => t.houseEdit("pitch", x));
             slider(row("Curve"), -1, 1, 0.05, v.curve, x => t.houseEdit("curve", x));
             slider(row("Eaves"), 0.05, 0.45, 0.01, v.overhang, x => t.houseEdit("overhang", x));
+            while (fine.nextElementSibling) fine.append(fine.nextElementSibling);
           }
         }
-        stepper(row("Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
-        const fr = row("Base");
+        heading("Structure");
+        stepper(row(part ? `Part ${s.vi + 1} floors` : "Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
+        const fr = row(part ? "House base" : "Base"); fr.classList.add("samples", "foundation");
         if (h.benchY !== undefined) {
           const note = document.createElement("small");
           note.innerHTML = "<b>Cliff terrace</b><br>Changing the base removes the terrace.";
           fr.appendChild(note);
         }
         for (const k of ["auto", "stilts", "rock", "keyed"]) chip(fr, FOUND[k], h.benchY === undefined && h.foundation === k, () => t.houseEdit("foundation", k), { auto: "Auto", stilts: "Stilts", rock: "Rock outcrop", keyed: "Stone plinth" }[k], "ic");
-        const dr = row("Details");
+        seg(row("+ Wing"), [["room", "Room"], ["shed", "Lean-to"], ["tower", "Tower"], ["lookout", "Lookout"]], "", v2 => t.houseEdit("wing", v2));
+        heading("Decorations", part && "Whole house");
+        const dr = row("Details"); dr.classList.add("samples");
         chip(dr, I('<path d="M5 4h5v16H5zM14 4h5v16h-5z"/><path d="M5 9h5M14 9h5M5 14h5M14 14h5"/>'), h.shutters, () => t.houseEdit("toggle", "shutters"), "Shutters", "ic");
         chip(dr, I('<path d="M4 14h16l-2 6H6z"/><circle cx="8" cy="10" r="2"/><circle cx="16" cy="10" r="2"/><circle cx="12" cy="8" r="2"/>'), h.boxes, () => t.houseEdit("toggle", "boxes"), "Flower boxes", "ic");
         chip(dr, I('<path d="M3 8h18l-2 5H5z"/><path d="M5 13v7M19 13v7"/>'), h.awning, () => t.houseEdit("toggle", "awning"), "Awnings", "ic");
         chip(dr, I('<path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/>'), false, () => t.houseEdit("reroll"), "Reroll details", "ic");
-        seg(row("+ Wing"), [["room", "Room"], ["shed", "Lean-to"], ["tower", "Tower"], ["lookout", "Lookout"]], "", v2 => t.houseEdit("wing", v2));
+
         actions([[h.volumes.length > 1 && s.vi > 0 ? "Remove part" : "Remove", () => t.deleteSelection(), "warn"]]);
       } else if (s.kind === "node") {
         const n = app.world.nodes.get(s.id); if (!n) return;
@@ -638,6 +697,7 @@ export class UI {
       } else if (s.kind === "prop") {
         const pr = app.world.props.get(s.id); if (!pr) return;
         title(pr.type === "market" ? `${MARKET_VENDORS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)]}'s market` : PROP_INFO[pr.type].label);
+        illustration(pr.type);
         const regrow = (patch: Partial<Pick<Prop, "seed" | "opts">>) => {
           app.begin();
           const result = app.ops.reviseProp(pr.id, patch);
@@ -649,7 +709,7 @@ export class UI {
           // live sliders: one undo step per gesture
           const live = (patch: Partial<Pick<Prop, "rot" | "scale" | "opts">>) => {
             const result = app.ops.reviseProp(pr.id, patch);
-            if (result.ok) app.recordChange(result.change);
+            if (result.ok) app.recordChange(result.change); else this.toast(result.why);
           };
           const option = (key: string, value: number) => live({ opts: { ...app.world.props.get(pr.id)?.opts, [key]: value } });
           slider(row("Turn"), 0, 360, 5, ((pr.rot * 180 / Math.PI) % 360 + 360) % 360, v => live({ rot: v * Math.PI / 180 }));
