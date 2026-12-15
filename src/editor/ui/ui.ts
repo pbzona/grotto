@@ -264,7 +264,7 @@ export class UI {
     const key = this.tools.tool === "select" && (sel?.kind === "house" || sel?.kind === "prop") ? `${sel.kind}:${sel.id}` : "";
     const same = !!key && key === p.dataset.selection;
     const scroll = same ? p.scrollTop : 0;
-    const expanded = same && !!p.querySelector("details[open]");
+    const expanded = new Set(same ? Array.from(p.querySelectorAll<HTMLElement>("details[open] > summary"), el => el.dataset.focus) : []);
     p.dataset.selection = key;
     p.classList.toggle("inspector", !!key);
     const restore = (same || shelf || document.activeElement instanceof HTMLInputElement) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
@@ -279,8 +279,9 @@ export class UI {
       nodeEdit: (id, op, v) => this.nodeEdit(id, op, v),
       edgeEdit: (id, op, v) => this.edgeEdit(id, op, v),
     });
-    const details = p.querySelector("details");
-    if (details) details.open = expanded;
+    for (const details of p.querySelectorAll("details")) {
+      if (expanded.has(details.querySelector("summary")?.dataset.focus)) details.open = true;
+    }
     if (key) p.scrollTop = scroll;
     if (restore) p.querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)?.focus({ preventScroll: true });
   }

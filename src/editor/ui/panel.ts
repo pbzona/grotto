@@ -116,8 +116,17 @@ export function renderPanel(host: PanelHost) {
     container.appendChild(i);
     return i;
   };
+  const disclosure = (label: string, key: string, open = false) => {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = label; summary.dataset.focus = key;
+    details.open = open; details.append(summary); p.append(details);
+    return details;
+  };
   const bearing = (angle: number | null, placing = false) => {
+    const manual = placing ? disclosure("Adjust rotation", "manual", angle !== null) : null;
     const container = row("Rotation"); container.classList.add("bearing");
+    manual?.append(container.parentElement!);
     container.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3" stroke="currentColor"/><g><path d="M12 3l4 10-4-1-4 1z" fill="var(--acc)"/><path d="M12 21l4-8-4-1-4 1z" fill="currentColor"/></g></svg>';
     const needle = container.querySelector("g")!;
     const degrees = (rad: number) => Math.round(Math.atan2(Math.sin(rad), Math.cos(rad)) * 180 / Math.PI);
@@ -198,9 +207,7 @@ export function renderPanel(host: PanelHost) {
         for (const k of ["gable", "hip", "flat", "shed"]) chip(r, ROOF[k], v.roof === k, () => t.houseEdit("roof", k), { gable: "Gable", hip: "Hip", flat: "Flat terrace", shed: "Lean-to" }[k], "ic");
         chip(r, I('<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/>'), false, () => t.houseEdit("ridge"), "Turn ridge", "ic");
         if (v.roof !== "flat") {
-          const fine = document.createElement("details");
-          fine.innerHTML = '<summary data-focus="fine">Fine-tune roof</summary>';
-          p.append(fine);
+          const fine = disclosure("Fine-tune roof", "fine");
           slider(row("Pitch"), 0.5, 1.6, 0.05, v.pitch, x => t.houseEdit("pitch", x));
           slider(row("Curve"), -1, 1, 0.05, v.curve, x => t.houseEdit("curve", x));
           slider(row("Eaves"), 0.05, 0.45, 0.01, v.overhang, x => t.houseEdit("overhang", x));
@@ -210,7 +217,9 @@ export function renderPanel(host: PanelHost) {
       heading("Structure");
       bearing(h.frame?.rot ?? 0);
       stepper(row(part ? `Part ${s.vi + 1} floors` : "Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
+      const base = disclosure("Foundation options", "foundation");
       const fr = row(part ? "House base" : "Base"); fr.classList.add("samples", "foundation");
+      base.append(fr.parentElement!);
       if (h.benchY !== undefined) {
         const note = document.createElement("small");
         note.innerHTML = "<b>Cliff terrace</b><br>Changing the base removes the terrace.";

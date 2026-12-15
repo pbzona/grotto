@@ -6,7 +6,8 @@ import { grottoTies, QUAY_HALF, GROTTO_OPTS } from "../../model/grotto.ts";
 import { isLandmark, isShop, isGreenery } from "../../model/shop-rules.ts";
 import { MeshBuilder } from "../../geometry/mesh.ts";
 import { buildHouse, type HouseBuild } from "../../geometry/houses.ts";
-import { nearestWallDock, planHouseSnap } from "../../model/house-snap.ts";
+import { autoHouseBearing } from "../../model/house-bearing.ts";
+import { nearestWallDock } from "../../model/house-snap.ts";
 import { passageLift } from "../../model/passages.ts";
 import { houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, type Bay } from "../../model/house-model.ts";
 import { buildWalkPreview } from "../../geometry/walks.ts";
@@ -568,19 +569,7 @@ export class Tools {
     const h = makeHouse("ghost", this.ghostSeed, [v]);
     const x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2;
     this.previewBearing = this.houseHeading ?? 0;
-    if (this.houseHeading === null && !this.bypassSnap) {
-      // Follow the closest walk only when that bearing produces a real doorway.
-      let nearest = Math.hypot(r.x1 - x, r.z1 - z) + 1.8, angle = 0;
-      for (const e of this.world.edges.values()) {
-        const a = this.world.nodes.get(e.a)!, b = this.world.nodes.get(e.b)!;
-        const dx = b.x - a.x, dz = b.z - a.z;
-        const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
-        const d = Math.hypot(a.x + t * dx - x, a.z + t * dz - z);
-        if (d < nearest) { nearest = d; angle = Math.atan2(dz, dx); }
-      }
-      const rot = angle - Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
-      if (Math.abs(rot) > 1e-5 && planHouseSnap(this.world, { ...h, frame: { x, z, rot } })) this.previewBearing = rot;
-    }
+    if (this.houseHeading === null && !this.bypassSnap) this.previewBearing = autoHouseBearing(this.world, h, this.app.ops);
     if (this.previewBearing) h.frame = { x, z, rot: this.previewBearing };
     return h;
   }

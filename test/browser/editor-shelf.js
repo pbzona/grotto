@@ -45,6 +45,9 @@
   const automatic = () => shelf().querySelector('.bearing button');
   const setAngle = degrees => { const i = bearing(); i.value = degrees; i.dispatchEvent(new Event('input')); };
   assert('shop rotation starts on Auto', automatic().getAttribute('aria-pressed') === 'true');
+  assert('automatic placement hides the manual slider', !shown(bearing()));
+  shelf().querySelector('[data-focus=manual]').click();
+  assert('manual rotation opens on request', shown(bearing()));
   setAngle(-37);
   assert('shop drag rotates the ghost without a world edit', Math.abs(tools.shopHeading + 37 * Math.PI / 180) < 1e-7 && !app.edits.active && (tools.ghost.visible || tools.ghostBad.visible));
   automatic().click();
@@ -63,6 +66,7 @@
   controls.update(); camera.updateMatrixWorld();
   const before = new Set(world.houses.keys()), p = screen(target);
   pointer('pointermove', p); pointer('pointerleave', p);
+  shelf().querySelector('[data-focus=manual]').click();
   setAngle(28);
   assert('home rotation stays visible from the shelf', tools.ghost.visible && !app.edits.active && automatic().getAttribute('aria-pressed') === 'false');
   bearing().dispatchEvent(new Event('pointercancel'));
@@ -135,7 +139,11 @@
   assert('inspector keeps focus, scroll and disclosure', document.activeElement === range('Eaves') && card.scrollTop === scroll && card.querySelector('details').open);
   gesture('Eaves', 'editHouse', () => world.houses.get(added[0].id).volumes[0].overhang, .15, .45);
   card.querySelector('[title="Flat terrace"]').click();
-  assert('flat roof omits advanced slopes', !card.querySelector('details') && !range('Pitch'));
+  assert('flat roof omits advanced slopes', !card.querySelector('[data-focus=fine]') && !range('Pitch'));
+  assert('foundation options are tucked away', !shown(card.querySelector('.foundation')));
+  card.querySelector('[data-focus=foundation]').click();
+  window.__grotto.ui.refresh();
+  assert('foundation choices stay accessible', shown(card.querySelector('.foundation')));
   const multi = [...world.houses.values()].find(h => h.volumes.length > 1);
   tools.select({ kind: 'house', id: multi.id, vi: 1 });
   assert('scope of edits is visible', card.textContent.includes('Part 2 of') && card.textContent.includes('Whole house'));
