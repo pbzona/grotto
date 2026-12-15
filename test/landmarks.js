@@ -19,16 +19,6 @@
   // refuse a grotto in open water
   const bad = t.fitAt('grotto', 24, 30);
   ok('grotto refused in open water', !bad.ok, bad.why);
-  // delete restores the cliff
-  const land = [...w.props.values()].find(p => p.type === 'grotto' && p.carved?.length);
-  const [ci, cj, cl] = land.carved[0];
-  t.setTool('select'); t.select({ kind: 'prop', id: land.id }); t.deleteSelection(); a.update(0);
-  ok('removing a grotto restores the cliff', w.level(ci, cj) === cl, `${w.level(ci, cj)} vs ${cl}`);
-  a.undo(); a.update(0);
-  const back = [...w.props.values()].find(p => p.id === land.id);
-  ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
-  // houses can't be dropped into a landmark
-  ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
   {
     // A deep dredged quay used to leave the piles hanging at a fixed depth.
     const { MeshBuilder } = await import('/src/mesh.ts');
@@ -43,5 +33,15 @@
     ok('inner piles meet actual tapered planks', piles.some(p => p.z < 0) && piles.every(p => p.z >= 0 || planks.some(([lo, hi]) =>
       lo[0] <= p.x && hi[0] >= p.x && lo[2] <= p.z && hi[2] >= p.z && lo[1] <= p.top && hi[1] >= p.top)));
   }
+  // delete restores the cliff
+  const land = [...w.props.values()].find(p => p.type === 'grotto' && p.carved?.length);
+  const [ci, cj, cl] = land.carved[0];
+  t.setTool('select'); t.select({ kind: 'prop', id: land.id }); t.deleteSelection(); a.update(0);
+  ok('removing a grotto restores the cliff', w.level(ci, cj) === cl, `${w.level(ci, cj)} vs ${cl}`);
+  a.undo(); a.update(0);
+  const back = [...w.props.values()].find(p => p.id === land.id);
+  ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
+  // houses can't be dropped into a landmark
+  ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
   return R.join('\n');
 })()
