@@ -53,18 +53,7 @@ O toggles a slow orbit; U hides the interface. N plays the day, and `,` `.` step
 
 ## Model and editing
 
-`src/world.ts` owns plain world data, terrain queries and save validation. `src/house-model.ts`,
-`src/house-ops.ts`, `src/walkway-rules.ts`, `src/placement.ts`, and `src/world-ops.ts` hold
-model rules without a renderer. Player edits replace individual records after validation; rendering
-buffers and world generation can still mutate their working data. `src/seed.ts` builds starter and generated coves through `WorldOps`; it also runs in
-Node without `App`. `src/houses.ts`, `src/walks.ts`, and `src/landmarks.ts` build geometry from
-those rules. `src/edits.ts` owns provisional edits, cancellation, undo and redo. Tools and panel
-controls begin an edit, preview changes, and commit once at the end of the gesture. Escape and
-pointer cancellation restore the pre-edit world; no-op edits preserve redo. For walkway clicks,
-`Tools` resolves a pointer to a `WalkTarget`; `WorldOps` owns pending posts, splits, settling, and
-atomic rejection of invalid connections. `src/app.ts` connects accepted model changes to saving
-and generated geometry. Dirty flags accumulate
-until a rebuild; painting also invalidates scatter.
+`src/model/` owns plain world data, terrain queries, save validation (`world.ts`, `schema.ts`, `save.ts`, `coves.ts`, `grotto.ts`, `shop-rules.ts`), and renderer-free rules (`house-model.ts`, `house-ops.ts`, `walkway-rules.ts`, `placement.ts`, `world-ops.ts`). Player edits replace individual records after validation; rendering buffers and world generation can still mutate their working data. `src/model/seed.ts` builds starter and generated coves through `WorldOps`; it also runs in Node without `App`. `src/geometry/` (`houses.ts`, `walks.ts`, `landmarks.ts`, `props.ts`, `boats.ts`, `scatter.ts`, `shops/`) builds geometry from those rules. `src/model/edits.ts` owns provisional edits, cancellation, undo and redo. Tools and panel controls (`src/editor/tools/`, `src/editor/ui/`) begin an edit, preview changes, and commit once at the end of the gesture. Escape and pointer cancellation restore the pre-edit world; no-op edits preserve redo. For walkway clicks, `Tools` resolves a pointer to a `WalkTarget`; `WorldOps` owns pending posts, splits, settling, and atomic rejection of invalid connections. `src/editor/app.ts` connects accepted model changes to saving and generated geometry. Dirty flags accumulate until a rebuild; painting also invalidates scatter.
 
 The height array stores editable **base terrain**. Cliff paths cut the rendered surface and `height()` after terracing; `uncutHeight()` ignores just the paths. Moving or deleting a path exposes the underlying rock, including any terrain edits. Only the walkway graph is saved, not the cut. Grotto caps are derived from the current
 props: `level()` and `height()` return the carved surface, while `baseLevel()` and
@@ -109,11 +98,11 @@ renders an on-demand frame after each suite. Any failed assertion exits nonzero.
 names the actual backend (automatic selection can fall back to WebGL) and reports warmed
 structure-rebuild timings. These timings are diagnostics, not a hardware-independent budget.
 
-`test/regressions.js` covers cancellation, abandoned walkway splits, paint invalidation,
+`test/browser/regressions.js` covers cancellation, abandoned walkway splits, paint invalidation,
 grotto terrain preservation, import failures, storage errors, autosave and page reload.
-The older suites cover house handles, placement, erase and shortcuts. They project world points
-and dispatch pointer events; `test/ab-lib.sh` also provides real mouse-input helpers.
-`test/ab-shot.sh` renders an on-demand frame (`?test`) and screenshots it. Set
+The older suites in `test/browser/` cover house handles, placement, erase and shortcuts. They project world points
+and dispatch pointer events; `test/tools/ab-lib.sh` also provides real mouse-input helpers.
+`test/tools/ab-shot.sh` renders an on-demand frame (`?test`) and screenshots it. Set
 `AGENT_BROWSER_EXECUTABLE_PATH` when you need a specific browser executable.
 
 MIT licensed.

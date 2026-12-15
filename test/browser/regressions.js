@@ -322,7 +322,7 @@
     ok('JSON import restores cove metadata, world and hour', snapshot() === original);
   }
   {
-    const { UI } = await import('/src/editor/ui.ts');
+    const { UI } = await import('/src/editor/ui/ui.ts');
     const getItem = Storage.prototype.getItem, setItem = Storage.prototype.setItem;
     Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError'); };
     try {
