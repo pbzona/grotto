@@ -1,5 +1,5 @@
 import { junctionProblem, walkProfile } from "./walk-profile.ts";
-import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, shopNodeClash, houseRoofReach, grottoTieAt, shopDoorAt, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
+import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, shopNodeClash, houseRoofReach, grottoTieAt, shopDoorAt, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { fitLandmark, landmarkClash } from "./placement.ts";
@@ -542,6 +542,7 @@ export class WorldOps {
     if (!current) return { ok: false, why: "House no longer exists" };
     const result = nextHouse(this.world, current, vi, edit);
     if (!result) return { ok: false, why: edit.kind === "wing" ? "No free side for a wing" : "Invalid house edit" };
+    if (!result.house.volumes.every(validVolume)) return { ok: false, why: "Invalid house edit" };
     if (["roof", "overhang", "wing", "floors", "pitch", "kind"].includes(edit.kind) &&
         !result.house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v))))
       return { ok: false, why: "That roof would overlap another building" };
@@ -557,7 +558,8 @@ export class WorldOps {
   replaceHouse(id: string, candidate: House, from?: { origin: House; doors: DoorEnd[] }): EditResult<House> {
     const current = this.world.houses.get(id);
     if (!current) return { ok: false, why: "House no longer exists" };
-    if (!candidate.volumes.length || !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v))) ||
+    if (!candidate.volumes.length || !candidate.volumes.every(validVolume) ||
+        !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v))) ||
         candidate.benchY === undefined && siteDrop(this.world, candidate) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
     const next = structuredClone(candidate);
     const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];

@@ -10,7 +10,7 @@ import { defaultPathY } from "./walkway-rules.ts";
 import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
-import { doorEnds, type DoorEnd, type HouseEdit } from "./house-ops.ts";
+import { doorEnds, liftVolumes, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { U } from "./materials.ts";
 import { HandleLayer } from "./handles.ts";
 
@@ -923,29 +923,11 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const ov = d.orig.volumes[d.vi];
-    const df = Math.max(1 - ov.floors, Math.min(3, Math.round((d.y0 - e.clientY) / 45)));
-    if (df === d.df) return;
-    d.df = df;
-    const vols = d.orig.volumes.map(v => ({ ...v }));
-    if (df !== 0) {
-      const lo = d.alongX ? ov.x0 : ov.z0, hi = d.alongX ? ov.x1 : ov.z1;
-      const piece = (p0: number, p1: number) => d.alongX ? { ...ov, x0: p0, x1: p1, openings: undefined } : { ...ov, z0: p0, z1: p1, openings: undefined };
-      const parts: Volume[] = [];
-      if (d.a - lo > 1e-3) parts.push(piece(lo, d.a));
-      const mid = piece(d.a, d.b);
-      mid.floors = ov.floors + df;
-      parts.push(mid);
-      if (hi - d.b > 1e-3) parts.push(piece(d.b, hi));
-      for (const p of parts) {
-        if (p === mid) { if (df < 0) p.roof = "flat"; continue; }
-        if (df > 0) p.roof = "flat"; // the lower parts become a terrace to step out onto
-        p.ridgeX = ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0);
-      }
-      mid.ridgeX = df > 0 ? !(ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0)) : mid.ridgeX;
-      vols.splice(d.vi, 1, ...parts);
-      this.sel = { kind: "house", id: h.id, vi: d.vi + parts.indexOf(mid) };
-    } else this.sel = { kind: "house", id: h.id, vi: d.vi };
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols });
+    const lifted = liftVolumes(d.orig, d.vi, d.alongX, d.a, d.b, (d.y0 - e.clientY) / 45);
+    if (!lifted || lifted.df === d.df) return;
+    d.df = lifted.df;
+    this.sel = { kind: "house", id: h.id, vi: lifted.vi };
+    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: lifted.volumes });
     if (!result.ok) return;
     this.housesChanged = true;
     this.app.recordChange(result.change);

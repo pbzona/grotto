@@ -7,6 +7,7 @@ export const BASE_Y = -2.5;        // world y of level 0 (deep seabed)
 export const MAX_LEVEL = 24;
 export const WATER_Y = 0.2;        // sea surface
 export const FLOOR_H = 1.15;       // storey height
+export const MAX_FLOORS = 4;       // storeys per volume, matching save validation
 export const PLINTH = 0.18;
 export const DECK_Y = WATER_Y + 0.75; // default deck height over water (houses on stilts share it)
 export const SNAP = 0.5;
@@ -42,6 +43,18 @@ export interface House {
 }
 export const newVolume = (x0: number, z0: number, x1: number, z1: number, floors = 1, roof: RoofType = "gable"): Volume =>
   ({ x0, z0, x1, z1, floors, roof, ridgeX: null, pitch: 1, curve: 0.3, overhang: 0.22 });
+/** Whether a volume record stays within the bounds save validation accepts. */
+export function validVolume(v: Volume): boolean {
+  const similar = (a: number, lo: number, hi: number) => Number.isFinite(a) && a >= lo && a <= hi;
+  return similar(v.x0, 0, N) && similar(v.z0, 0, N) && similar(v.x1, 0, N) && similar(v.z1, 0, N) &&
+    v.x1 > v.x0 && v.z1 > v.z0 &&
+    Number.isInteger(v.floors) && v.floors >= 1 && v.floors <= MAX_FLOORS &&
+    (["gable", "hip", "flat", "shed"] as const).includes(v.roof) &&
+    (v.ridgeX === null || typeof v.ridgeX === "boolean") &&
+    similar(v.pitch, 0.5, 1.6) && similar(v.curve, -1, 1) && similar(v.overhang, 0.05, 0.45) &&
+    (v.kind === undefined || (["room", "tower", "lookout"] as const).includes(v.kind)) &&
+    (v.openings === undefined || Object.entries(v.openings).every(([k, value]) => /^\d+:\d+:\d+$/.test(k) && (["window", "wall", "door"] as const).includes(value)));
+}
 
 // ---------- walkway graph ----------
 export interface WalkNode {
@@ -610,7 +623,7 @@ function decodeWorldData(s: RecordData) {
       const v = record(item);
       for (const k of ["x0", "z0", "x1", "z1"]) num(v[k], 0, N);
       requireSave((v.x1 as number) > (v.x0 as number) && (v.z1 as number) > (v.z0 as number));
-      integer(v.floors, 1, 4); choice(v.roof, ["gable", "hip", "flat", "shed"]); choice(v.ridgeX, [null, true, false]);
+      integer(v.floors, 1, MAX_FLOORS); choice(v.roof, ["gable", "hip", "flat", "shed"]); choice(v.ridgeX, [null, true, false]);
       num(v.pitch, 0.5, 1.6); num(v.curve, -1, 1); num(v.overhang, 0.05, 0.45);
       if (v.kind !== undefined) choice(v.kind, ["room", "tower", "lookout"]);
       if (v.openings !== undefined) for (const [k, value] of Object.entries(record(v.openings))) { requireSave(/^\d+:\d+:\d+$/.test(k)); choice(value, ["window", "wall", "door"]); }
