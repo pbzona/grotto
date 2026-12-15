@@ -6,11 +6,17 @@ import { defaultDeckY } from "./walkway-rules.ts";
 type Point = { x: number; y: number; z: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 
-export function tavernAt(w: World, x: number, z: number) {
+export function tavernTie(w: World, x: number, z: number, reach = 0.06) {
   for (const p of w.props.values()) if (p.type === "hull" && Math.hypot(x - p.x, z - p.z) < 7) {
-    const { landing } = hullAccess(w, p);
-    if (Math.hypot(x - landing.x, z - landing.z) < 0.85) return landing;
+    const { footLx, dz } = hullPlan(p), c = Math.cos(p.rot), s = Math.sin(p.rot);
+    const dx = x - p.x, dzWorld = z - p.z;
+    if (Math.hypot(dx * c + dzWorld * s - footLx, dzWorld * c - dx * s - dz) < reach) return p;
   }
+}
+
+export function tavernAt(w: World, x: number, z: number, reach = 1.4) {
+  const p = tavernTie(w, x, z, reach);
+  return p && hullAccess(w, p).landing;
 }
 
 /** Routes run outwards from the stair. Round an end only when approaching from starboard. */
@@ -24,7 +30,7 @@ export function boardingRoutes(w: World, p: Prop) {
   function offer(join: Point, target: WalkTarget, via = 0) {
     const side = (join.x - p.x) * Math.cos(p.rot) + (join.z - p.z) * Math.sin(p.rot);
     const around = side > wid / 2;
-    if (distance(join, landing) > (around ? 12 : 5)) return;
+    if (distance(join, landing) > (around ? 12 : 7)) return;
     if (via && !around) return;
     for (const end of via ? [via] : around ? [-1, 1] : [0]) {
       const z = end * (len / 2 + 1);
@@ -39,16 +45,16 @@ export function boardingRoutes(w: World, p: Prop) {
       if (length > 0.65 && length < 16) routes.push({ points, join, target, length });
     }
   }
-  for (const n of w.nodes.values()) if (distance(n, landing) < 10 && w.edgesOf(n.id).length === 1) offer(n, { kind: "node", id: n.id });
+  for (const n of w.nodes.values()) if (distance(n, landing) < 12 && w.edgesOf(n.id).some(e => !e.tavern)) offer(n, { kind: "node", id: n.id });
   for (const e of w.edges.values()) {
     if (e.style === "rope" || e.tavern) continue;
     const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
     const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
-    if (d2 < 4) continue;
+    if (d2 < 2.25) continue;
     for (const end of [0, -1, 1]) {
       const q = end ? at(wid / 2 + 1.1, end * (len / 2 + 1)) : landing;
-      const t = ((q.x - a.x) * dx + (q.z - a.z) * dz) / d2;
-      if (t <= 0.08 || t >= 0.92 || Math.min(t, 1 - t) * Math.sqrt(d2) < 1) continue;
+      const inset = Math.max(0.09, 0.75 / Math.sqrt(d2));
+      const t = Math.max(inset, Math.min(1 - inset, ((q.x - a.x) * dx + (q.z - a.z) * dz) / d2));
       offer({ x: a.x + dx * t, z: a.z + dz * t, y: a.y + (b.y - a.y) * t }, { kind: "edge", id: e.id, t }, end);
     }
   }
@@ -99,20 +105,32 @@ export function hullPose(w: World, p: Prop) {
   return { pitch, roll, y0: keel + dep, len, wid, dep };
 }
 
-/** Cabin is level at the highest tilted corner. Leave the bow free for the annex. */
-export function hullAccess(w: World, p: Prop) {
-  const pose = hullPose(w, p), { wid, len, pitch, roll, y0 } = pose;
+/** Local dimensions are independent of beach height. Invert this offset to
+ * seat the stair on a pier without moving the player's existing graph. */
+export function hullPlan(p: Pick<Prop, "seed" | "opts">) {
+  const { wid, len } = hullDims(p);
   const cabin = propOpt(p, "cabin", HULL_OPTS.cabin);
   const cw = wid * 0.37;
   const [cz0, cz1, ch] = cabin === "stern" ? [-len * 0.42, -len * 0.04, 1.8] : cabin === "tall" ? [-len * 0.28, len * 0.22, 2.35] : [-len * 0.32, len * 0.3, 1.25];
   const base = 0.13, ry = base + ch, czm = (cz0 + cz1) / 2;
-  const threshold = y0 + (cw * Math.abs(Math.sin(roll)) + base * Math.cos(roll)) * Math.cos(pitch)
-    + Math.max(cz0 * Math.sin(pitch), cz1 * Math.sin(pitch));
   const dz = cabin === "stern" ? cz1 - 0.8 : propOpt(p, "annex", HULL_OPTS.annex) === "none" ? czm + 0.3 : -1.15;
   const footLx = -wid / 2 - 1.65;
+  return { cw, cz0, cz1, ch, base, ry, czm, dz, footLx };
+}
+
+export function hullAccess(w: World, p: Prop) {
+  const pose = hullPose(w, p), { pitch, roll, y0 } = pose;
+  const plan = hullPlan(p), { cw, cz0, cz1, base, dz, footLx } = plan;
+  const threshold = y0 + (cw * Math.abs(Math.sin(roll)) + base * Math.cos(roll)) * Math.cos(pitch)
+    + Math.max(cz0 * Math.sin(pitch), cz1 * Math.sin(pitch));
   const c = Math.cos(p.rot), s = Math.sin(p.rot);
   const at = (x: number, z: number) => ({ x: p.x + x * c - z * s, z: p.z + x * s + z * c });
   const foot = at(footLx, dz);
-  const y = Math.max(DECK_Y, H(w, foot.x, foot.z) + 0.2, threshold - 1.1);
-  return { ...pose, cw, cz0, cz1, ch, base, ry, czm, threshold, dz, footLx, at, landing: { ...foot, y } };
+  const ground = H(w, foot.x, foot.z);
+  let y = Math.max(DECK_Y, ground + 0.2, threshold - 1.1);
+  for (const n of w.nodes.values()) {
+    if (Math.abs(n.x - foot.x) > 0.01 || Math.abs(n.z - foot.z) > 0.01) continue;
+    if (n.y >= Math.max(WATER_Y + 0.1, ground - 0.02, threshold - 1.45) && n.y <= threshold + 0.25 && w.edgesOf(n.id).length) y = n.y;
+  }
+  return { ...pose, ...plan, threshold, at, landing: { ...foot, y } };
 }

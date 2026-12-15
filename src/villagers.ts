@@ -1,4 +1,5 @@
-import { DECK_Y, grottoTieAt, grottoDockWalk, isShop, shopEntrance, shopBase, hullDims, HULL_OPTS, propOpt, type World, type WalkNode, type WalkEdge } from "./world.ts";
+import { hullAccess } from "./hull-access.ts";
+import { DECK_Y, grottoTieAt, grottoDockWalk, isShop, shopEntrance, shopBase, type World, type WalkNode, type WalkEdge } from "./world.ts";
 import { isStairs, ropeSag } from "./walkway-rules.ts";
 
 /** The builder knows where landings end. Keep its geometry out of the simulation. */
@@ -42,11 +43,8 @@ export function villagerVisits(world: World): Visit[] {
     if (isShop(p.type)) {
       point = shopEntrance(p); y = shopBase(world, p); reach = 0.3;
     } else if (p.type === "hull") {
-      const { len, wid } = hullDims(p), cabin = propOpt(p, "cabin", HULL_OPTS.cabin);
-      const dz = cabin === "stern" ? -len * 0.04 - 0.8 : cabin === "tall" ? (-len * 0.28 + len * 0.22) / 2 + 0.3 : (-len * 0.32 + len * 0.3) / 2 + 0.3;
-      const lx = -wid / 2 - 1.2, c = Math.cos(p.rot), s = Math.sin(p.rot);
-      point = { x: p.x + lx * c - dz * s, z: p.z + lx * s + dz * c };
-      y = world.height(point.x, point.z) + 0.2; reach = 0.65;
+      const { landing } = hullAccess(world, p);
+      point = landing; y = landing.y; reach = 0.06;
     } else if (p.type === "lighthouse") {
       point = { x: p.x + Math.cos(p.rot) * 1.4, z: p.z + Math.sin(p.rot) * 1.4 };
       y = world.height(point.x, point.z) + 0.2; reach = 0.65;

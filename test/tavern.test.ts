@@ -5,6 +5,7 @@ import { Edits } from '../src/edits.ts';
 import { WorldOps } from '../src/world-ops.ts';
 import { clearApproach, hullAccess, tavernAt } from '../src/hull-access.ts';
 import { junctionProblem } from '../src/walk-profile.ts';
+import { villagerVisits } from '../src/villagers.ts';
 import { landmarkClash } from '../src/placement.ts';
 
 function beach(style: 'deck' | 'path' = 'deck', end = 26) {
@@ -68,4 +69,47 @@ test('a blocked approach cannot leave a speculative split behind', () => {
   assert.equal(clearApproach(w, [{ x: 17, y: 1, z: 19 }], { x: 14, y: 1, z: 19 }, { kind: 'edge', id: edge.id, t: 5/12 }), false);
   assert.equal(ops.placeLandmark('hull', -10, -10, .34).ok, false);
   assert.deepEqual(w.save(), before);
+});
+
+for (const size of [0, 1, 2]) test(`size ${size}: aim roughly near a pier and reuse its tip under the stairs`, () => {
+  const w = new World(), ops = new WorldOps(w);
+  w.heights.fill(3);
+  for (let x = 18; x < 30; x++) for (let z = 12; z < 28; z++) w.setLevel(x, z, 6);
+  const tip = ops.addNode(17, 19, 1.05), end = ops.addNode(12, 19, 1.05);
+  ops.addEdge(end, tip, 'deck', 1.4, true);
+  const opts = { size, annex: 'shack', cabin: 'low' }, before = w.save();
+  const plan = ops.planTavern(20.3, 20.7, .34, opts, false, false);
+  assert.deepEqual(plan.boarding?.join, tip);
+  assert.equal(ops.planTavern(20.3, 20.7, .34, opts, false, true).boarding, undefined);
+  assert.deepEqual(w.save(), before);
+  const placed = ops.placeLandmark('hull', 20.3, 20.7, .34, opts);
+  assert.ok(placed.ok);
+  const { landing } = hullAccess(w, placed.value);
+  assert.ok(Math.hypot(landing.x - tip.x, landing.z - tip.z, landing.y - tip.y) < 1e-6);
+  assert.equal(w.edges.size, 1);
+  const revised = ops.reviseProp(placed.value.id, { opts: { ...opts, roof: 'hip' } });
+  assert.ok(revised.ok);
+  assert.deepEqual(hullAccess(w, revised.value).landing, landing);
+  w.load(w.save());
+  assert.ok(villagerVisits(w).some(v => v.id === placed.value.id && v.node === tip.id));
+  ops.removeProp(placed.value.id);
+  assert.deepEqual(w.save(), before);
+});
+
+test('close the last metre to an existing tavern without a stub or duplicate post', () => {
+  const w = new World(), ops = new WorldOps(w), edits = new Edits(w);
+  w.heights.fill(4);
+  const hull = ops.addProp('hull', 20.25, 20.15, 0, .34);
+  hull.opts = { size: 1, cabin: 'low', annex: 'shack' };
+  const { landing } = hullAccess(w, hull);
+  const tip = ops.addNode(16, 19, .95);
+  ops.addEdge(ops.addNode(12, 19, .95), tip);
+  const before = w.save(), target = { kind: 'new' as const, ...landing, pad: 0 };
+  const ghost = ops.previewWalk({ kind: 'node', id: tip.id }, target, 'deck', 1.1, false);
+  assert.ok(ghost.ok && ghost.end.id === tip.id && ghost.graph.edges.size === 1);
+  assert.deepEqual(w.save(), before);
+  edits.begin(); assert.ok(ops.connectWalk(tip.id, target, 'deck', 1.1).ok); edits.commit();
+  assert.deepEqual(w.save(), ghost.graph.save());
+  assert.ok(edits.undo()); assert.deepEqual(w.save(), before);
+  assert.ok(edits.redo()); assert.equal(w.nodes.size, 2);
 });

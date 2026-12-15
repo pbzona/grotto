@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { World, DECK_Y } from '../src/world.ts';
 import { seedStarter } from '../src/seed.ts';
 import { WorldOps } from '../src/world-ops.ts';
+import { Edits } from '../src/edits.ts';
 import { junctionProblem } from '../src/walk-profile.ts';
 
 function approach(rise = 0) {
@@ -65,4 +66,25 @@ test('starter stairs fit between the landings on the way to both terrace houses'
   const w = new World();
   seedStarter(new WorldOps(w));
   assert.equal(junctionProblem(w, w.nodes.keys()), null);
+});
+
+for (const uphill of [false, true]) test(`lighthouse turn: fit the new ${uphill ? 'uphill' : 'downhill'} flight between landings`, () => {
+  const w = new World(), ops = new WorldOps(w), edits = new Edits(w);
+  seedStarter(ops);
+  const top = ops.addNode(3, 44.5, 6.7), mid = ops.addNode(3, 45.5, 6.2), low = ops.addNode(3, 48, 4.4);
+  ops.addEdge(top, mid); ops.addEdge(mid, low);
+  const tip = { kind: 'new' as const, x: 5, z: 51, y: DECK_Y, pad: 0 };
+  const corner = { kind: 'node' as const, id: low.id };
+  const [start, end] = uphill ? [tip, corner] : [corner, tip];
+  const before = w.save(), preview = ops.previewWalk(start, end, 'deck', 1.1, true);
+  assert.ok(preview.ok); assert.deepEqual(w.save(), before);
+  edits.begin(); const first = ops.startWalk(start); assert.ok(first.ok);
+  const result = ops.connectWalk(first.value.node.id, end, 'deck', 1.1, first.value.pending, true);
+  assert.ok(result.ok); edits.commit();
+  assert.equal(w.nodes.get(low.id)?.y, 4.45);
+  assert.equal(w.nodes.get(first.value.node.id)?.y, preview.start.y);
+  assert.equal(result.value.y, preview.end.y);
+  assert.equal(junctionProblem(w, w.nodes.keys()), null);
+  assert.ok(edits.undo()); assert.deepEqual(w.save(), before);
+  assert.ok(edits.redo()); assert.equal(junctionProblem(w, w.nodes.keys()), null);
 });

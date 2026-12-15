@@ -1,3 +1,4 @@
+import { tavernTie } from "./hull-access.ts";
 import { grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { doorOf } from "./house-model.ts";
 import { WALK_W, isStairs, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
@@ -87,6 +88,7 @@ function quayTrim(world: World, n: WalkNode, to: WalkNode | undefined) {
 function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   const q = quayTrim(world, n, e && world.nodes.get(e.a === n.id ? e.b : e.a));
   if (q !== null) return q;
+  if (tavernTie(world, n.x, n.z)) return 0.39;
   if (n.pad > 0) return n.pad * 0.92;
   if (groundRopeJoint(world, n)) return 0;
   const j = jointOf(world, n);
@@ -138,6 +140,8 @@ export function platformOutline(world: World, n: WalkNode): [number, number][] |
   // tied on to a grotto quay: the quay is the landing
   const tie = grottoTieAt(world, n.x, n.z);
   if (tie) return turned(tie.x, tie.z, tie.half, Math.cos(tie.rot), Math.sin(tie.rot));
+  const tavern = tavernTie(world, n.x, n.z);
+  if (tavern) return turned(n.x, n.z, 0.4, Math.cos(tavern.rot), Math.sin(tavern.rot));
   const o = es.map(e => world.nodes.get(e.a === n.id ? e.b : e.a)).find(Boolean);
   const ang = o ? Math.atan2(o.z - n.z, o.x - n.x) : 0, c = Math.cos(ang), s = Math.sin(ang);
   if (n.pad > 0) return turned(n.x, n.z, n.pad, c, s);

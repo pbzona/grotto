@@ -500,6 +500,7 @@ export class UI {
     switch (t.tool) {
       case "select": return t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
       case "house":
+        if (t.placingType === "hull") return `aim near a pier · turquoise ring joins the stairs · ${k("R")} flip · ${free}`;
         if (t.placingType === "netYard") return `Net-Menders’ Yard · level ground or shallows · ${k("R")} turn`;
         if (t.placingType === "bathhouse") return `Cliff Bathhouse · aim at the foot of a cliff · ${k("R")} turn`;
         if (t.placingType === "storehouse") return `Smugglers’ Storehouse · place along the shore · ${k("R")} turn`;

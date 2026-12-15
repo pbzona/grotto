@@ -9,9 +9,11 @@ export interface Fit { boarding?: { graph: World; join: { x: number; y: number; 
 /** Does this landmark (at its current x/z/rot) collide with houses, walkways or other props? */
 export function landmarkClash(w: World, p: Prop): string | null {
   const pts = landmarkSamples(p);
+  let stair: { x: number; z: number } | undefined;
+  const boardingEdges = new Set<string>();
   if (p.type === "hull") {
     const { landing, footLx, dz, at } = hullAccess(w, p);
-    const stair = at(footLx + 0.84, dz);
+    stair = at(footLx + 0.84, dz);
     pts.push([stair.x, stair.z]);
     if (w.houseAt(landing.x, landing.z, 0.5) || Math.min(landing.x, landing.z, N - landing.x, N - landing.z) < 0.55) return "The boarding deck needs room";
     for (const o of w.props.values()) {
@@ -27,7 +29,15 @@ export function landmarkClash(w: World, p: Prop): string | null {
     for (const e of w.edges.values()) {
       const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
       const dx = b.x - a.x, dz = b.z - a.z;
-      if (Math.min(Math.hypot(a.x - landing.x, a.z - landing.z), Math.hypot(b.x - landing.x, b.z - landing.z)) < 0.06) continue;
+      const atA = Math.hypot(a.x - landing.x, a.z - landing.z) < 0.06;
+      const atB = Math.hypot(b.x - landing.x, b.z - landing.z) < 0.06;
+      if (atA || atB) {
+        // The end of a wide dock stops at the landing, not a full half-width
+        // past its post. Only exempt the stair sample on an outward approach.
+        const outward = (atA ? -1 : 1) * (dx * Math.cos(p.rot) + dz * Math.sin(p.rot));
+        if (outward > 0.5 * Math.hypot(dx, dz)) boardingEdges.add(e.id);
+        continue;
+      }
       const t = Math.min(1, Math.max(0, ((landing.x - a.x) * dx + (landing.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
       if (Math.hypot(a.x + dx * t - landing.x, a.z + dz * t - landing.z) < 0.4 + e.width / 2) return "A walk blocks the boarding deck";
     }
@@ -57,6 +67,7 @@ export function landmarkClash(w: World, p: Prop): string | null {
     const tieEdge = p.type === "grotto" && (tied(a) || tied(b));
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const [x, z] of pts) {
+      if (stair && x === stair.x && z === stair.z && boardingEdges.has(e.id)) continue;
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + 0.25) {
         if (isShop(p.type)) {
@@ -88,7 +99,7 @@ export function landmarkClash(w: World, p: Prop): string | null {
 }
 
 /** Terrain score for a site; -Infinity when the ground can't take it. */
-function siteScore(w: World, p: Prop): { s: number; why?: string } {
+export function siteScore(w: World, p: Prop): { s: number; why?: string } {
   const c = Math.cos(p.rot), sn = Math.sin(p.rot);
   const G = (lx: number, lz: number) => w.height(clampN(p.x + lx * c - lz * sn), clampN(p.z + lx * sn + lz * c), p.type === "grotto");
   if (p.type === "grotto") {
@@ -108,7 +119,10 @@ function siteScore(w: World, p: Prop): { s: number; why?: string } {
     for (let lz = -len * 0.45; lz <= len * 0.45 + 1e-6; lz += len * 0.15) for (const lx of [-wid * 0.4, 0, wid * 0.4]) gs.push(G(lx, lz));
     const lo = Math.min(...gs), hi = Math.max(...gs), mean = gs.reduce((a, b) => a + b, 0) / gs.length;
     if (mean < WATER_Y - 1.1) return { s: -Infinity, why: "Too deep — beach it on sand or shallows" };
-    if (hi - lo > 1.6) return { s: -Infinity, why: "Too steep for a beached hull" };
+    // Deep water beside the keel is not a wall of rock. Limit the exposed
+    // bank, but allow the seaward edge to overhang a submerged terrace.
+    if (hi - Math.max(lo, WATER_Y - 0.65) > 1.95 || hi > mean + 1.65)
+      return { s: -Infinity, why: "Too steep for a beached hull" };
     return { s: -(hi - lo) * 2 - Math.abs(mean - (WATER_Y + 0.15)) * 1.2 };
   }
   if (isShop(p.type)) {
@@ -174,7 +188,7 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
   const probe: Prop = { id: selfId, type, x: hx, z: hz, rot: 0, seed, opts };
   let best: Fit | null = null, bestS = -Infinity, why = "Won't fit here";
   const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: isShop(type) ? 4 : 16 }, (_, i) => (i / (isShop(type) ? 4 : 16)) * Math.PI * 2);
-  const R = exact ? 0 : type === "bathhouse" ? 3.5 : type === "boatyard" ? 3 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
+  const R = exact ? 0 : type === "hull" ? 4 : type === "bathhouse" ? 3.5 : type === "boatyard" ? 3 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
   const consider = (x: number, z: number, rot: number) => {
     const d = Math.hypot(x - hx, z - hz); if (d > R + 1e-6) return;
     const px = Math.round(x * 10) / 10, pz = Math.round(z * 10) / 10;
@@ -192,7 +206,20 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
     }
     if (score > bestS) { bestS = score; best = fit; }
   };
-  for (let dz = -R; dz <= R + 1e-6; dz += 0.5) for (let dx = -R; dx <= R + 1e-6; dx += 0.5)
+  if (type === "hull" && !exact) {
+    // Visit near sites first. A fixed grid keeps small pointer motions from
+    // changing every terrain sample and swinging the hull end for end.
+    const cx = Math.round(hx * 2) / 2, cz = Math.round(hz * 2) / 2;
+    for (let ring = 0; ring <= R * 2; ring++) {
+      // Even perfectly flat sand cannot beat this distance penalty.
+      const cutoff = sites ? ranked[23]?.score : bestS;
+      if (cutoff !== undefined && -(ring * 0.5 - 0.25) * 0.35 <= cutoff) break;
+      for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+        for (const rot of rots) consider(cx + i / 2, cz + j / 2, rot);
+      }
+    }
+  } else for (let dz = -R; dz <= R + 1e-6; dz += 0.5) for (let dx = -R; dx <= R + 1e-6; dx += 0.5)
     for (const rot of rots) consider(hx + dx, hz + dz, rot);
   if (type === "bakery") for (const n of w.nodes.values()) {
     if (!w.edgesOf(n.id).length || w.height(n.x, n.z) >= WATER_Y) continue;
