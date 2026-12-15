@@ -29,5 +29,24 @@
   ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
   // houses can't be dropped into a landmark
   ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
+  {
+    // The hull's baked water reflection must elongate along its bow-to-stern (length) axis.
+    const { hullDims, N } = await import('/src/world.ts');
+    const { len, wid } = hullDims(hull), px = a.d.terrain.waterTex.reflectionData;
+    const size = Math.sqrt(px.length / 4), res = size / N, c = Math.cos(hull.rot), s = Math.sin(hull.rot);
+    let maxX = 0, maxZ = 0, count = 0;
+    const reach = len / 2 + 1;
+    for (let j = Math.max(0, Math.floor((hull.z - reach) * res)); j < Math.min(size, Math.ceil((hull.z + reach) * res)); j++) {
+      for (let i = Math.max(0, Math.floor((hull.x - reach) * res)); i < Math.min(size, Math.ceil((hull.x + reach) * res)); i++) {
+        if (px[(j * size + i) * 4 + 3] !== 235) continue;
+        const dx = (i + 0.5) / res - hull.x, dz = (j + 0.5) / res - hull.z;
+        maxX = Math.max(maxX, Math.abs(dx * c + dz * s));
+        maxZ = Math.max(maxZ, Math.abs(dz * c - dx * s));
+        count++;
+      }
+    }
+    ok('hull reflection elongates bow to stern', count > 20 && Math.abs(maxZ - len / 2) < 0.6 && Math.abs(maxX - wid / 2) < 0.6,
+      `long=${maxZ.toFixed(2)} beam=${maxX.toFixed(2)} expected=${(len / 2).toFixed(2)}/${(wid / 2).toFixed(2)}`);
+  }
   return R.join('\n');
 })()
