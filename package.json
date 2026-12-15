@@ -10,8 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p .",
-    "test": "node --test test/*.test.ts",
-    "test:browser": "node test/browser.mjs",
+    "test": "node --test test/model/*.test.ts",
+    "test:browser": "node test/browser/browser.mjs",
     "check": "pnpm run typecheck && pnpm test && pnpm run build"
   },
   "dependencies": {

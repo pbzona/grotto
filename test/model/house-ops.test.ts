@@ -1,0 +1,77 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { World, MAX_FLOORS, newVolume, type House } from "../../src/model/world.ts";
+import { WorldOps } from "../../src/model/world-ops.ts";
+import { editHouse, liftVolumes } from "../../src/model/house-ops.ts";
+import { Edits } from "../../src/model/edits.ts";
+import { makeHouse } from "../../src/model/house-model.ts";
+
+function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
+const withinCap = (h: House) => h.volumes.every(v => Number.isInteger(v.floors) && v.floors >= 1 && v.floors <= MAX_FLOORS);
+
+test("a 4-storey house cannot gain a fifth storey through wings or roof lifts", () => {
+  const { world, ops } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23, MAX_FLOORS)]);
+  world.houses.set(h.id, h);
+
+  for (const kind of ["tower", "lookout", "room", "shed"] as const) {
+    const edit = editHouse(world, world.houses.get(h.id)!, 0, { kind: "wing", value: kind });
+    assert.ok(edit, `${kind} wing should fit`);
+    assert.ok(withinCap(edit.house), `${kind} wing stays within ${MAX_FLOORS} floors`);
+  }
+
+  const lifted = liftVolumes(h, 0, true, 20.5, 22.5, 10);
+  assert.ok(lifted);
+  assert.equal(lifted.df, 0, "a 4-storey roof cannot be lifted further");
+  assert.ok(withinCap({ ...h, volumes: lifted.volumes }));
+
+  const two = makeHouse("two", 0.2, [newVolume(20, 20, 23, 23, 2)]);
+  const up = liftVolumes(two, 0, true, 21, 22, 10);
+  assert.ok(up);
+  assert.equal(up.df, 2);
+  assert.ok(withinCap({ ...two, volumes: up.volumes }));
+  assert.equal(up.volumes.reduce((m, v) => Math.max(m, v.floors), 0), MAX_FLOORS);
+  assert.equal(liftVolumes(two, 0, true, 21, 22, 0)!.df, 0);
+  assert.equal(liftVolumes(makeHouse("one", 0.2, [newVolume(20, 20, 23, 23, 1)]), 0, true, 20, 23, -5)!.df, 0);
+  assert.ok(withinCap({ ...two, volumes: liftVolumes(two, 0, true, 20, 23, -9)!.volumes }));
+});
+
+test("replaceHouse rejects out-of-range volumes before mutating, and accepted edits round-trip", () => {
+  const { world, ops } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23, 1)]);
+  world.houses.set(h.id, h);
+  const before = world.save();
+
+  for (const floors of [0, 5, 7, 2.5, NaN, Infinity]) {
+    const result = ops.replaceHouse(h.id, { ...h, volumes: h.volumes.map(v => ({ ...v, floors })) });
+    assert.equal(result.ok, false, `floors=${String(floors)} should be rejected`);
+    assert.deepEqual(world.save(), before);
+  }
+  for (const bad of [{ x0: 23, x1: 20 }, { pitch: 2 }, { curve: NaN }, { overhang: 0 }, { roof: "dome" as never }, { x0: -1 }]) {
+    const result = ops.replaceHouse(h.id, { ...h, volumes: h.volumes.map(v => ({ ...v, ...bad })) });
+    assert.equal(result.ok, false);
+    assert.deepEqual(world.save(), before);
+  }
+
+  // Grow to four floors, add a wing, then lift a roof section: everything stays valid through undo/redo.
+  const edits = new Edits(world);
+  edits.begin();
+  assert.equal(ops.replaceHouse(h.id, { ...h, volumes: h.volumes.map(v => ({ ...v, floors: MAX_FLOORS })) }).ok, true);
+  const wing = ops.editHouse(h.id, 0, { kind: "wing", value: "tower" });
+  assert.equal(wing.ok, true);
+  const grown = world.houses.get(h.id)!;
+  assert.ok(withinCap(grown));
+  const lifted = liftVolumes(grown, 0, true, 21, 22, 4);
+  assert.ok(lifted);
+  assert.equal(ops.replaceHouse(h.id, { ...grown, volumes: lifted.volumes }).ok, true);
+  assert.equal(edits.commit(), true);
+
+  const saved = world.save();
+  const loaded = new World(); loaded.load(JSON.parse(JSON.stringify(saved)));
+  assert.ok(withinCap(loaded.houses.get(h.id)!));
+  assert.equal(edits.undo(), true);
+  assert.ok(withinCap(world.houses.get(h.id)!));
+  assert.equal(edits.redo(), true);
+  assert.equal(world.houses.get(h.id)!.volumes.reduce((m, v) => Math.max(m, v.floors), 0), MAX_FLOORS);
+  assert.deepEqual(world.save(), saved);
+});
