@@ -42,3 +42,5 @@ Wing handles highlight without a tooltip or intermediate overlap warning. Home a
 Rock clusters: Props → Green → Rock now offers Pebble, Rock and Boulder. Real clicks placed a five-stone group on the shore, with repeat placement and individual resizing. pnpm run check passed 201 tests and pnpm run test:browser passed 1,106 checks on WebGL/WebGPU.
 
 Grotto cliff props: land placement, previews and meshes share the visible terrain surface; boats retain the flooded channel. Verified palm and crates by mouse, model save/load, and browser undo/redo. pnpm run check (206 tests) and pnpm run test:browser passed.
+
+Automatic cliff path grade: removed the Grade toggle. Clicks, drags and extensions compare the uncut hillside across and along the run. Real mouse input built a level shelf then connected stairs. pnpm run check (207 tests) and pnpm run test:browser (WebGL and WebGPU) passed.

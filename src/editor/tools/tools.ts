@@ -60,7 +60,6 @@ export class Tools {
   walkStyle: WalkEdge["style"] = "deck";
   walkPad = false;
   walkRail = false;
-  walkLevel = false;
   private get walkWidth() { return this.walkStyle === "rope" ? 0.9 : WALK_W; }
   /** height nudge applied to the next walkway node (for stairs and bridges) */
   walkLift = 0;
@@ -926,7 +925,6 @@ export class Tools {
       chainTemp: this.chainTemp,
       walkStyle: this.walkStyle,
       walkPad: this.walkPad,
-      walkLevel: this.walkLevel,
       walkLift: this.walkLift,
     }, splitEdge);
   }
@@ -939,7 +937,7 @@ export class Tools {
     const result = this.app.ops.startWalk(target);
     if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     this.chain = result.value.node; this.chainTemp = result.value.pending;
-    if (this.walkStyle === "path" && this.walkLevel) this.walkLift = 0;
+    if (this.walkStyle === "path") this.walkLift = 0;
     if (target.kind === "edge") this.app.recordChange(result.change);
   }
   private walkTo(p: { x: number; z: number }) {

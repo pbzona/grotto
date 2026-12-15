@@ -61,7 +61,6 @@ export interface WalkPlanOpts {
   chainTemp: WalkNode | null;
   walkStyle: WalkEdge["style"];
   walkPad: boolean;
-  walkLevel: boolean;
   walkLift: number;
 }
 
@@ -82,14 +81,12 @@ export function planWalkPoint(w: World, p: { x: number; z: number }, prev: WalkN
   const shop = opts.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
   if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
   if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
-  // Level runs start at the chosen cut depth. During the first drag, that offset
-  // is already on the start point, not a second rise to apply at the far end.
-  const level = opts.walkStyle === "path" && opts.walkLevel && prev;
-  const lift = level && !opts.chain ? 0 : opts.walkLift;
+  // On the first drag the starting point already consumed the height nudge.
+  const lift = opts.walkStyle === "path" && prev && !opts.chain ? 0 : opts.walkLift;
   const dock = opts.bypassSnap ? null : nearestWallDock(w, p, base => (prev?.y ?? base) + lift);
   if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0, snap: "door" };
   const { x, z } = p, pad = opts.walkPad ? 1.2 : 0;
-  if (opts.walkStyle === "path") return { kind: "new", x, z, y: (level ? level.y : defaultPathY(w, x, z)) + lift, pad };
+  if (opts.walkStyle === "path") return { kind: "new", x, z, y: defaultPathY(w, x, z, prev) + lift, pad };
   let y = defaultDeckY(w, x, z) + opts.walkLift;
   if (prev && Math.abs(opts.walkLift) < 1e-3 && prev.y > y && Math.hypot(prev.x - x, prev.z - z) < 8 && opts.walkStyle === "rope") y = prev.y;
   return { kind: "new", x, z, y: Math.max(y, Math.max(w.height(x, z), WATER_Y) + 0.2), pad };

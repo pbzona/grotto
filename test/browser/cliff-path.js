@@ -22,9 +22,10 @@
   camera.position.set(20, 24, 26); controls.target.set(20, 2, 22); controls.update(); camera.updateMatrixWorld();
   document.querySelector('#toolbar [aria-label=Walkways]').click();
   ok('Walkways opens the shared tool', tools.tool === 'walk' && ui.panel.querySelector('h2').textContent === 'Walkways');
-  press('Cliff path'); press('Level');
+  press('Cliff path');
+  ok('no grade mode to manage', !ui.panel.textContent.includes('Grade'));
   press('Rope rail');
-  ok('level cut and rails are armed together', tools.walkLevel && tools.walkRail && tools.walkStyle === 'path');
+  ok('cliff path and rails are armed together', tools.walkRail && tools.walkStyle === 'path');
   const start = aim(15, 20.5), end = aim(23, 20.5), hill = world.height(22, 20.5);
   const drag = () => { pointer('pointermove', start); pointer('pointerdown', start); pointer('pointermove', end); };
   drag();
@@ -41,7 +42,7 @@
   ok('undo restores rock as well as the walkway graph', !world.edges.size && world.height(22, 20.5) === hill);
   ui.redo(); app.update(0);
   ok('redo recuts the shelf', world.edges.get(edge.id)?.rail && world.height(22, 20.5) === cut);
-  press('Terrain'); click(aim(15, 24));
+  click(aim(15, 24));
   const water = aim(15, 28);
   pointer('pointermove', water);
   ok('open water previews as invalid', tools.ghostBad.visible && !tools.ghost.visible);
@@ -58,7 +59,7 @@
   click(aim(23, 20.5));
   const top = aim(27, 19);
   pointer('pointermove', top);
-  ok('terrain grade previews a climb', tools.ghost.visible && !tools.ghostBad.visible);
+  ok('turning inland automatically previews a climb', tools.ghost.visible && !tools.ghostBad.visible);
   click(top); tools.endChain(); app.update(0);
   const climb = [...world.edges.values()].find(e => e.style === 'path' && Math.abs(world.nodes.get(e.a).y - world.nodes.get(e.b).y) > 2);
   ok('clicking the shelf end builds a connected stair', climb && [climb.a, climb.b].includes(edge.b));

@@ -193,7 +193,7 @@ export class WorldOps {
     if (length < 0.6 || length > 14) return { ok: false, why: "Add a post nearer the end" };
     const e = this.world.edgesOf(fromId).find(e => !endId || e.a === endId || e.b === endId);
     const path = e?.style === "path";
-    const want = path ? defaultPathY(this.world, x, z) : defaultDeckY(this.world, x, z), most = MAX_STAIR * length;
+    const want = path ? defaultPathY(this.world, x, z, from) : defaultDeckY(this.world, x, z), most = MAX_STAIR * length;
     const y = dockY ?? (path ? want : Math.abs(want - from.y) < 0.6 ? from.y : from.y + Math.max(-most, Math.min(most, want - from.y)));
     if (y < -3 || y > 20) return { ok: false, why: "Invalid walkway height" };
     if (endId && path) return this.moveNode(endId, x, z, y);

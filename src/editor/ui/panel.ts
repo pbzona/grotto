@@ -294,10 +294,6 @@ export function renderPanel(host: PanelHost) {
     case "walk":
       title("Walkways");
       walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); host.refresh(); });
-      if (t.walkStyle === "path") seg(row("Grade"), [["terrain", "Terrain", "Start each point at ground height"], ["level", "Level", "Continue at the previous point’s height"]], t.walkLevel ? "level" : "terrain", v => {
-        t.walkLevel = v === "level"; if (t.chain) t.walkLift = 0;
-        t.updateGhost(); host.refresh();
-      });
       if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); host.refresh(); });
       stepper(row("Height"), `${t.walkLift >= 0 ? "+" : ""}${t.walkLift.toFixed(2)}`, () => t.nudgeLift(-1), () => t.nudgeLift(1));
       chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; t.updateGhost(); host.refresh(); });

@@ -32,10 +32,35 @@ export function ropeSag(L: number, ay: number, by: number) {
 }
 /** The steepest a staircase may climb (about 37°): rickety, but still something you'd walk up. */
 export const MAX_STAIR = 0.75;
-/** A path's y is the walking surface. Never snap to the trench it cut on the previous frame. */
-export const defaultPathY = (world: World, x: number, z: number) => world.uncutHeight(x, z) + 0.12;
-
 type PathPoint = Pick<WalkNode, "x" | "y" | "z"> & { pad?: number };
+
+/** Follow the destination unless the path runs along a bank. Sample uncut
+ * terrain so neither the last segment nor an extension preview biases the fit. */
+export function defaultPathY(world: World, x: number, z: number, from?: PathPoint | null) {
+  const ground = world.uncutHeight(x, z), target = ground + 0.12;
+  if (!from || ground <= WATER_Y) return target;
+  const dx = x - from.x, dz = z - from.z, run = Math.hypot(dx, dz);
+  if (run < 0.1) return target;
+  const rise = target - from.y;
+  if (Math.abs(rise) <= 0.12) return from.y;
+  // Descend to lower ground rather than projecting a shelf out into thin air.
+  if (rise < 0) return target;
+
+  // Compare the grade across the path with the climb along it. Average the
+  // last half so a lone terrace step doesn't steer the whole run, and turning
+  // inland from an existing cut can climb back onto the plateau.
+  const nx = -dz / run, nz = dx / run;
+  let cross = 0;
+  for (const t of [0.5, 0.75, 1]) {
+    const px = from.x + dx * t, pz = from.z + dz * t;
+    cross += world.uncutHeight(px + nx, pz + nz) - world.uncutHeight(px - nx, pz - nz);
+  }
+  const crossGrade = Math.abs(cross) / 6; // three samples, two units apart
+  // The depth of an existing shelf isn't a change in the hillside's grade.
+  const alongGrade = Math.abs(ground - world.uncutHeight(from.x, from.z)) / run;
+  return crossGrade > Math.max(0.3, 2 * alongGrade) ? from.y : target;
+}
+
 /** Shared by the ghost and model edits. Uphill ground may be cut away and the downhill
  * edge can be exposed if the uphill side is bedded into the cliff. */
 export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: number): string | null {

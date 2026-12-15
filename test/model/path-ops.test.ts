@@ -32,6 +32,28 @@ function site() {
   return { world, ops, edits, point, start, place };
 }
 
+test("path: follow a bank, continue the cut, then climb out or descend to lower ground", () => {
+  const { world, ops, point } = site();
+  world.heights.fill(9);
+  for (let z = 0; z < 21; z++) for (let x = 0; x < 35; x++) {
+    if (z < 19 || x >= 18) world.setLevel(x, z, 14);
+  }
+  const start = point(15, 20.5), lip = point(23, 20.5);
+  assert.ok(lip.y > start.y + 1);
+  const y = defaultPathY(world, lip.x, lip.z, start);
+  assert.equal(y, start.y);
+  const a = ops.addNode(start.x, start.z, start.y), b = ops.addNode(lip.x, lip.z, y);
+  ops.addEdge(a, b, "path", 1.4); world.rebuildCarving();
+  assert.equal(defaultPathY(world, 25, 20.5, b), y, "a short continuation stays level");
+  const end = accepted(ops.previewExtension(b.id, 27, 20.5)).value;
+  assert.equal(end.y, y);
+  world.rebuildCarving();
+  const top = point(27, 19);
+  assert.equal(accepted(ops.previewExtension(b.id, top.x, top.z, end.id)).value.y, top.y);
+  assert.equal(defaultPathY(world, 27, 25, top), point(27, 25).y);
+  assert.equal(defaultPathY(world, 27, 19, point(27, 25)), top.y);
+});
+
 function ridge() {
   const fixture = site();
   for (let x = 13; x < 17; x++) for (let z = 8; z < 16; z++) fixture.world.setLevel(x, z, 11);
