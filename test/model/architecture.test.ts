@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { N, World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../../src/model/world.ts";
+import { N, World, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../../src/model/world.ts";
+import { carveCove } from "../../src/model/coves.ts";
 import { WorldOps, type RemoveTarget } from "../../src/model/world-ops.ts";
 import { route } from "../../src/model/villagers.ts";
 import { Edits } from "../../src/model/edits.ts";

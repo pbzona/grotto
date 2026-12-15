@@ -1,6 +1,8 @@
 import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem, walkProfile } from "./walk-profile.ts";
-import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, houseRoofReach, grottoTieAt, shopDoorAt, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
+import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
+import { grottoTieAt } from "./grotto.ts";
+import { isGreenery, isLandmark, isShop, houseRoofReach, shopDoorAt } from "./shop-rules.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { boardingRoutes, clearApproach, hullAccess, hullPlan, tavernTie } from "./hull-access.ts";

@@ -19,7 +19,7 @@
   // Inspect rock vertices in local space: relief above the mouth, no shelf across the dock.
   const { MeshBuilder, M } = await import('/src/geometry/mesh.ts');
   const { buildGrotto } = await import('/src/geometry/landmarks.ts');
-  const { ARM_Z0, GROTTO_DECK } = await import('/src/model/world.ts');
+  const { ARM_Z0, GROTTO_DECK } = await import('/src/model/grotto.ts');
   for (const [size, arch, seed] of [[0, 'wide', .17], [1, 'round', .34], [2, 'tall', .85]]) {
     const mesh = new MeshBuilder(); mesh.xf = q => q;
     buildGrotto(mesh, w, { ...gr, seed, opts: { size, arch, dock: 'both' } }, []);
@@ -91,7 +91,8 @@
   ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
   {
     // The hull's baked water reflection must elongate along its bow-to-stern (length) axis.
-    const { hullDims, N } = await import('/src/model/world.ts');
+    const { N } = await import('/src/model/world.ts');
+    const { hullDims } = await import('/src/model/shop-rules.ts');
     const { len, wid } = hullDims(hull), px = a.d.terrain.waterTex.reflectionData;
     const size = Math.sqrt(px.length / 4), res = size / N, c = Math.cos(hull.rot), s = Math.sin(hull.rot);
     let maxX = 0, maxZ = 0, count = 0;

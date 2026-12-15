@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, N, DECK_Y, grottoTies } from "../../src/model/world.ts";
+import { World, N, DECK_Y } from "../../src/model/world.ts";
+import { grottoTies } from "../../src/model/grotto.ts";
 import { navGrid, isFree } from "../../src/model/voyages.ts";
 import { planRun, runAt, CRATES } from "../../src/model/smuggling.ts";
 

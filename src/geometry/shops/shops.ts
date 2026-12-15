@@ -1,7 +1,8 @@
 import { bathhouse } from "./bathhouse.ts";
 import { storehouse } from "./storehouse.ts";
 import { netYard } from "./net-yard.ts";
-import { type Prop, type World, SHOP_DIMS, BOATYARD_SLIP, WATER_Y, shopBase, type ShopType } from "../../model/world.ts";
+import { type Prop, type World, WATER_Y, type ShopType } from "../../model/world.ts";
+import { SHOP_DIMS, BOATYARD_SLIP, shopBase } from "../../model/shop-rules.ts";
 import { MeshBuilder, M, hexRGB, hsh, rng, type Light } from "../mesh.ts";
 
 const color = (m: MeshBuilder, hex: string, pattern: number) => m.paint(hexRGB(hex), pattern);

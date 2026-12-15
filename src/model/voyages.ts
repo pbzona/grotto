@@ -4,7 +4,9 @@
 // the dial slides them along their routes. Routes run on a half-unit water grid that keeps each hull
 // clear of land, shallows, houses, posts, landmarks and moored boats. Rowboats may slip under
 // walkways with real headroom; sloops never go under a deck. Placed boats are plain props and stay put.
-import { World, N, WATER_Y, isLandmark, landmarkSamples, quaySamples, grottoDims, type Prop, type WalkNode } from "./world.ts";
+import { World, N, WATER_Y, type Prop, type WalkNode } from "./world.ts";
+import { quaySamples, grottoDims } from "./grotto.ts";
+import { isLandmark, landmarkSamples } from "./shop-rules.ts";
 
 const RES = 2;                 // grid cells per unit
 const G = N * RES;

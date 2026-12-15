@@ -1,7 +1,8 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { passages } from "../model/passages.ts";
-import { nearWalls, World, carveCove, COVES, type CoveKind } from "../model/world.ts";
+import { nearWalls, World } from "../model/world.ts";
+import { carveCove, COVES, type CoveKind } from "../model/coves.ts";
 import { Terrain } from "../scene/terrain.ts";
 import type { Materials } from "../scene/materials.ts";
 import { LightMap } from "../scene/lighting.ts";

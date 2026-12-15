@@ -1,5 +1,7 @@
 import { crosses } from "./passages.ts";
-import { BENCH_REACH, FLOOR_H, PLINTH, WATER_Y, houseLocal, housePoint, houseRoofReach, isLandmark, landmarkSamples, shopDoorAt, grottoTieAt, type House, type Volume, type WalkEdge, type WalkNode, type World } from "./world.ts";
+import { BENCH_REACH, FLOOR_H, PLINTH, WATER_Y, houseLocal, housePoint, type House, type Volume, type WalkEdge, type WalkNode, type World } from "./world.ts";
+import { grottoTieAt } from "./grotto.ts";
+import { houseRoofReach, isLandmark, landmarkSamples, shopDoorAt } from "./shop-rules.ts";
 import { DOOR_REACH, MAX_SITE_DROP, doorOf, houseLayout, nearWalls, nodeWall, sideLine, siteDrop, walledFloors } from "./house-model.ts";
 import { pathProblem } from "./walkway-rules.ts";
 

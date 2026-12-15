@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, DECK_Y, N, carveCove } from "../../src/model/world.ts";
+import { World, DECK_Y, N } from "../../src/model/world.ts";
+import { carveCove } from "../../src/model/coves.ts";
 import { WorldOps } from "../../src/model/world-ops.ts";
 import { seedStarter, seedCove } from "../../src/model/seed.ts";
 import { planSloop, sloopAt } from "../../src/model/voyages.ts";

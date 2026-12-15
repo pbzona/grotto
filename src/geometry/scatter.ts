@@ -1,4 +1,5 @@
-import { FLOOR_H, WATER_Y, N, fbm, isLandmark, landmarkSamples, type World } from "../model/world.ts";
+import { FLOOR_H, WATER_Y, N, fbm, type World } from "../model/world.ts";
+import { isLandmark, landmarkSamples } from "../model/shop-rules.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, lerp3, type V3, type Light, type Anchor, type Face } from "./mesh.ts";
 import { propRadius } from "../model/prop-rules.ts";
 

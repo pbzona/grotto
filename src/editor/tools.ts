@@ -1,7 +1,9 @@
 import { hullAccess, tavernAt } from "../model/hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
-import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, isGreenery, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt, housePoint, houseLocal, houseVector } from "../model/world.ts";
+import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, propOpt, housePoint, houseLocal, houseVector } from "../model/world.ts";
+import { grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS } from "../model/grotto.ts";
+import { isLandmark, isShop, isGreenery, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims } from "../model/shop-rules.ts";
 import { MeshBuilder, type V3 } from "../geometry/mesh.ts";
 import { buildHouse, type HouseBuild } from "../geometry/houses.ts";
 import { nearestWallDock, planHouseSnap } from "../model/house-snap.ts";

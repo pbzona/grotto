@@ -6,7 +6,10 @@ import { PALETTES } from "../model/house-model.ts";
 import { PROP_INFO, ROCK_SIZES } from "../model/prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../geometry/shops/shops.ts";
 import { formatHour } from "../scene/lighting.ts";
-import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, isShop, isGreenery, propOpt, HULL_OPTS, GROTTO_OPTS } from "../model/world.ts";
+import { type WalkStyle, type PropType, type Prop, propOpt } from "../model/world.ts";
+import { GROTTO_OPTS } from "../model/grotto.ts";
+import { isShop, isGreenery, HULL_OPTS } from "../model/shop-rules.ts";
+import { type CoveKind, COVES } from "../model/coves.ts";
 import { CROWDS, CROWD_KEY } from "../model/villagers.ts";
 
 // Hand-inked chart glyphs: slightly uneven strokes, drawn to sit on paper.

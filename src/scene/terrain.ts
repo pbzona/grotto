@@ -1,5 +1,7 @@
 import * as THREE from "three/webgpu";
-import { housePoint, N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, isShop, SHOP_DIMS, type World, type GrottoDims } from "../model/world.ts";
+import { housePoint, N, WATER_Y, fbm, BASE_Y, levelY, type World } from "../model/world.ts";
+import { grottoDims, grottoDome, type GrottoDims } from "../model/grotto.ts";
+import { hullDims, isShop, SHOP_DIMS } from "../model/shop-rules.ts";
 import { PALETTES } from "../model/house-model.ts";
 
 export const RES = 4;              // mesh subdivisions per cell

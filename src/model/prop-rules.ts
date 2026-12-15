@@ -1,6 +1,7 @@
 // Pure placement rules for free props and boats, shared by ghost previews and WorldOps moves.
 // Kept free of Three.js and DOM imports so model tests and WorldOps can use it directly.
-import { isGreenery, isLandmark, landmarkSamples, WATER_Y, N, type World, type Prop } from "./world.ts";
+import { WATER_Y, N, type World, type Prop } from "./world.ts";
+import { isGreenery, isLandmark, landmarkSamples } from "./shop-rules.ts";
 import { rng } from "./random.ts";
 import { deckAt, landingRadius } from "./walk-profile.ts";
 

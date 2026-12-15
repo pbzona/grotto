@@ -194,7 +194,8 @@
   }
   {
     // grotto: walkways tie on to the dock, and the cliff over the vault is drawn uncarved
-    const { grottoTies, grottoDims, DECK_Y } = await import('/src/model/world.ts');
+    const { DECK_Y } = await import('/src/model/world.ts');
+    const { grottoTies, grottoDims } = await import('/src/model/grotto.ts');
     const p = [...w.props.values()].find(p => p.type === 'grotto');
     const c = Math.cos(p.rot), s = Math.sin(p.rot), W = (lx, lz) => [p.x + lx * c - lz * s, p.z + lx * s + lz * c];
     const tie = grottoTies(p)[0], V = g.camera.position.constructor;

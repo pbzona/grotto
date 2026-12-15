@@ -1,5 +1,7 @@
 import { hullAccess } from "../model/hull-access.ts";
-import { WATER_Y, N, propOpt, HULL_OPTS, GROTTO_OPTS, GROTTO_SINK, GROTTO_DECK, ARM_Z0, ARM_Z1, grottoQuays, grottoProfile, grottoWall, grottoDims, fbm, type World, type Prop } from "../model/world.ts";
+import { WATER_Y, N, propOpt, fbm, type World, type Prop } from "../model/world.ts";
+import { GROTTO_OPTS, GROTTO_SINK, GROTTO_DECK, ARM_Z0, ARM_Z1, grottoQuays, grottoProfile, grottoWall, grottoDims } from "../model/grotto.ts";
+import { HULL_OPTS } from "../model/shop-rules.ts";
 import { MeshBuilder, M, barrel, hexRGB, rng, lerp3, add, type V3, type Light } from "./mesh.ts";
 import { PALETTES } from "../model/house-model.ts";
 import { hull, hullDeck, hullFloor } from "./boats.ts";

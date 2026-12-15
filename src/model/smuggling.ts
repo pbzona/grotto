@@ -8,7 +8,8 @@
 //   lookout, no landing (or no way in from the sea): its lantern gutters and goes out at dusk
 //   landing, no walkway from it to a house:           the boat comes in, waits, leaves still loaded
 //   landing, no lookout:                               nobody comes
-import { World, WATER_Y, DECK_Y, grottoDims, grottoDocks, grottoTieAt, type Prop } from "./world.ts";
+import { World, WATER_Y, DECK_Y, type Prop } from "./world.ts";
+import { grottoDims, grottoDocks, grottoTieAt } from "./grotto.ts";
 import { seaRoute } from "./voyages.ts";
 import { route, edgeBetween, walkGraph, walkingHeight, type Home, type Paths } from "./villagers.ts";
 

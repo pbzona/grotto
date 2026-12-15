@@ -1,5 +1,8 @@
 import type { WorldOps } from "./world-ops.ts";
-import { housePoint, N, DECK_Y, WATER_Y, carveCove, SHOP_DIMS, STEP, levelY, newVolume, uid, isLandmark, landmarkSamples, grottoDims, grottoDocks, grottoTies, grottoTieAt, World, type Prop, type RoofType, type PropType, type WalkNode } from "./world.ts";
+import { housePoint, N, DECK_Y, WATER_Y, STEP, levelY, newVolume, uid, World, type Prop, type RoofType, type PropType, type WalkNode } from "./world.ts";
+import { grottoDims, grottoDocks, grottoTies, grottoTieAt } from "./grotto.ts";
+import { SHOP_DIMS, isLandmark, landmarkSamples } from "./shop-rules.ts";
+import { carveCove } from "./coves.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "./house-model.ts";
 import { fitLandmark, grottoSites, landmarkClash } from "./placement.ts";
 import { planSloop, seaRoute } from "./voyages.ts";

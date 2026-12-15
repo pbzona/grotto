@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, grottoTies, type Prop, type ShopType } from "../../src/model/world.ts";
+import { World, newVolume, DECK_Y, type Prop, type ShopType } from "../../src/model/world.ts";
+import { grottoTies } from "../../src/model/grotto.ts";
+import { SHOP_DIMS, BOATYARD_SLIP, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase } from "../../src/model/shop-rules.ts";
+import { carveCove } from "../../src/model/coves.ts";
 import { villagerVisits } from "../../src/model/villagers.ts";
 import { seedStarter } from "../../src/model/seed.ts";
 import { makeHouse } from "../../src/model/house-model.ts";

@@ -14,7 +14,8 @@
   ok('crowd is Quiet after reload', a.settings.crowd === 0 && btn('Townsfolk:').textContent === 'Townsfolk: Quiet' && localStorage.getItem('grotto.crowd') === '0');
 
   const before = prefs();
-  const { World, carveCove } = await import('/src/model/world.ts');
+  const { World } = await import('/src/model/world.ts');
+  const { carveCove } = await import('/src/model/coves.ts');
   const { seedCove } = await import('/src/model/seed.ts');
   const { WorldOps } = await import('/src/model/world-ops.ts');
   const other = new World(); carveCove(other, 'fjord', 7); seedCove(new WorldOps(other), 7);

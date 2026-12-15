@@ -1,5 +1,6 @@
 import { wingCrossing } from "./passages.ts";
-import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode, type WalkStyle } from "./world.ts";
+import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, type World, type WalkNode, type WalkStyle } from "./world.ts";
+import { isLandmark, isShop, shopEntrance, landmarkSamples } from "./shop-rules.ts";
 
 export { WALK_W } from "./world.ts";
 export const defaultDeckY = (world: World, x: number, z: number) => {

@@ -4,7 +4,8 @@ import { Edits } from "../../src/model/edits.ts";
 import { walkGraph, walkingHeight } from "../../src/model/villagers.ts";
 import { walkProfile } from "../../src/model/walk-profile.ts";
 import { defaultDeckY } from "../../src/model/walkway-rules.ts";
-import { World, N, carveCove } from "../../src/model/world.ts";
+import { World, N } from "../../src/model/world.ts";
+import { carveCove } from "../../src/model/coves.ts";
 import { WorldOps } from "../../src/model/world-ops.ts";
 
 function ravine(right: number) {

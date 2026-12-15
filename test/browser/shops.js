@@ -3,7 +3,8 @@
   const ok = (name, yes, note = '') => R.push(`${yes ? 'PASS' : 'FAIL'} ${name} ${note}`);
   const { buildShop, marketVendor } = await import('/src/geometry/shops/shops.ts');
   const { MeshBuilder } = await import('/src/geometry/mesh.ts');
-  const { N, shopBase } = await import('/src/model/world.ts');
+  const { N } = await import('/src/model/world.ts');
+  const { shopBase } = await import('/src/model/shop-rules.ts');
   const facesAt = (m, axis, plane, u, v) => {
     const side = [0, 1, 2].filter(k => k !== axis), total = [];
     for (let i = 0; i < m.idx.length; i += 3) {

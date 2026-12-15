@@ -1,4 +1,5 @@
-import { FLOOR_H, WATER_Y, isGreenery, isShop, shopBase, type World, type Prop } from "../model/world.ts";
+import { FLOOR_H, WATER_Y, type World, type Prop } from "../model/world.ts";
+import { isGreenery, isShop, shopBase } from "../model/shop-rules.ts";
 import { MeshBuilder, M, barrel, hexRGB, rng, add, scl, type V3, type Light } from "./mesh.ts";
 import { houseLayout, sideLine } from "../model/house-model.ts";
 import { lanternPost } from "./walks.ts";

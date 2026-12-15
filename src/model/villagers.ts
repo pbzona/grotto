@@ -1,5 +1,7 @@
 import { hullAccess } from "./hull-access.ts";
-import { DECK_Y, grottoTieAt, grottoDockWalk, isShop, shopEntrance, shopBase, type World, type WalkNode, type WalkEdge } from "./world.ts";
+import { DECK_Y, type World, type WalkNode, type WalkEdge } from "./world.ts";
+import { grottoTieAt, grottoDockWalk } from "./grotto.ts";
+import { isShop, shopEntrance, shopBase } from "./shop-rules.ts";
 import { isStairs, ropeSag } from "./walkway-rules.ts";
 
 /** The builder knows where landings end. Keep its geometry out of the simulation. */

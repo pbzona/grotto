@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { attribute, length, smoothstep, uv } from "three/tsl";
-import { WATER_Y, shopBase, type World } from "../model/world.ts";
+import { WATER_Y, type World } from "../model/world.ts";
+import { shopBase } from "../model/shop-rules.ts";
 import type { V3 } from "../geometry/mesh.ts";
 import { propBase } from "../model/prop-rules.ts";
 import { hsh } from "../model/random.ts";

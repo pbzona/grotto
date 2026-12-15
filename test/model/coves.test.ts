@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, N, COVES, carveCove, isShop, type CoveKind, type ShopType } from "../../src/model/world.ts";
+import { World, N, type ShopType } from "../../src/model/world.ts";
+import { isShop } from "../../src/model/shop-rules.ts";
+import { COVES, carveCove, type CoveKind } from "../../src/model/coves.ts";
 import { seedCove, seedStarter } from "../../src/model/seed.ts";
 import { WorldOps } from "../../src/model/world-ops.ts";
 import { villagerHomes } from "../../src/model/house-model.ts";

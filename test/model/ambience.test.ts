@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove } from "../../src/model/world.ts";
+import { World } from "../../src/model/world.ts";
+import { carveCove } from "../../src/model/coves.ts";
 import { ambienceMix, type Mix } from "../../src/model/ambience.ts";
 
 const cove = () => { const w = new World(); carveCove(w); return w; };

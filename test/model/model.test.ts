@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, N, grottoCells, type Prop } from "../../src/model/world.ts";
+import { World, N, type Prop } from "../../src/model/world.ts";
+import { grottoCells } from "../../src/model/grotto.ts";
 import { Edits } from "../../src/model/edits.ts";
 
 test("valid saves round-trip without sharing record objects", () => {

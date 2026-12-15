@@ -1,4 +1,6 @@
-import { landingAngle, WATER_Y, N, grottoTieAt, shopDoorAt, type World, type WalkEdge, type WalkNode } from "../model/world.ts";
+import { landingAngle, WATER_Y, N, type World, type WalkEdge, type WalkNode } from "../model/world.ts";
+import { grottoTieAt } from "../model/grotto.ts";
+import { shopDoorAt } from "../model/shop-rules.ts";
 import { tavernTie } from "../model/hull-access.ts";
 import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3, type Light } from "./mesh.ts";
 import { doorOf } from "../model/house-model.ts";

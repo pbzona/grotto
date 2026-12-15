@@ -1,4 +1,5 @@
-import { hullDims, propOpt, HULL_OPTS, WATER_Y, DECK_Y, N, type Prop, type World } from "./world.ts";
+import { propOpt, WATER_Y, DECK_Y, N, type Prop, type World } from "./world.ts";
+import { hullDims, HULL_OPTS } from "./shop-rules.ts";
 import { rng } from "./random.ts";
 import type { WalkTarget } from "./world-ops.ts";
 import { defaultDeckY } from "./walkway-rules.ts";

@@ -1,4 +1,5 @@
-import { World, carveCove, N } from "../../src/model/world";
+import { World, N } from "../../src/model/world";
+import { carveCove } from "../../src/model/coves";
 const w = new World(); carveCove(w);
 const ch = (l:number)=> l<=1?'~':l<=3?'-':l<=5?'.':l===6?'s':l<=9?String(l):l<=14?'m':'#';
 let s='    '; for(let i=0;i<N;i++) s+= (i%10).toString(); console.log(s);

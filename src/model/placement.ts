@@ -1,5 +1,7 @@
 import { hullAccess } from "./hull-access.ts";
-import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopBase, bakeryDock, bathTerrace, type World, type Prop, type PropType } from "./world.ts";
+import { WATER_Y, N, type World, type Prop, type PropType } from "./world.ts";
+import { grottoDims, quaySamples, grottoTies } from "./grotto.ts";
+import { hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopBase, bakeryDock, bathTerrace } from "./shop-rules.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));

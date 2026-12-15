@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { grottoDims, grottoCeiling, grottoWall, GROTTO_DECK, GROTTO_OPTS } from "../../src/model/world.ts";
+import { grottoDims, grottoCeiling, grottoWall, GROTTO_DECK, GROTTO_OPTS } from "../../src/model/grotto.ts";
 
 // a villager stands about 1.0 tall; a rowboat with a rower sits 1.1 over the water; a sloop's mast tops out near 4.5
 for (const size of GROTTO_OPTS.size) for (const arch of GROTTO_OPTS.arch) test(`grotto ${size}/${arch} fits its boat and a standing person`, () => {

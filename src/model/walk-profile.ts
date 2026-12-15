@@ -1,5 +1,6 @@
 import { tavernTie } from "./hull-access.ts";
-import { landingAngle, squareDock, grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { landingAngle, squareDock, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { grottoTieAt } from "./grotto.ts";
 import { doorOf, houseLayout } from "./house-model.ts";
 import { WALK_W, needsSteps, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
 

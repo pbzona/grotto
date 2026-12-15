@@ -2,7 +2,7 @@
   const g = window.__grotto, a = g.app, w = g.world, results = [];
   const { villagerHomes } = await import('/src/model/house-model.ts');
   const { villagerVisits } = await import('/src/model/villagers.ts');
-  const { isShop } = await import('/src/model/world.ts');
+  const { isShop } = await import('/src/model/shop-rules.ts');
   const ok = (name, condition) => { if (!condition) throw new Error(name); results.push('PASS ' + name); };
   const btn = label => [...document.querySelectorAll('#menu .btn')].find(b => b.textContent.startsWith(label));
   const heights = () => Array.from(w.heights).join(',');
