@@ -54,13 +54,34 @@ export function seedStarter(app: WorldOps) {
     H("h", 0.905, [newVolume(3, 19.5, 5, 21.5, 3, "hip", ), ], 7).volumes[0].kind = "lookout";
     // --- east: lookout tower on the headland ---
     H("h", 0.955, [newVolume(41, 36, 43, 38, 3, "hip")], 0).volumes[0].kind = "lookout";
+    // The grotto walk joins the foot of the east stairs. Keep the upper lane short
+    // so there are still open plots at both ends of the terrace.
+    const top = app.addNode(42.5, 26), bend = app.addNode(42.5, 22), end = app.addNode(47.5, 22);
+    app.addEdge(top, bend); app.addEdge(bend, end);
+    const terrace = H("h", 0.346, [newVolume(41, 17.5, 44, 20, 2, "gable"), newVolume(44, 18, 45, 20, 1, "flat")], 3);
+    const cottage = H("h", 0.823, [newVolume(46, 17.5, 49, 20, 1, "hip")], 1, { awning: true });
+    const townhouse = H("h", 0.491, [newVolume(46, 24, 49, 27, 2, "flat")], 5);
+    app.addEdge(bend, app.addNode(bend.x, 20.5, houseLayout(w, terrace).base));
+    app.addEdge(end, app.addNode(end.x, 20.5, houseLayout(w, cottage).base));
+    app.addEdge(end, app.addNode(end.x, 23.5, houseLayout(w, townhouse).base));
+    for (let x = 41; x <= 50; x++) app.paintDisc("cobble", x, 22, 1.3);
+    app.addProp("lantern", 41.6, 22.8, 0, 0.65);
+    app.addProp("palm", 44.7, 24.8, 2, 0.52);
+    app.addProp("bougainvillea", 49.2, 20, 0, 0.23);
     // --- props ---
     // landmarks are sited by the same solver the tools use
     for (const [type, x, z, seed, opts] of [["hull", 31.2, 17.4, 0.42, { cabin: "stern", annex: "deck", masts: 1 }], ["grotto", 41.5, 40.5, 0.3, { dock: "left" }], ["lighthouse", 2.8, 44.5, 0.2, {}]] as const) {
       const f = fitLandmark(w, type, x, z, seed, { ...opts }, false);
       const p = app.addProp(type, f.ok ? f.x : x, f.ok ? f.z : z, f.ok ? f.rot : 0, seed);
       p.opts = { ...opts };
-      if (type === "grotto") { app.carveGrotto(p); linkGrotto(app, p); }
+      if (type === "grotto") {
+        app.carveGrotto(p);
+        const { x } = grottoTies(p)[0];
+        const shore = app.addNode(x, pierEast.z, 1.65), foot = app.addNode(x, top.z, 2.6);
+        app.addEdge(pierEast, shore); app.addEdge(shore, foot);
+        app.addEdge(foot, top, "deck", 1.1, true);
+        linkGrotto(app, p);
+      }
     }
     // rowboats tied up alongside the pier (the village sloop berths at the head by itself)
     app.addProp("rowboat", 26.1, 26.3, 0.05, 0.17);

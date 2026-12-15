@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { N, World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
 import { WorldOps, type RemoveTarget } from "../src/world-ops.ts";
+import { route } from "../src/villagers.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
 import { villagerHomes, houseLayout, makeHouse, roofTop, terraceLayout } from "../src/house-model.ts";
@@ -218,8 +219,11 @@ test("extending a post inherits style and settles as an undoable edit", () => {
 
 test("generation runs in Node against world rules, without App or a renderer", () => {
   const starter = blank(); seedStarter(starter.ops);
-  assert.ok(starter.world.houses.size >= 5);
-  assert.ok(villagerHomes(starter.world).length >= 5);
+  const homes = villagerHomes(starter.world);
+  const pier = [...starter.world.nodes.values()].find(n => n.pad >= 1.5)!;
+  const connected = homes.filter(h => route(starter.world, h.node, pier.id));
+  assert.ok(connected.length >= 8);
+  assert.ok(connected.filter(h => starter.world.nodes.get(h.node)!.x > 40).length >= 3);
   for (const h of starter.world.houses.values()) assert.ok(Number.isFinite(houseLayout(starter.world, h).base));
   const make = () => { const w = new World(); carveCove(w, "fjord", 0.42); seedCove(new WorldOps(w), 0.42); return w; };
   const a = make(), b = make();
@@ -358,7 +362,6 @@ test("removalOf names exactly what each removal takes, without changing the worl
   assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 1 })!.house, { id: "h", vi: null });
   for (const target of [{ kind: "house", id: "x", vi: 0 }, { kind: "node", id: "x" }, { kind: "edge", id: "x" }, { kind: "prop", id: "x" }] as RemoveTarget[]) assert.equal(ops.removalOf(target), null);
 });
-
 
 test("the expanded corner supports houses, terrain and paint through save and reload", () => {
   const { world, ops } = blank();

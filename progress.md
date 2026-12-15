@@ -14,3 +14,5 @@ Wall highlights now sit behind trim. Walkways preview settled graph geometry and
 Final verification: pnpm run check (128 tests, typecheck and build) and pnpm run test:browser passed. Inspected desktop and narrow controls, a railed stone shelf with stairs, a snapped cliff house, and rejected versus accepted turns.
 
 Expanded the grid to 54×54, retaining the hand-built harbour and shaping a buildable eastern terrace. First check passed (129 tests); inspected the WebGL starter view.
+
+Added three homes on the east lane with a railed stair to the grotto walk. Eight homes have routes to the pier. Inspected the harbour and lane in WebGL. pnpm run check passed (129 tests and build); pnpm run test:browser passed WebGL and WebGPU. Synthetic events logged pointer-capture errors; a real mouse paint at (51.5, 24.5), undo and redo passed without browser errors. No map work outstanding.
