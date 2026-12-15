@@ -102,6 +102,25 @@ test("terrain strokes report changes and edit the base beneath a grotto", () => 
   assert.equal(world.level(i, j), 9);
 });
 
+test("terrain smoothing reads one pre-stroke snapshot and stays symmetric", () => {
+  const w = new World(); w.heights.fill(6);
+  for (let j = 10; j <= 30; j++) w.setLevel(20, j, 16);
+  const ops = new WorldOps(w);
+  assert.deepEqual(ops.terrainStroke("smooth", 20.5, 20.5, 3), { terrain: true });
+  assert.equal(w.baseLevel(19, 20), w.baseLevel(21, 20));
+  assert.equal(w.baseLevel(18, 20), w.baseLevel(22, 20));
+  assert.equal(w.baseLevel(19, 18), w.baseLevel(21, 22));
+  assert.equal(w.baseLevel(19, 22), w.baseLevel(21, 18));
+
+  const w2 = new World(); w2.heights.fill(6);
+  for (let i = 10; i <= 30; i++) w2.setLevel(i, 20, 16);
+  new WorldOps(w2).terrainStroke("smooth", 20.5, 20.5, 3);
+  assert.equal(w2.baseLevel(20, 19), w2.baseLevel(20, 21));
+  assert.equal(w2.baseLevel(18, 19), w2.baseLevel(18, 21));
+  assert.equal(w2.baseLevel(22, 19), w2.baseLevel(22, 21));
+  assert.equal(w2.baseLevel(20, 20), w.baseLevel(20, 20));
+});
+
 test("walkway settling clears the terrain and preserves a climbable grade", () => {
   const { world, ops } = blank();
   world.heights.fill(2);

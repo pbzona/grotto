@@ -480,20 +480,23 @@ export class WorldOps {
       if (i >= 0 && j >= 0 && i < N && j < N && Math.hypot(i + 0.5 - x, j + 0.5 - z) <= r) cells.push([i, j]);
     }
     const orig = cells.map(([i, j]) => this.world.baseLevel(i, j));
-    let changed = false;
-    cells.forEach(([i, j], k) => {
+    const next = cells.map(([i, j], k) => {
       const l = orig[k];
-      let next = l;
-      if (op === "raise") next = l + 1;
-      else if (op === "lower") next = l - 1;
-      else if (op === "flatten") next = l + Math.sign((flat ?? l) - l);
+      let value = l;
+      if (op === "raise") value = l + 1;
+      else if (op === "lower") value = l - 1;
+      else if (op === "flatten") value = l + Math.sign((flat ?? l) - l);
       else {
+        // Read every neighbour from the pre-stroke world: writing as we went smeared the result.
         let sum = 0;
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) sum += this.world.baseLevel(i + di, j + dj);
-        next = Math.round(sum / 9);
+        value = Math.round(sum / 9);
       }
-      next = Math.max(0, Math.min(MAX_LEVEL, next));
-      if (next !== l) { this.world.setLevel(i, j, next); changed = true; }
+      return Math.max(0, Math.min(MAX_LEVEL, value));
+    });
+    let changed = false;
+    cells.forEach(([i, j], k) => {
+      if (next[k] !== orig[k]) { this.world.setLevel(i, j, next[k]); changed = true; }
     });
     return changed ? { terrain: true } : null;
   }
