@@ -1,3 +1,4 @@
+import { passageProblem } from "./passages.ts";
 import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
 import { houseLayout, nearWalls, nodeWall, sideLine, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 
@@ -57,9 +58,11 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
       if (h.volumes.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) continue;
       const floors = kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : Math.min(MAX_FLOORS, main.floors + 1);
       const v = newVolume(r.x0, r.z0, r.x1, r.z1, floors, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
+      v.wing = true;
       if (siteDrop(world, { ...h, volumes: [...h.volumes, v] }) > Math.max(MAX_SITE_DROP, siteDrop(world, h)) + 1e-6) continue;
       if (kind === "shed") v.ridgeX = !alongX;
       if (kind === "tower" || kind === "lookout") v.kind = kind;
+      if (passageProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;
       return v;
     }
   }
@@ -95,10 +98,10 @@ export function liftVolumes(orig: House, vi: number, alongX: boolean, a: number,
 export interface DoorEnd { id: string; vi: number; side: number; t: number; d: number; floor: number }
 
 export function doorEnds(world: World, h: House): DoorEnd[] {
-  const base = houseLayout(world, h).base, out: DoorEnd[] = [];
+  const layout = houseLayout(world, h), out: DoorEnd[] = [];
   for (const n of world.nodes.values()) {
     if (!world.edgesOf(n.id).length || !nearWalls(h, n.x, n.z)) continue;
-    const hit = nodeWall(h, n, base);
+    const hit = nodeWall(h, n, layout.base, layout.passages);
     if (hit) out.push({ id: n.id, vi: hit.vi, side: hit.side, t: hit.t, d: hit.d, floor: hit.floor });
   }
   return out;

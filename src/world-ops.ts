@@ -1,3 +1,4 @@
+import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem, walkProfile } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, houseRoofReach, grottoTieAt, shopDoorAt, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
@@ -93,13 +94,39 @@ export class WorldOps {
     return this.addNode(x, z, y, pad);
   }
 
+  /** Settling can insert posts or change neighbours. Keep the original records
+   * until the entire graph clears the wings, including any new path cut. */
+  private beforeWalk() {
+    const before: World = Object.create(this.world);
+    before.nodes = new Map(this.world.nodes);
+    before.edges = new Map(this.world.edges);
+    return before;
+  }
+
+  private restoreWalk({ nodes, edges }: World) {
+    this.world.nodes.clear(); this.world.edges.clear();
+    for (const [id, n] of nodes) this.world.nodes.set(id, n);
+    for (const [id, e] of edges) this.world.edges.set(id, e);
+  }
+
+  private rollbackBlockedWalk(before: World | null, carves = false) {
+    if (!before || ![...this.world.houses.values()].some(h => h.volumes.some(v => isWing(h, v)))) return null;
+    const why = passageChangeProblem(before, carves ? this.previewWorld() : this.world);
+    if (why) this.restoreWalk(before);
+    return why;
+  }
+
   /** The first click may only name a pending post; it is inserted when a segment is committed. */
   startWalk(target: WalkTarget): EditResult<{ node: WalkNode; pending: WalkNode | null }> {
+    const before = target.kind === "edge" ? this.beforeWalk() : null;
     const n = this.walkTarget(target);
     if (!n) return { ok: false, why: "No walkway here" };
     const pending = target.kind === "new" && !this.world.edgesOf(n.id).length ? n : null;
     if (pending) this.world.nodes.delete(n.id);
-    return { ok: true, value: { node: n, pending }, change: this.structureChange(target.kind === "edge" && this.onPath(n.id)) };
+    const path = target.kind === "edge" && this.onPath(n.id);
+    const why = this.rollbackBlockedWalk(before, path);
+    if (why) return { ok: false, why };
+    return { ok: true, value: { node: n, pending }, change: this.structureChange(path) };
   }
 
   /** Keep derived terrain and graph changes in the preview. Existing records are immutable
@@ -132,14 +159,12 @@ export class WorldOps {
     const from = this.world.nodes.get(fromId) ?? (pending?.id === fromId ? pending : null);
     if (!from || !["deck", "rope", "path"].includes(style) || typeof rail !== "boolean" || !Number.isFinite(width) || width < 0.1 || width > 5) return { ok: false, why: "Invalid walkway" };
     // Graph operations replace records; shallow snapshots also restore their identities on rejection.
-    const nodesBefore = new Map(this.world.nodes), edgesBefore = new Map(this.world.edges);
+    const previous = this.beforeWalk();
     const clear = this.clearLandmarks();
     if (pending && !this.world.nodes.has(pending.id)) this.world.nodes.set(pending.id, pending);
     const known = new Set(this.world.nodes.keys());
     const reject = (why: string): EditResult<WalkNode> => {
-      this.world.nodes.clear(); this.world.edges.clear();
-      for (const [id, n] of nodesBefore) this.world.nodes.set(id, n);
-      for (const [id, e] of edgesBefore) this.world.edges.set(id, e);
+      this.restoreWalk(previous);
       return { ok: false, why };
     };
     // A short final click on the stair should seat the free tip, not try to
@@ -175,12 +200,10 @@ export class WorldOps {
     // Settling can insert intermediate posts or change an existing neighbour's slope.
     const affected = new Set([fromId, next.id]);
     for (const e of this.world.edges.values()) {
-      if (edgesBefore.get(e.id) !== e || nodesBefore.get(e.a) !== this.world.nodes.get(e.a) || nodesBefore.get(e.b) !== this.world.nodes.get(e.b)) {
+      if (previous.edges.get(e.id) !== e || previous.nodes.get(e.a) !== this.world.nodes.get(e.a) || previous.nodes.get(e.b) !== this.world.nodes.get(e.b)) {
         affected.add(e.a); affected.add(e.b);
       }
     }
-    const previous: World = Object.create(this.world);
-    previous.nodes = nodesBefore; previous.edges = edgesBefore;
     if (style === "deck") {
       this.seatTurn(fromId, previous);
       this.seatTurn(next.id, previous);
@@ -194,9 +217,10 @@ export class WorldOps {
     }
     const invalid = junctionProblem(this.world, affected, previous);
     if (invalid) return reject(invalid);
-    const clash = this.walkwayClash(clear);
+    const path = this.onPath(fromId) || this.onPath(next.id);
+    const clash = this.walkwayClash(clear) ?? passageChangeProblem(previous, path ? this.previewWorld() : this.world);
     if (clash) return reject(clash);
-    return { ok: true, value: this.world.nodes.get(next.id) ?? next, change: this.structureChange(this.onPath(fromId) || this.onPath(next.id)) };
+    return { ok: true, value: this.world.nodes.get(next.id) ?? next, change: this.structureChange(path) };
   }
 
   addProp(type: PropType, x: number, z: number, rot = 0, seed = Math.random()): Prop {
@@ -380,7 +404,7 @@ export class WorldOps {
     candidate.edges = new Map(w.edges);
     candidate.edges.delete(e2.id);
     candidate.edges.set(e1.id, { ...e1, a, b });
-    if (junctionProblem(candidate, [a, b], w)) return null;
+    if (junctionProblem(candidate, [a, b], w) || passageChangeProblem(w, candidate)) return null;
     for (const p of this.clearLandmarks()) if (landmarkClash(candidate, p)) return null;
     return { keep: e1, drop: e2, a, b };
   }
@@ -388,16 +412,17 @@ export class WorldOps {
     const w = this.world;
     if (!w.nodes.has(id)) return null;
     const path = w.edgesOf(id).some(e => this.onPath(e.a) || this.onPath(e.b));
+    const before = this.beforeWalk();
     const bridge = this.bridgeOver(id);
     if (bridge) {
       w.removeNode(id);
       w.edges.set(bridge.keep.id, { ...bridge.keep, a: bridge.a, b: bridge.b });
-      if (path) return this.structureChange(true);
-      this.easeStairs(new Set([bridge.a, bridge.b]));
-      this.settleWalks(new Set([bridge.a, bridge.b]));
-      return { structures: true };
-    }
-    w.removeNode(id); w.pruneNodes();
+      if (!path) {
+        this.easeStairs(new Set([bridge.a, bridge.b]));
+        this.settleWalks(new Set([bridge.a, bridge.b]));
+      }
+    } else { w.removeNode(id); w.pruneNodes(); }
+    if (this.rollbackBlockedWalk(before, path)) return null;
     return this.structureChange(path);
   }
   /**
@@ -486,6 +511,7 @@ export class WorldOps {
       const why = pathProblem(this.world, from, { x, z, y }, e.width);
       if (why) return { ok: false, why };
     }
+    const original = this.beforeWalk();
     // Subsequent drag frames must use the same turn rules as the first.
     const before: World = Object.create(this.world);
     before.edges = new Map(this.world.edges);
@@ -504,7 +530,10 @@ export class WorldOps {
       else this.world.removeNode(node.id);
       return { ok: false, why };
     }
-    return { ok: true, value: this.world.nodes.get(node.id)!, change: this.structureChange(this.onPath(fromId)) };
+    const carves = this.onPath(fromId);
+    const blocked = this.rollbackBlockedWalk(original, carves);
+    if (blocked) return { ok: false, why: blocked };
+    return { ok: true, value: this.world.nodes.get(node.id)!, change: this.structureChange(carves) };
   }
 
   finishExtension(fromId: string, endId: string): EditResult<WalkNode> {
@@ -516,33 +545,41 @@ export class WorldOps {
       if (why) return { ok: false, why };
       return { ok: true, value: end, change: this.structureChange(true) };
     }
-    const before = this.world.save(), version = this.world.version;
-    this.finishWalkwayEdit(new Set([fromId, endId]));
+    const before = this.beforeWalk();
+    this.settlePosts(new Set([fromId, endId]));
     const node = this.world.nodes.get(endId);
     const edges = this.world.edgesOf(endId);
-    if (!node) { this.world.load(before); this.world.version = version; return { ok: false, why: "Invalid walkway extension" }; }
+    if (!node) { this.restoreWalk(before); return { ok: false, why: "Invalid walkway extension" }; }
     if (junctionProblem(this.world, [fromId, endId]) || edges.some(e => {
       const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b);
       return !a || !b || slopeOf(a, b) > MAX_STAIR + 1e-6;
     })) {
-      this.world.load(before); this.world.version = version;
+      this.restoreWalk(before);
       return { ok: false, why: "Too steep for stairs — start them further out" };
     }
-    const clash = this.walkwayClash(clear);
-    if (clash) { this.world.load(before); this.world.version = version; return { ok: false, why: clash }; }
+    const clash = this.walkwayClash(clear) ?? passageChangeProblem(before, this.world);
+    if (clash) { this.restoreWalk(before); return { ok: false, why: clash }; }
     return { ok: true, value: node, change: { structures: true } };
   }
 
   finishWalkwayEdit(near?: Set<string>): WorldChange | null {
     if (near && [...near].some(id => this.onPath(id))) return this.structureChange(true);
+    const before = this.beforeWalk();
+    const change = this.settlePosts(near);
+    return this.rollbackBlockedWalk(before) ? null : change;
+  }
+
+  private settlePosts(near?: Set<string>): WorldChange | null {
     const count = this.world.nodes.size;
     this.world.pruneNodes();
     return this.settleWalks(near) || this.world.nodes.size !== count ? { structures: true } : null;
   }
 
   settleTerrainWalks(): WorldChange | null {
+    const before = this.beforeWalk();
     const changed = this.settleWalks();
-    return this.mergeInline() || changed ? { structures: true } : null;
+    if (!this.mergeInline() && !changed) return null;
+    return this.rollbackBlockedWalk(before) ? null : { structures: true };
   }
 
   carveGrotto(_p: Prop) { this.world.rebuildCarving(); }
@@ -601,7 +638,11 @@ export class WorldOps {
       const why = benchProblem(this.world, house);
       if (why) return { ok: false, why };
     } else if (siteDrop(this.world, house) > MAX_SITE_DROP) return { ok: false, why: "Too steep here" };
-    if (!plan && house.benchY === undefined) return { ok: true, value: { world: this.world, house, dock: null }, change: { structures: true } };
+    if (!plan && house.benchY === undefined) {
+      const why = passageProblem(this.world, house);
+      if (why) return { ok: false, why };
+      return { ok: true, value: { world: this.world, house, dock: null }, change: { structures: true } };
+    }
 
     const w = this.previewWorld();
     const dock = plan ? new WorldOps(w).walkTarget(plan.target) : null;
@@ -612,6 +653,8 @@ export class WorldOps {
       const why = junctionProblem(w, [dock.id]);
       if (why) return { ok: false, why };
     }
+    const blocked = passageProblem(w, house) ?? passageChangeProblem(this.world, w);
+    if (blocked) return { ok: false, why: blocked };
     const terrain = house.benchY !== undefined || dock && w.edgesOf(dock.id).some(e => e.style === "path");
     return { ok: true, value: { world: w, house, dock }, change: terrain ? { terrain: true, structures: true } : { structures: true } };
   }
@@ -644,8 +687,18 @@ export class WorldOps {
       const why = benchProblem(this.world, result.house);
       if (why) return { ok: false, why };
     }
+    const carves = current.benchY !== undefined && (edit.kind === "wing" || edit.kind === "foundation");
+    if (["wing", "kind", "floors", "foundation"].includes(edit.kind)) {
+      const preview = carves ? this.previewWorld() : this.world;
+      if (carves) {
+        preview.houses.set(id, result.house);
+        preview.rebuildCarving();
+      }
+      const why = passageProblem(preview, result.house) ?? (carves && passageChangeProblem(this.world, preview));
+      if (why) return { ok: false, why };
+    }
     this.world.houses.set(id, result.house);
-    return { ok: true, value: result, change: this.structureChange(current.benchY !== undefined && (edit.kind === "wing" || edit.kind === "foundation")) };
+    return { ok: true, value: result, change: this.structureChange(carves) };
   }
 
   replaceHouse(id: string, candidate: House, from?: { origin: House; doors: DoorEnd[] }): EditResult<House> {
@@ -657,9 +710,10 @@ export class WorldOps {
     const next = structuredClone(candidate);
     const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];
     const path = moved.some(n => this.onPath(n.id));
-    if (moved.length || next.benchY !== undefined) {
+    const carves = path || current.benchY !== undefined || next.benchY !== undefined;
+    if (moved.length || carves || next.volumes.some(v => isWing(next, v))) {
       // Check the moved door and foundation together, without publishing either first.
-      const preview: World = Object.create(this.world);
+      const preview: World = carves ? this.previewWorld() : Object.create(this.world);
       preview.houses = new Map(this.world.houses).set(id, next);
       preview.nodes = new Map(this.world.nodes);
       for (const n of moved) preview.nodes.set(n.id, n);
@@ -667,6 +721,9 @@ export class WorldOps {
         const why = benchProblem(preview, next);
         if (why) return { ok: false, why };
       }
+      if (carves) preview.rebuildCarving();
+      const blocked = passageProblem(preview, next) ?? ((moved.length || carves) && passageChangeProblem(this.world, preview));
+      if (blocked) return { ok: false, why: blocked };
       const affected = new Set(moved.map(n => n.id));
       for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
       const invalid = junctionProblem(preview, affected, this.world);
@@ -679,15 +736,17 @@ export class WorldOps {
     }
     this.world.houses.set(id, next);
     for (const n of moved) this.world.nodes.set(n.id, n);
-    return { ok: true, value: next, change: this.structureChange(path || current.benchY !== undefined || next.benchY !== undefined) };
+    return { ok: true, value: next, change: this.structureChange(carves) };
   }
 
   removeEdge(id: string): WorldChange | null {
     const edge = this.world.edges.get(id);
     if (!edge) return null;
+    const before = this.beforeWalk();
     this.world.edges.delete(id);
     this.world.pruneNodes();
-    return this.structureChange(edge.style === "path" || this.onPath(edge.a) || this.onPath(edge.b));
+    const path = edge.style === "path" || this.onPath(edge.a) || this.onPath(edge.b);
+    return this.rollbackBlockedWalk(before, path) ? null : this.structureChange(path);
   }
 
   removeHouse(id: string, vi = 0): WorldChange | null {
@@ -758,7 +817,7 @@ export class WorldOps {
         nodes.push(junction);
         for (let i = 1; i < nodes.length; i++) ops.addEdge(nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
         graph.props.set(id, p);
-        if (junctionProblem(graph, nodes.map(n => n.id), this.world) || landmarkClash(graph, p) || ops.walkwayClash(clear)) continue;
+        if (junctionProblem(graph, nodes.map(n => n.id), this.world) || landmarkClash(graph, p) || ops.walkwayClash(clear) || passageChangeProblem(this.world, graph)) continue;
         best = { ...site, boarding: { graph, join } }; cost = score;
       }
     }
@@ -859,9 +918,12 @@ export class WorldOps {
     }
     const invalid = this.postProblem(node);
     if (invalid) return { ok: false, why: invalid };
+    const before = this.beforeWalk();
     this.world.nodes.set(id, node);
     const clash = this.walkwayClash(clear);
     if (clash) { this.world.nodes.set(id, old); return { ok: false, why: clash }; }
+    const blocked = this.rollbackBlockedWalk(before, path);
+    if (blocked) return { ok: false, why: blocked };
     return { ok: true, value: node, change: this.structureChange(path) };
   }
 
@@ -887,10 +949,13 @@ export class WorldOps {
     }
     const invalid = this.postProblem(next);
     if (invalid) return { ok: false, why: invalid };
+    const before = this.beforeWalk();
     this.world.nodes.set(id, next);
     const clash = this.walkwayClash(clear);
     if (clash) { this.world.nodes.set(id, node); return { ok: false, why: clash }; }
     if (!path) this.settleWalks(new Set([id]));
+    const blocked = this.rollbackBlockedWalk(before, path);
+    if (blocked) return { ok: false, why: blocked };
     return { ok: true, value: { node: next, clamped }, change: this.structureChange(path) };
   }
 
@@ -906,18 +971,22 @@ export class WorldOps {
       const why = pathProblem(this.world, this.world.nodes.get(next.a)!, this.world.nodes.get(next.b)!, next.width);
       if (why) return { ok: false, why };
     }
+    const candidate = this.previewWorld();
+    candidate.edges.set(id, next);
     if (next.width !== edge.width || next.style !== edge.style) {
-      const candidate: World = Object.create(this.world);
-      candidate.edges = new Map(this.world.edges).set(id, next);
       const why = junctionProblem(candidate, [next.a, next.b], this.world);
       if (why) return { ok: false, why };
     }
-    this.world.edges.set(id, next);
-    const clash = this.walkwayClash(clear);
-    if (clash) { this.world.edges.set(id, edge); return { ok: false, why: clash }; }
-    const change = this.structureChange(edge.style === "path" || this.onPath(edge.a) || this.onPath(edge.b));
-    if (next.style !== "path") this.settleWalks(new Set([next.a, next.b]));
-    return { ok: true, value: next, change };
+    const draft = new WorldOps(candidate);
+    const path = edge.style === "path" || draft.onPath(edge.a) || draft.onPath(edge.b);
+    // Converting stone to timber restores the hillside before settling the deck.
+    if (path) candidate.rebuildCarving();
+    if (next.style !== "path") draft.settleWalks(new Set([next.a, next.b]));
+    const why = draft.walkwayClash(clear) ?? passageChangeProblem(this.world, candidate);
+    if (why) return { ok: false, why };
+    this.world.nodes = candidate.nodes;
+    this.world.edges = candidate.edges;
+    return { ok: true, value: next, change: this.structureChange(path) };
   }
 
   removeProp(id: string): WorldChange | null {

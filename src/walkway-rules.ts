@@ -1,3 +1,4 @@
+import { wingCrossing } from "./passages.ts";
 import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode, type WalkStyle } from "./world.ts";
 
 export { WALK_W } from "./world.ts";
@@ -48,6 +49,11 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
   // At grade the paving only beds into the surface by two centimetres. A threshold
   // may touch that shallow bedding, but never a trench cut into a foundation.
   const undermines = (x: number, z: number, y: number) => world.uncutHeight(x, z) > y - PATH_CUT_DEPTH + 0.025;
+  // Exempt only the traversed wing. The parent and adjacent foundations still
+  // need the normal shoulder/undercut checks, even for a side-open passage.
+  const obstacles = [...world.houses.values()].flatMap(h => h.volumes
+    .filter(v => !wingCrossing(h, v, a, b, width))
+    .map(v => ({ h, v })));
   const count = Math.ceil(length / 0.2);
   for (let i = 0; i <= count; i++) {
     const t = i / count, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (b.y - a.y) * t;
@@ -60,7 +66,7 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
       if (y - support > 1.5 + 1e-6) return "Too high above the ground for a stone path — use a deck";
     }
     const radius = i === 0 ? endReach(a) : i === count ? endReach(b) : reach;
-    for (const h of world.houses.values()) for (const v of h.volumes) {
+    for (const { h, v } of obstacles) {
       const q = houseLocal(h, x, z);
       const px = Math.max(v.x0, Math.min(v.x1, q.x)), pz = Math.max(v.z0, Math.min(v.z1, q.z));
       if (Math.hypot(q.x - px, q.z - pz) >= radius) continue;

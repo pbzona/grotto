@@ -30,6 +30,8 @@ export interface Volume {
   curve: number;            // -1..1 roof belly/sag
   overhang: number;         // 0.05..0.45
   kind?: VolumeKind;
+  /** A room added to another part, as distinct from a split roof section. */
+  wing?: boolean;
   /** Player overrides for wall bays keyed `side:floor:slot`. */
   openings?: Record<string, "window" | "wall" | "door">;
 }
@@ -54,6 +56,7 @@ export function validVolume(v: Volume): boolean {
     (["gable", "hip", "flat", "shed"] as const).includes(v.roof) &&
     (v.ridgeX === null || typeof v.ridgeX === "boolean") &&
     similar(v.pitch, 0.5, 1.6) && similar(v.curve, -1, 1) && similar(v.overhang, 0.05, 0.45) &&
+    (v.wing === undefined || typeof v.wing === "boolean") &&
     (v.kind === undefined || (["room", "tower", "lookout"] as const).includes(v.kind)) &&
     (v.openings === undefined || Object.entries(v.openings).every(([k, value]) => /^\d+:\d+:\d+$/.test(k) && (["window", "wall", "door"] as const).includes(value)));
 }
@@ -706,6 +709,7 @@ function decodeWorldData(s: RecordData) {
       requireSave((v.x1 as number) > (v.x0 as number) && (v.z1 as number) > (v.z0 as number));
       integer(v.floors, 1, MAX_FLOORS); choice(v.roof, ["gable", "hip", "flat", "shed"]); choice(v.ridgeX, [null, true, false]);
       num(v.pitch, 0.5, 1.6); num(v.curve, -1, 1); num(v.overhang, 0.05, 0.45);
+      if (v.wing !== undefined) bool(v.wing);
       if (v.kind !== undefined) choice(v.kind, ["room", "tower", "lookout"]);
       if (v.openings !== undefined) for (const [k, value] of Object.entries(record(v.openings))) { requireSave(/^\d+:\d+:\d+$/.test(k)); choice(value, ["window", "wall", "door"]); }
     }

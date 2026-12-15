@@ -5,6 +5,7 @@ import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType,
 import { MeshBuilder, type V3 } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, sideLine, HouseBuild, Bay } from "./houses.ts";
 import { nearestWallDock, planHouseSnap } from "./house-snap.ts";
+import { passages, passageLift, PASSAGE_CLEAR } from "./passages.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
 import { defaultPathY } from "./walkway-rules.ts";
@@ -17,6 +18,7 @@ import { U } from "./materials.ts";
 import { housePoint, houseLocal, houseVector } from "./world.ts";
 import { HandleLayer } from "./handles.ts";
 
+type Foot = ({ circle: [number, number, number] } | { rect: [number, number, number, number] } | { poly: [number, number][] }) & { y?: number; portals?: V3[][] };
 type WalkPlan = WalkTarget & { x: number; y: number; z: number; pad: number; snap?: "node" | "edge" | "quay" | "door" };
 export type ToolId = "select" | "house" | "walk" | "terrain" | "paint" | "prop" | "erase";
 export type { TerrainOp } from "./world-ops.ts";
@@ -36,7 +38,7 @@ export const HOUSE_PRESETS: Record<string, { label: string; w: number; d: number
 };
 
 type Drag =
-  | { t: "side"; side: number; grab: number; plane: number; orig: House; extrude: boolean; wingVi?: number; doors: DoorEnd[] }
+  | { t: "side"; side: number; grab: number; plane: number; orig: House; doors: DoorEnd[] }
   | { t: "move"; start: THREE.Vector3; orig: House; doors: DoorEnd[] }
   | { t: "floors"; y0: number; floors0: number }
   | { t: "rect"; a: THREE.Vector3; b: THREE.Vector3; moved: boolean }
@@ -45,7 +47,7 @@ type Drag =
   | { t: "nodeY"; id: string; y0: number; oy: number; changed: boolean }
   | { t: "propMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
   | { t: "walk"; down: THREE.Vector3; segment: boolean }
-  | { t: "seg"; side: number; a: number; b: number; orig: House; vi: number; wall: number }
+  | { t: "seg"; side: number; a: number; b: number; orig: House; vi: number; wall: number; plane: number; shift: boolean }
   | { t: "lift"; alongX: boolean; a: number; b: number; orig: House; vi: number; y0: number; df: number }
   | { t: "extend"; from: string; node: WalkNode | null; changed: boolean };
 
@@ -747,16 +749,16 @@ export class Tools {
     if (s?.kind !== "house") return;
     if (hnd) { this.setReveal(this.reveal); return; }
     // cheap box test first: the full structure raycast only runs over the selected part
-    const hb = this.world.houses.get(s.id), vb = hb?.volumes[s.vi];
-    if (!hb || !vb) return;
-    const lb = houseLayout(this.world, hb).base, bounds = houseBounds(hb, vb);
-    const box = this.hoverBox.set(new THREE.Vector3(bounds.x0 - 0.3, lb, bounds.z0 - 0.3), new THREE.Vector3(bounds.x1 + 0.3, lb + vb.floors * FLOOR_H + Math.max(vb.x1 - vb.x0, vb.z1 - vb.z0) * 1.5, bounds.z1 + 0.3));
+    const h = this.world.houses.get(s.id), v = h?.volumes[s.vi];
+    if (!h || !v) return;
+    const lay = houseLayout(this.world, h), bounds = houseBounds(h, v);
+    const passage = lay.passages.get(s.vi);
+    const eave = lay.base + v.floors * FLOOR_H + (passage ? passageLift(passage, lay.base) : 0);
+    const box = this.hoverBox.set(new THREE.Vector3(bounds.x0 - 0.3, lay.base, bounds.z0 - 0.3), new THREE.Vector3(bounds.x1 + 0.3, eave + Math.max(v.x1 - v.x0, v.z1 - v.z0) * 1.5, bounds.z1 + 0.3));
     if (!this.ray.ray.intersectsBox(box)) { this.setReveal(null); return; }
     const p = this.pick();
     const o = p && this.ownerToSel(p.owner);
-    const h = this.world.houses.get(s.id), v = h?.volumes[s.vi];
-    if (!p || !h || !v || o?.kind !== "house" || o.id !== s.id || o.vi !== s.vi) { this.setReveal(null); return; }
-    const eave = houseLayout(this.world, h).base + v.floors * FLOOR_H;
+    if (!p || o?.kind !== "house" || o.id !== s.id || o.vi !== s.vi) { this.setReveal(null); return; }
     if (p.point.y > eave - 0.05) { this.setReveal({ roof: true }); return; }
     const { x, z } = houseLocal(h, p.point.x, p.point.z);
     const d = [v.z1 - z, v.x1 - x, z - v.z0, x - v.x0].map(Math.abs);
@@ -814,7 +816,12 @@ export class Tools {
       const h = this.world.houses.get(s.id); if (!h) return;
       const v = h.volumes[s.vi] ?? h.volumes[0];
       const lay = houseLayout(this.world, h);
-      const base = lay.base, eave = base + v.floors * FLOOR_H;
+      const base = lay.base;
+      const lift = (part: Volume) => {
+        const p = lay.passages.get(h.volumes.indexOf(part));
+        return p ? passageLift(p, base) : 0;
+      };
+      const eave = base + v.floors * FLOOR_H + lift(v);
       const worldPoint = (x: number, y: number, z: number) => {
         const p = housePoint(h, x, z);
         return V(p.x, y, p.z);
@@ -835,8 +842,10 @@ export class Tools {
           (alongX ? u : S.a[0]) + S.n[0] * washDepth + (y - base) * lay.lean[0], y,
           (alongX ? S.a[1] : u) + S.n[1] * washDepth + (y - base) * lay.lean[1],
         );
-        const top = base + walledFloors(part) * FLOOR_H;
-        return [point(lo, base), point(hi, base), point(hi, top), point(lo, top)];
+        // Tint the lintel and upper walls, never a solid wall across the walkway.
+        const bottom = lay.passages.get(h.volumes.indexOf(part))?.ceiling ?? base;
+        const top = base + walledFloors(part) * FLOOR_H + lift(part);
+        return [point(lo, bottom), point(hi, bottom), point(hi, top), point(lo, top)];
       };
       const walls = (part: Volume) => [0, 1, 2, 3].map(side => wall(part, side));
       // stretch: one arrow per wall
@@ -848,7 +857,7 @@ export class Tools {
         const covers = (f: number) => h.volumes.filter((o, oi) => { const [x, z] = at(f, 0.1); return oi !== s.vi && x > o.x0 && x < o.x1 && z > o.z0 && z < o.z1; });
         const f = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92].find(f => !covers(f).length);
         const [cx, cz] = at(f ?? 0.5, 0.55);
-        const y = f !== undefined ? yMid : Math.max(...covers(0.5).map(o => base + o.floors * FLOOR_H)) + 0.5;
+        const y = f !== undefined ? yMid : Math.max(...covers(0.5).map(o => base + o.floors * FLOOR_H + lift(o))) + 0.5;
         const normal = houseVector(h, S.n[0], S.n[1]);
         L.add(worldPoint(cx, y, cz), { t: "side", side }, { glyph: "stretch", label: "Stretch wall", wash: () => [wall(v, side)], color: C.stretch, dir: V(normal.x, 0, normal.z) });
       }
@@ -881,7 +890,7 @@ export class Tools {
         }
       }
       // move and floors sit just over the roof and whatever stands on it
-      const top = worldPoint((v.x0 + v.x1) / 2, base + roofTop(h, v) + 0.3, (v.z0 + v.z1) / 2);
+      const top = worldPoint((v.x0 + v.x1) / 2, base + roofTop(h, v) + lift(v) + 0.3, (v.z0 + v.z1) / 2);
       L.add(top, { t: "move" }, { glyph: "move", label: "Move building", wash: () => h.volumes.flatMap(walls), color: C.move });
       L.add(top, { t: "floors" }, { glyph: "floors", label: "Change storeys", wash: () => walls(v), color: C.height, slot: 1 });
     } else if (s.kind === "node") {
@@ -928,7 +937,6 @@ export class Tools {
     U.highlight.value.set(r[0], r[1], r[2], r[3]);
   }
   private startHandle(o: THREE.Object3D, e: PointerEvent) {
-    const d = o.userData.handle as { t: string; side?: number };
     const s = this.sel!;
     this.app.begin(true);
     this.housesChanged = false;
@@ -945,62 +953,42 @@ export class Tools {
     if (hd.t === "extend") { this.drag = { t: "extend", from: hd.id!, node: null, changed: false }; return; }
     if (s.kind === "node") { const n = this.world.nodes.get(s.id)!; this.drag = { t: "nodeY", id: s.id, y0: n.y, oy: e.clientY, changed: false }; return; }
     if (s.kind !== "house") return;
-    if (hd.t === "seg" || hd.t === "lift") {
-      const h0 = this.world.houses.get(s.id)!;
-      const orig0: House = JSON.parse(JSON.stringify(h0));
-      const v0 = h0.volumes[s.vi];
-      if (hd.t === "seg") {
-        const side = hd.side!;
-        const wall = side === 0 ? v0.z1 : side === 1 ? v0.x1 : side === 2 ? v0.z0 : v0.x0;
-        this.drag = { t: "seg", side, a: hd.a!, b: hd.b!, orig: orig0, vi: s.vi, wall };
-      } else this.drag = { t: "lift", alongX: hd.alongX!, a: hd.a!, b: hd.b!, orig: orig0, vi: s.vi, y0: e.clientY, df: 0 };
-      return;
-    }
     const h = this.world.houses.get(s.id)!;
     const orig: House = JSON.parse(JSON.stringify(h));
-    if (d.t === "side") {
-      const v = h.volumes[s.vi];
-      const side = d.side!;
-      const plane = o.position.y;
-      const hit = this.planeHit(plane);
-      const coord = side === 0 ? v.z1 : side === 1 ? v.x1 : side === 2 ? v.z0 : v.x0;
-      const local = hit && houseLocal(h, hit.x, hit.z);
-      const along = local ? (side % 2 ? local.x : local.z) : coord;
-      let wingVi: number | undefined;
-      if (e.shiftKey) {
-        // extrude a new wing from the middle of this side
-        const L = sideLine(v, side);
-        const len = Math.hypot(L.b[0] - L.a[0], L.b[1] - L.a[1]);
-        const wl = Math.max(1, snap(len * 0.6));
-        const mx = snap((L.a[0] + L.b[0]) / 2 - (side % 2 ? 0 : wl / 2)), mz = snap((L.a[1] + L.b[1]) / 2 - (side % 2 ? wl / 2 : 0));
-        let nv: Volume;
-        if (side === 0) nv = newVolume(mx, v.z1, mx + wl, v.z1 + 0.5, Math.max(1, v.floors - 1), v.roof === "flat" ? "flat" : "gable");
-        else if (side === 2) nv = newVolume(mx, v.z0 - 0.5, mx + wl, v.z0, Math.max(1, v.floors - 1), v.roof === "flat" ? "flat" : "gable");
-        else if (side === 1) nv = newVolume(v.x1, mz, v.x1 + 0.5, mz + wl, Math.max(1, v.floors - 1), v.roof === "flat" ? "flat" : "gable");
-        else nv = newVolume(v.x0 - 0.5, mz, v.x0, mz + wl, Math.max(1, v.floors - 1), v.roof === "flat" ? "flat" : "gable");
-        const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: [...h.volumes, nv] });
-        if (!result.ok) { this.app.cancel(); this.layer.held = null; return; }
-        wingVi = result.value.volumes.length - 1;
-        this.sel = { kind: "house", id: h.id, vi: wingVi };
+    if (hd.t === "lift") {
+      this.drag = { t: "lift", alongX: hd.alongX!, a: hd.a!, b: hd.b!, orig, vi: s.vi, y0: e.clientY, df: 0 };
+    } else if (hd.t === "side" || hd.t === "seg") {
+      const v = h.volumes[s.vi], side = hd.side!, plane = o.position.y;
+      const wall = side === 0 ? v.z1 : side === 1 ? v.x1 : side === 2 ? v.z0 : v.x0;
+      // A short starter wing may cover only half a walk. Keep it out of the world
+      // and test each depth from the original wall until both exits are clear.
+      if (hd.t === "seg" || e.shiftKey) {
+        const lo = side % 2 ? v.z0 : v.x0, hi = side % 2 ? v.z1 : v.x1;
+        const width = Math.max(1, snap((hi - lo) * 0.6));
+        const a = hd.a ?? snap((lo + hi - width) / 2), b = hd.b ?? a + width;
+        this.drag = { t: "seg", side, a, b, orig, vi: s.vi, wall, plane, shift: hd.t === "side" };
+        return;
       }
-      this.drag = { t: "side", side, grab: along - coord, plane, orig, extrude: e.shiftKey, wingVi, doors: doorEnds(this.world, this.world.houses.get(h.id)!) };
-    } else if (d.t === "move") {
+      const hit = this.planeHit(plane);
+      const local = hit && houseLocal(h, hit.x, hit.z);
+      const along = local ? (side % 2 ? local.x : local.z) : wall;
+      this.drag = { t: "side", side, grab: along - wall, plane, orig, doors: doorEnds(this.world, h) };
+    } else if (hd.t === "move") {
       const g = this.ground() ?? new THREE.Vector3();
       this.drag = { t: "move", start: g.clone(), orig, doors: doorEnds(this.world, h) };
-    } else if (d.t === "floors") {
+    } else if (hd.t === "floors") {
       this.drag = { t: "floors", y0: e.clientY, floors0: h.volumes[s.vi].floors };
     }
   }
-  /** Pull one wall segment out into a new wing (or push an existing wing on that segment further). */
+  /** Pull a wall segment or the middle of a wall out into a new wing. */
   private dragSeg(d: Extract<Drag, { t: "seg" }>) {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
-    const lay = houseLayout(this.world, h);
-    const hit = this.planeHit(lay.base + 0.28); if (!hit) return;
+    const hit = this.planeHit(d.plane); if (!hit) return;
     const [nx, nz] = SIDE_N[d.side];
     const local = houseLocal(h, hit.x, hit.z);
     const out = (local.x - (d.side % 2 ? d.wall : 0)) * nx + (local.z - (d.side % 2 ? 0 : d.wall)) * nz;
-    const depth = Math.max(0, Math.min(6, snap(out)));
+    const depth = d.shift ? Math.max(1, Math.min(9, snap(out))) : Math.max(0, Math.min(6, snap(out)));
     const base = d.orig;
     const vols = base.volumes.map(v => ({ ...v }));
     const par = vols[d.vi];
@@ -1010,21 +998,28 @@ export class Tools {
       else if (d.side === 2) r = { x0: d.a, x1: d.b, z0: par.z0 - depth, z1: par.z0 };
       else if (d.side === 1) r = { z0: d.a, z1: d.b, x0: par.x1, x1: par.x1 + depth };
       else r = { z0: d.a, z1: d.b, x0: par.x0 - depth, x1: par.x0 };
-      // if a wing already fills this segment, grow that one instead of stacking a new one
       const hitWing = vols.findIndex((o, oi) => oi !== d.vi && o.x0 <= r.x0 + 1e-3 && o.x1 >= r.x1 - 1e-3 && o.z0 <= r.z0 + 1e-3 && o.z1 >= r.z1 - 1e-3);
       if (hitWing >= 0) { this.toast("That stretch already has a wing — select it to reshape"); return; }
       if (!this.world.footprintFree(r.x0, r.z0, r.x1, r.z1, h, 0.5)) return;
       if (vols.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) return;
-      const nv = newVolume(r.x0, r.z0, r.x1, r.z1, par.floors, par.roof === "flat" ? "flat" : par.roof === "shed" ? "shed" : "gable");
-      nv.ridgeX = d.side % 2 === 1; // gable end faces out
-      nv.pitch = par.pitch; nv.curve = par.curve; nv.overhang = Math.min(par.overhang, 0.18);
+      const floors = d.shift ? Math.max(1, par.floors - 1) : par.floors;
+      const nv = newVolume(r.x0, r.z0, r.x1, r.z1, floors, par.roof === "flat" ? "flat" : !d.shift && par.roof === "shed" ? "shed" : "gable");
+      nv.wing = true;
+      if (!d.shift) {
+        nv.ridgeX = d.side % 2 === 1; // gable end faces out
+        nv.pitch = par.pitch; nv.curve = par.curve; nv.overhang = Math.min(par.overhang, 0.18);
+      }
       if (this.steep({ ...h, volumes: [...vols, nv] }, siteDrop(this.world, base))) return;
       vols.push(nv);
     }
     const key = JSON.stringify(vols);
     if (key === JSON.stringify(h.volumes)) return;
     const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols });
-    if (!result.ok) return;
+    if (!result.ok) { this.toastSoft(result.why); return; }
+    if (d.shift) {
+      this.sel = { ...s, vi: vols.length - 1 };
+      this.refreshHandles();
+    }
     this.housesChanged = true;
     this.app.recordChange(result.change);
     this.refreshHighlight();
@@ -1033,13 +1028,12 @@ export class Tools {
   private dragLift(d: Extract<Drag, { t: "lift" }>, e: PointerEvent) {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
-    const ov = d.orig.volumes[d.vi];
     const lifted = liftVolumes(d.orig, d.vi, d.alongX, d.a, d.b, (d.y0 - e.clientY) / 45);
     if (!lifted || lifted.df === d.df) return;
+    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: lifted.volumes });
+    if (!result.ok) { this.toastSoft(result.why); return; }
     d.df = lifted.df;
     this.sel = { kind: "house", id: h.id, vi: lifted.vi };
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: lifted.volumes });
-    if (!result.ok) return;
     this.housesChanged = true;
     this.app.recordChange(result.change);
     this.refreshHighlight(); this.onChange?.();
@@ -1068,26 +1062,17 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const hit = this.planeHit(d.plane); if (!hit) return;
-    const vi = d.wingVi ?? s.vi;
+    const vi = s.vi;
     const v = h.volumes[vi];
     const side = d.side;
     const local = houseLocal(h, hit.x, hit.z);
-    const along = (side % 2 ? local.x : local.z) - (d.extrude ? 0 : d.grab);
-    const val = snap(along);
-    const ov = d.orig.volumes[s.vi] ?? d.orig.volumes[0];
+    const val = snap((side % 2 ? local.x : local.z) - d.grab);
     const test: Volume = { ...v };
     const minSize = 1;
-    if (d.extrude) {
-      if (side === 0) test.z1 = Math.max(ov.z1 + minSize, val);
-      else if (side === 2) test.z0 = Math.min(ov.z0 - minSize, val);
-      else if (side === 1) test.x1 = Math.max(ov.x1 + minSize, val);
-      else test.x0 = Math.min(ov.x0 - minSize, val);
-    } else {
-      if (side === 0) test.z1 = Math.max(v.z0 + minSize, val);
-      else if (side === 2) test.z0 = Math.min(v.z1 - minSize, val);
-      else if (side === 1) test.x1 = Math.max(v.x0 + minSize, val);
-      else test.x0 = Math.min(v.x1 - minSize, val);
-    }
+    if (side === 0) test.z1 = Math.max(v.z0 + minSize, val);
+    else if (side === 2) test.z0 = Math.min(v.z1 - minSize, val);
+    else if (side === 1) test.x1 = Math.max(v.x0 + minSize, val);
+    else test.x0 = Math.min(v.x1 - minSize, val);
     if (test.x0 === v.x0 && test.x1 === v.x1 && test.z0 === v.z0 && test.z1 === v.z1) return;
     if (test.x1 - test.x0 > 9 || test.z1 - test.z0 > 9) return;
     if (!this.world.footprintFree(test.x0, test.z0, test.x1, test.z1, h)) return;
@@ -1096,7 +1081,6 @@ export class Tools {
     // Wings attached to the moving side ride along with it.
     const volumes = h.volumes.map((o, oi) => {
       if (oi === vi) return test;
-      if (d.extrude) return o;
       const oldC = side === 0 ? v.z1 : side === 1 ? v.x1 : side === 2 ? v.z0 : v.x0;
       const newC = side === 0 ? test.z1 : side === 1 ? test.x1 : side === 2 ? test.z0 : test.x0;
       const delta = newC - oldC;
@@ -1106,7 +1090,7 @@ export class Tools {
       return side % 2 ? { ...o, x0: o.x0 + delta, x1: o.x1 + delta } : { ...o, z0: o.z0 + delta, z1: o.z1 + delta };
     });
     const result = this.app.ops.replaceHouse(h.id, { ...h, volumes }, { origin: d.orig, doors: d.doors });
-    if (!result.ok) return;
+    if (!result.ok) { this.toastSoft(result.why); return; }
     this.housesChanged = true;
     this.app.recordChange(result.change);
     this.refreshHandles(); this.refreshHighlight();
@@ -1355,7 +1339,6 @@ export class Tools {
   updateGhost() {
     this.snapped = false;
     this.updateBrush();
-    type Foot = { circle: [number, number, number]; y?: number } | { rect: [number, number, number, number]; y?: number } | { poly: [number, number][]; y?: number };
     const setG = (g: THREE.BufferGeometry | null, bad = false, foot?: Foot) => {
       // never hand these meshes an empty geometry: node materials would compile against missing attributes
       const prev = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
@@ -1475,12 +1458,35 @@ export class Tools {
         : target.snap ? 0.85 : b.pad || width / 2;
       if (from?.snap && a) this.snapMarker(mb, preview?.ok ? preview.start : a, 0.52);
       if (target.snap) this.snapMarker(mb, tip, r + 0.16);
-      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1 });
+      const portals = preview?.ok ? this.portalMarkers(preview.graph, preview.start.id, preview.end.id) : undefined;
+      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1, portals });
     }
     setG(null);
   }
+  /** Use the see-through footprint tint so the far exit shows through the uncut wall. */
+  private portalMarkers(graph: World, start: string, end: string) {
+    const marks: V3[][] = [];
+    const edge = graph.edgesOf(start).find(e => e.a === end || e.b === end);
+    if (!edge) return marks;
+    for (const h of graph.houses.values()) {
+      if (h.volumes.length < 2) continue;
+      for (const [vi, p] of passages(graph, h)) {
+        if (p.edge !== edge.id) continue;
+        const v = h.volumes[vi];
+        for (const wall of p.alongX ? [v.x0, v.x1] : [v.z0, v.z1]) {
+          const at = (u: number, y: number): V3 => {
+            const q = p.alongX ? housePoint(h, wall, u) : housePoint(h, u, wall);
+            return [q.x, y, q.z];
+          };
+          const top = p.ceiling, bottom = top - PASSAGE_CLEAR + 0.06;
+          marks.push([at(p.lo, bottom), at(p.lo, top), at(p.hi, top), at(p.hi, bottom)]);
+        }
+      }
+    }
+    return marks;
+  }
   /** A footprint outline that follows the ground (or sits on the water). */
-  private footprint(f: { circle: [number, number, number]; y?: number } | { rect: [number, number, number, number]; y?: number } | { poly: [number, number][]; y?: number }) {
+  private footprint(f: Foot) {
     const w = this.world;
     const pts: [number, number][] = [];
     if ("poly" in f) {
@@ -1497,6 +1503,7 @@ export class Tools {
     }
     const mb = new MeshBuilder();
     mb.paint([1, 1, 1], 0);
+    for (const portal of f.portals ?? []) mb.tube(portal, 0.025, 4);
     const fixed = f.y;
     const y = (x: number, z: number) => fixed ?? Math.max(w.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), WATER_Y) + 0.06;
     mb.tube(pts.map(([x, z]) => [x, y(x, z), z] as [number, number, number]), 0.035, 4);

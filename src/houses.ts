@@ -1,6 +1,8 @@
+import { arcade, arcadeWalls } from "./arcade.ts";
+import { passageLift } from "./passages.ts";
 import { housePoint, World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3 } from "./mesh.ts";
-import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Layout, type Bay } from "./house-model.ts";
+import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Bay } from "./house-model.ts";
 export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf, nodeWall, villagerHomes, lookoutLanterns, houseLayout, makeHouse, SIDES, MAX_SITE_DROP, DOOR_REACH, type Palette, type Bay, type Layout } from "./house-model.ts";
 
 /**
@@ -45,9 +47,22 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
 
   // ---------- foundations ----------
   mb.xf = h.frame ? turn : null;
+  const limits = arcadeWalls(out, h, lay.passages, base, wall);
+  const [lx, lz] = lay.lean;
+  function volumeFrame(vi: number, lean: boolean) {
+    const cuts = limits.get(vi);
+    if (!lean && !cuts) return h.frame ? turn : null;
+    return ([x, y, z]: V3): V3 => {
+      const k = lean ? Math.max(0, y - base) : 0;
+      const q: V3 = [x + k * lx, y, z + k * lz];
+      if (cuts) for (const cut of cuts) cut(q);
+      return h.frame ? turn(q) : q;
+    };
+  }
   const posts: [number, number][] = [];
   if (lay.stilts) {
-    for (const v of h.volumes) {
+    for (const [vi, v] of h.volumes.entries()) {
+      if (lay.passages.has(vi)) continue;
       const nx = Math.max(1, Math.ceil((v.x1 - v.x0) / 1.4)), nz = Math.max(1, Math.ceil((v.z1 - v.z0) / 1.4));
       for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
         const edge = i === 0 || j === 0 || i === nx || j === nz;
@@ -78,7 +93,15 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       if (base - lo > 1.6) mb.beam([bx, lo, bz], [ax, base - 0.25, az], side, 0.03, 0.035);
     }
   }
-  for (const v of h.volumes) {
+  for (const [vi, v] of h.volumes.entries()) {
+    mb.xf = volumeFrame(vi, false);
+    const passage = lay.passages.get(vi);
+    if (passage) {
+      mb.setOwner(`h:${h.id}:${vi}`);
+      arcade(out, v, passage, base + FLOOR_H + passageLift(passage, base), height, wall, trim);
+      continue;
+    }
+    mb.setOwner(`h:${h.id}:0`);
     if (h.benchY !== undefined) {
       // The downhill edge can drop a terrace beyond houseGround's inset samples.
       // Bed the sandstone in that edge and keep the coping below the path's seated sill.
@@ -98,7 +121,9 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       mb.box([v.x0 - 0.11, base - 0.15, v.z0 - 0.11], [v.x1 + 0.11, base - 0.045, v.z1 + 0.11]);
       mb.box([v.x0, base - 0.045, v.z0], [v.x1, base, v.z1], "-y");
     } else if (lay.rock) {
-      rockBase(mb, height, v, base, lay.gmin, h.seed);
+      // A flared rock shoulder would swallow the lane beside this house.
+      if (limits.has(vi)) mb.paint(stone, M.stone).box([v.x0, lay.gmin - 0.3, v.z0], [v.x1, base - 0.1, v.z1]);
+      else rockBase(mb, height, v, base, lay.gmin, h.seed);
       mb.paint(wood, M.plank);
       mb.box([v.x0 - 0.06, base - 0.12, v.z0 - 0.06], [v.x1 + 0.06, base, v.z1 + 0.06]);
     } else if (lay.plinth) {
@@ -112,9 +137,9 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
   }
 
   // ---------- walls ----------
-  const [lx, lz] = lay.lean;
-  mb.xf = (p: V3) => { const k = Math.max(0, p[1] - base); const q: V3 = [p[0] + k * lx, p[1], p[2] + k * lz]; return h.frame ? turn(q) : q; };
+  const frames = h.volumes.map((_, vi) => volumeFrame(vi, true));
   for (const bay of lay.bays) {
+    mb.xf = frames[bay.vi];
     mb.setOwner(`h:${h.id}:${bay.vi}`);
     const v = h.volumes[bay.vi];
     const styleStone = h.style === "stone" && bay.floor === 0 || vkind(v) === "tower";
@@ -125,9 +150,13 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
   // corner posts, floor bands and eave beams (skip for stone)
   h.volumes.forEach((v, vi) => {
     mb.setOwner(`h:${h.id}:${vi}`);
+    mb.xf = frames[vi];
     const kind = vkind(v);
     const wallFloors = walledFloors(v);
-    const topY = base + wallFloors * FLOOR_H;
+    const passage = lay.passages.get(vi);
+    const floorBase = base + (passage ? passageLift(passage, base) : 0);
+    const wallBase = passage ? floorBase + FLOOR_H : base;
+    const topY = floorBase + wallFloors * FLOOR_H;
     const pitched = kind === "tower" || (kind === "room" && v.roof !== "flat");
     const seat = pitched ? roofSeat(v) : null;
     const tc = kind === "tower" ? stone : h.style === "plank" ? hexRGB(pal.trim, 0.9) : wood;
@@ -137,19 +166,23 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       // A shed's high corners are nowhere near the low eave.
       const high = seat?.shed && (seat.alongX ? z === v.z0 : x === v.x0);
       const cap = seat && !high ? Math.min(0.02, seat.clearance(0.08)) : 0.02;
-      mb.box([x - 0.08, base, z - 0.08], [x + 0.08, topY + cap, z + 0.08]);
+      if (wallBase < topY) mb.box([x - 0.08, wallBase, z - 0.08], [x + 0.08, topY + cap, z + 0.08]);
     }
     mb.paint(wood, M.plank);
     for (let f = 1; f <= wallFloors; f++) {
-      const y = base + f * FLOOR_H;
+      const y = floorBase + f * FLOOR_H;
       const t = f === wallFloors ? 0.14 : 0.09;
       const cap = seat && f === wallFloors ? Math.min(0, seat.clearance(0.05)) : 0;
       mb.box([v.x0 - 0.05, y - t, v.z0 - 0.05], [v.x1 + 0.05, y + cap, v.z1 + 0.05], "-y");
     }
     // ---------- roofs ----------
     if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, h, out);
-    else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, lay);
-    if (kind === "room") for (let sd = 0; sd < 4; sd++) { const L = sideLine(v, sd, h); (out.faces ??= []).push({ house: h.id, a: L.a, b: L.b, n: L.n, base, floors: wallFloors }); }
+    else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, passage?.ceiling);
+    const enclosed = wallFloors - (passage ? 1 : 0);
+    if (kind === "room" && enclosed > 0) for (let sd = 0; sd < 4; sd++) {
+      const L = sideLine(v, sd, h);
+      (out.faces ??= []).push({ house: h.id, a: L.a, b: L.b, n: L.n, base: wallBase, floors: enclosed });
+    }
     out.anchors.push(...[[v.x0 - 0.1, v.z0 - 0.1], [v.x1 + 0.1, v.z0 - 0.1], [v.x1 + 0.1, v.z1 + 0.1], [v.x0 - 0.1, v.z1 + 0.1]].map(([x, z]) => ({ x, y: topY - 0.1, z, house: h.id })));
   });
   mb.xf = null;
@@ -272,7 +305,7 @@ function roofSeat(v: Volume) {
   return { alongX, shed, drop, rise, clearance };
 }
 
-function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => number, roofC: V3, wood: V3, wall: V3, trim: V3, out: HouseBuild, lay: Layout) {
+function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => number, roofC: V3, wood: V3, wall: V3, trim: V3, out: HouseBuild, clearance = -Infinity) {
   const kind = vkind(v);
   const w = v.x1 - v.x0, d = v.z1 - v.z0;
   const alongX = v.ridgeX ?? w >= d;
@@ -280,7 +313,9 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const ov = v.overhang;
   const roofType = kind === "tower" ? "hip" : v.roof;
   if (roofType === "flat") { flatRoof(mb, v, yb, h, trim, wood, r); return; }
-  const { rise: H, drop } = roofSeat(v);
+  const { rise: H, drop: normalDrop } = roofSeat(v);
+  // The lowest barge board hangs 0.14 below the tile edge.
+  const drop = Math.min(normalDrop, yb - clearance - 0.085);
   const half = span / 2;
   const yE = yb + 0.06 - drop;
   const Ht = H + drop;
@@ -382,7 +417,7 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     const yRoof = yE + Ht * profile(t, v.curve);
     const p = W(a, c, 0);
     mb.paint(hexRGB(PALETTES[h.palette % PALETTES.length].wall, 1.05), M.plaster);
-    mb.box([p[0] - 0.17, yRoof - 0.4, p[2] - 0.17], [p[0] + 0.17, ridgeY + 0.45, p[2] + 0.17]);
+    mb.box([p[0] - 0.17, Math.max(yRoof - 0.4, clearance + 0.01), p[2] - 0.17], [p[0] + 0.17, ridgeY + 0.45, p[2] + 0.17]);
     mb.paint(hexRGB("#8d7f6c"), M.stone);
     mb.box([p[0] - 0.21, ridgeY + 0.45, p[2] - 0.21], [p[0] + 0.21, ridgeY + 0.52, p[2] + 0.21]);
     mb.paint(hexRGB("#a55a3a"), M.plain);
@@ -391,7 +426,6 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     const vent: V3 = [p[0], ridgeY + 0.66, p[2]];
     out.chimney ??= mb.xf ? mb.xf(vent) : vent;
   }
-  void r; void out; void lay;
 }
 
 function flatRoof(mb: MeshBuilder, v: Volume, yb: number, h: House, trim: V3, wood: V3, r: () => number) {

@@ -1,3 +1,4 @@
+import { crosses } from "./passages.ts";
 import { BENCH_REACH, FLOOR_H, PLINTH, WATER_Y, houseLocal, housePoint, houseRoofReach, isLandmark, landmarkSamples, shopDoorAt, grottoTieAt, type House, type Volume, type WalkEdge, type WalkNode, type World } from "./world.ts";
 import { DOOR_REACH, MAX_SITE_DROP, doorOf, houseLayout, nearWalls, nodeWall, sideLine, siteDrop, walledFloors } from "./house-model.ts";
 import { pathProblem } from "./walkway-rules.ts";
@@ -116,20 +117,6 @@ export function benchProblem(world: World, h: House): string | null {
     }
   }
   return null;
-}
-
-/** Separating axes of an axis-aligned footprint and a strip of decking. Touching the
- * long edge is intentional; a diagonal stretch that cuts across a corner is not. */
-function crosses(v: Volume, a: Point, b: Point, half: number) {
-  const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
-  if (!length) return false;
-  const ux = dx / length, uz = dz / length;
-  const x = (v.x0 + v.x1 - a.x - b.x) / 2, z = (v.z0 + v.z1 - a.z - b.z) / 2;
-  const hw = (v.x1 - v.x0) / 2, hd = (v.z1 - v.z0) / 2;
-  return Math.abs(x) + 1e-6 < hw + Math.abs(dx) / 2 + half * Math.abs(uz) &&
-    Math.abs(z) + 1e-6 < hd + Math.abs(dz) / 2 + half * Math.abs(ux) &&
-    Math.abs(x * ux + z * uz) + 1e-6 < length / 2 + hw * Math.abs(ux) + hd * Math.abs(uz) &&
-    Math.abs(x * uz - z * ux) + 1e-6 < half + hw * Math.abs(uz) + hd * Math.abs(ux);
 }
 
 function fits(world: World, h: House) {

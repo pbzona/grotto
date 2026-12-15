@@ -35,6 +35,8 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 
 **Building angles:** On Auto, homes follow nearby walks when they can make a door. Shops try 24 bearings and can face straight down a pier at its exact angle. Drag the **Bearing** slider to rotate a home or shop before or after placing it. Arrow keys fine-tune by 1°; `R` and `Shift+R` turn by 15°. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
 
+**Covered passages:** Pull a room wing across a straight deck or cliff path, or draw the walk from outside one wall to beyond the opposite wall. Turquoise outlines mark both openings in the walkway preview. The wing frames the route automatically, keeping the boards or stone underfoot. A single storey makes a roofed arcade; taller wings keep the rooms above. Leave space for supports on at least one side and keep turns, landings and rope bridges outside. Remove the walk to restore the walls. A walk ending at the wall still opens an ordinary door.
+
 **Connecting houses and walks:** A turquoise marker shows when a new house will connect to a nearby
 walkway end or split a span at its door. Walkways also snap to nearby exposed walls. Hold Cmd or
 Ctrl to bypass snapping while placing either. A house snapped to a cliff path can cut a terrace at the
