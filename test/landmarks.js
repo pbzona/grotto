@@ -29,5 +29,19 @@
   ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
   // houses can't be dropped into a landmark
   ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
+  {
+    // A deep dredged quay used to leave the piles hanging at a fixed depth.
+    const { MeshBuilder } = await import('/src/mesh.ts');
+    const { buildGrotto } = await import('/src/landmarks.ts');
+    const { World, BASE_Y, WATER_Y } = await import('/src/world.ts');
+    const deep = new World(); deep.heights.fill(0); deep.load(deep.save());
+    const piles = [], planks = [], mesh = new MeshBuilder(); mesh.xf = q => q;
+    mesh.cyl = (x, z, y, top, radius) => { if (radius === .07 && y < 0) piles.push({ x, z, y, top }); };
+    mesh.box = (lo, hi) => planks.push([lo, hi]);
+    buildGrotto(mesh, deep, { ...gr, opts: { size: 2, arch: 'wide', dock: 'both' } }, []);
+    ok('quay piles reach dredged seabed', piles.some(p => p.z > 0) && piles.every(p => p.z < 0 || p.y < BASE_Y - WATER_Y));
+    ok('inner piles meet actual tapered planks', piles.some(p => p.z < 0) && piles.every(p => p.z >= 0 || planks.some(([lo, hi]) =>
+      lo[0] <= p.x && hi[0] >= p.x && lo[2] <= p.z && hi[2] >= p.z && lo[1] <= p.top && hi[1] >= p.top)));
+  }
   return R.join('\n');
 })()

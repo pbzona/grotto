@@ -117,12 +117,27 @@ export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
     mb.paint(hexRGB("#9c7b58"), M.plank);
     // planks run out past the mouth and turn along the cliff foot to the quay
     const z0 = ARM_Z1, nb = Math.floor((D * 0.85 + z0) / 0.24);
-    for (let k = 0; k < nb; k++) { const z = z0 - 0.1 - k * 0.24; const v = Math.max(0, -z / D), xw = sd * Math.min(Math.abs(xa), Math.abs(wallX(sd, deckY, v)) - 0.06); mb.box([Math.min(xw, xb), deckY - 0.06, z - 0.1], [Math.max(xw, xb), deckY, z + 0.1]); }
+    const plank = (k: number) => {
+      const z = z0 - 0.1 - k * 0.24, v = Math.max(0, -z / D);
+      return { z, xw: sd * Math.min(Math.abs(xa), Math.abs(wallX(sd, deckY, v)) - 0.06) };
+    };
+    for (let k = 0; k < nb; k++) {
+      const { xw, z } = plank(k);
+      mb.box([Math.min(xw, xb), deckY - 0.06, z - 0.1], [Math.max(xw, xb), deckY, z + 0.1]);
+    }
     mb.paint(hexRGB("#4c3b2e"), M.plank);
-    for (let k = 0; k < 5; k++) for (const x of [x0 + 0.1, x1 - 0.1]) mb.cyl(x, z0 - 0.1 - k * (z0 + D * 0.84) / 4, -1.5, deckY - 0.05, 0.07, 0.07, 6);
+    const pile = (x: number, z: number) => {
+      const seabed = H(w, p.x + x * c - z * s, p.z + x * s + z * c) - WATER_Y;
+      const bed = z < 0 ? Math.max(seabed, floorY(x, z)) : seabed;
+      if (bed < deckY - 0.06) mb.cyl(x, z, bed - 0.12, deckY - 0.05, 0.07, 0.07, 6);
+    };
+    // Keep even the last pair under a real plank as the cave narrows.
+    for (let k = 0; k < 5; k++) {
+      const { xw, z } = plank(Math.round(k * (nb - 1) / 4));
+      pile(xw - sd * 0.1, z); pile(xb + sd * 0.1, z);
+    }
     const q = grottoQuays(p).find(o => Math.sign(o.lx) === sd)!;
     const qa = Math.abs(q.qx) - q.half, qb = Math.abs(q.qx) + q.half, za = q.qz - q.half, zb2 = q.qz + q.half;
-    const pile = (x: number, z: number) => { const gy = w.height(clampN(p.x + x * c - z * s), clampN(p.z + x * s + z * c)) - WATER_Y; if (deckY - 0.05 - gy > 0.1) mb.cyl(x, z, Math.max(-1.5, gy - 0.1), deckY - 0.05, 0.07, 0.07, 6); };
     mb.paint(hexRGB("#9c7b58"), M.plank);
     for (let x = Math.abs(xa) - 0.02; x < qa; x += 0.24) { const e = Math.min(qa, x + 0.22); mb.box([Math.min(sd * x, sd * e), deckY - 0.06, ARM_Z0], [Math.max(sd * x, sd * e), deckY, ARM_Z1]); }
     for (let z = za; z < zb2 - 0.01; z += 0.235) mb.box([Math.min(sd * qa, sd * qb), deckY - 0.06, z], [Math.max(sd * qa, sd * qb), deckY, Math.min(zb2, z + 0.215)]);

@@ -377,3 +377,20 @@ test("the expanded corner supports houses, terrain and paint through save and re
   assert.ok(copy.paint.at(-3)! > 0);
   assert.deepEqual(copy.save(), world.save());
 });
+
+
+test("keyed stone keeps the ground floor above a raised bank after reload", () => {
+  const { world } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23)]);
+  h.foundation = "keyed";
+  world.houses.set(h.id, h);
+  const original = houseLayout(world, h).base;
+  for (let x = 20; x <= 23; x++) for (const z of [20, 21]) world.setLevel(x, z, 13);
+  const raised = houseLayout(world, h);
+  assert.ok(raised.base > original + 1 && raised.gmax - raised.base <= 0.425);
+  world.load(world.save());
+  assert.equal(houseLayout(world, world.houses.get(h.id)!).base, raised.base);
+  world.heights.fill(0);
+  const quay = houseLayout(world, h);
+  assert.ok(quay.plinth && !quay.stilts && quay.base === DECK_Y);
+});
