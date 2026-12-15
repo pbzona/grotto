@@ -3,6 +3,7 @@ import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, is
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { fitLandmark, landmarkClash } from "./placement.ts";
+import { propProblem } from "./prop-rules.ts";
 import { editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
 
@@ -650,15 +651,25 @@ export class WorldOps {
     if (!current) return { ok: false, why: "Prop no longer exists" };
     const candidate = { ...current, ...patch };
     if (![candidate.x, candidate.z, candidate.rot, candidate.seed].every(Number.isFinite)) return { ok: false, why: "Invalid prop position or variant" };
+    if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
     if (isLandmark(candidate.type)) {
       const moving = patch.x !== undefined || patch.z !== undefined;
-      const fit = fitLandmark(this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving);
+      // Cosmetic/rotation edits validate in place. Only an already-clashing legacy site may search nearby to repair.
+      const conflicted = !moving && !!landmarkClash(this.world, current);
+      const fit = fitLandmark(this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving || !conflicted);
       if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
       if (isShop(candidate.type) && patch.rot !== undefined && Math.cos(fit.rot - candidate.rot) < 0.99) return { ok: false, why: "That entrance won't fit here" };
-      candidate.x = fit.x; candidate.z = fit.z;
+      candidate.x = moving || conflicted ? fit.x : current.x;
+      candidate.z = moving || conflicted ? fit.z : current.z;
       if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0 ? Math.PI : 0);
+      if (!moving && !conflicted) {
+        const clash = landmarkClash(this.world, candidate);
+        if (clash) return { ok: false, why: clash };
+      }
+    } else {
+      const why = propProblem(this.world, candidate);
+      if (why) return { ok: false, why };
     }
-    if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
     this.world.props.set(id, candidate);
     if (candidate.type === "grotto") this.world.rebuildCarving();
     return { ok: true, value: candidate, change: propChange(candidate.type) };
