@@ -12,3 +12,5 @@ Graphics pass: lowered terrace decks with rigid rails, fitted corner posts under
 Wall highlights now sit behind trim. Walkways preview settled graph geometry and support reversible cliff paths, level grading and optional rails. Houses and walks snap in both directions with Cmd/Ctrl bypass. New junctions require 60 degrees between spans (80 for stairs) and enough run between landings. Existing saves are not rerouted.
 
 Final verification: pnpm run check (128 tests, typecheck and build) and pnpm run test:browser passed. Inspected desktop and narrow controls, a railed stone shelf with stairs, a snapped cliff house, and rejected versus accepted turns.
+
+Expanded the grid to 54×54, retaining the hand-built harbour and shaping a buildable eastern terrace. First check passed (129 tests); inspected the WebGL starter view.

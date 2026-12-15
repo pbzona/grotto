@@ -38,4 +38,4 @@ test("every preset reaches the sea, has a beach and room to build", () => {
   }
 });
 
-const CLASSIC_HEIGHTS = 2898397406, CLASSIC_PAINT = 1682681541; // pinned from the pre-preset generator
+const CLASSIC_HEIGHTS = 2791243704, CLASSIC_PAINT = 3935127261; // pinned from the 54-cell starter harbour

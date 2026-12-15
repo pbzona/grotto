@@ -1,4 +1,5 @@
 (async () => {
+  const { N } = await import('/src/world.ts');
   const { app, tools, ui, world, camera, controls, renderer } = window.__grotto;
   const { houseLayout, villagerHomes } = await import('/src/house-model.ts');
   const { jointOf, deckAt } = await import('/src/walks.ts');
@@ -13,7 +14,7 @@
   const click = (p, extra) => { for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p, extra); };
   const mod = (meta, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { key: meta ? 'Meta' : 'Control', metaKey: meta && down, ctrlKey: !meta && down }));
   world.clear(); world.heights.fill(9);
-  for (let x = 0; x < 48; x++) for (let z = 0; z < 20; z++) world.setLevel(x, z, 14);
+  for (let x = 0; x < N; x++) for (let z = 0; z < 20; z++) world.setLevel(x, z, 14);
   const a = app.addNode(12, 20, 2.12), b = app.addNode(24, 20, 2.12);
   app.addEdge(a, b, 'path', 1.1, true);
   app.markAll(); app.update(0);

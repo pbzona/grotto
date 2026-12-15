@@ -1,4 +1,5 @@
 (async () => {
+  const { N } = await import('/src/world.ts');
   const g = window.__grotto, a = g.app, w = g.world, t = g.tools, c = g.renderer.domElement, results = [];
   const ok = (name, condition) => { if (!condition) throw new Error(name); results.push('PASS ' + name); };
   const state = () => JSON.stringify(w.save());
@@ -74,7 +75,7 @@
   const boat = a.boats[0].mesh; a.changed({ structures: true }); a.update(0);
   ok('unrelated rebuild retains boat geometry', a.boats[0].mesh === boat);
 
-  reset(); const green = (3 * 48 + 3) * 4 + 2;
+  reset(); const green = (3 * N + 3) * 4 + 2;
   w.paint[green] = 0; a.changed({ paint: true }); a.update(0);
   const beforeGreen = a.scatterCache.part;
   w.paint[green] = 255; a.changed({ paint: true }); a.update(0);
@@ -236,8 +237,8 @@
       a.hour = h; g.updateVillagers(0);
       const p = sl.pose;
       if (Math.hypot(water.wake.z, water.wake.w) > 0.5 && water.wake.x === p.x && water.wake.y === p.z) wake = true;
-      if (p.vis > 0.05) worst = Math.min(worst, 0.2 - w.height(Math.min(47.9, Math.max(0.1, p.x)), Math.min(47.9, Math.max(0.1, p.z))));
-      if (p.x < 0 || p.z < 0 || p.x > 48 || p.z > 48) edge = true;
+      if (p.vis > 0.05) worst = Math.min(worst, 0.2 - w.height(Math.min(N - 0.1, Math.max(0.1, p.x)), Math.min(N - 0.1, Math.max(0.1, p.z))));
+      if (p.x < 0 || p.z < 0 || p.x > N || p.z > N) edge = true;
     }
     ok('the wake follows the moving sloop', wake);
     ok('the village sloop sails out past the map edge over deep water', edge && worst > 0.4, `depth ${worst.toFixed(2)}`);

@@ -62,6 +62,7 @@ props: `level()` and `height()` return the carved surface, while `baseLevel()` a
 `height(x, z, true)` read the underlying terrain. Terraforming edits the base, including beneath
 a grotto. Moving or removing a grotto reveals those edits.
 
+The buildable grid is 54×54 cells. Older 48×48 maps cannot be loaded.
 JSON saves use version 2 and store base terrain, with no carved-cell backups. Version 1 saves
 migrate their saved original levels on load. Loading validates the complete payload before
 changing the live world. Imports restore the saved hour as well. Autosave skips provisional

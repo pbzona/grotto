@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
+import { N, World, carveCove, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "../src/world.ts";
 import { WorldOps, type RemoveTarget } from "../src/world-ops.ts";
 import { Edits } from "../src/edits.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
@@ -357,4 +357,20 @@ test("removalOf names exactly what each removal takes, without changing the worl
   assert.equal(world.houses.get("h")!.volumes.length, 1);
   assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 1 })!.house, { id: "h", vi: null });
   for (const target of [{ kind: "house", id: "x", vi: 0 }, { kind: "node", id: "x" }, { kind: "edge", id: "x" }, { kind: "prop", id: "x" }] as RemoveTarget[]) assert.equal(ops.removalOf(target), null);
+});
+
+
+test("the expanded corner supports houses, terrain and paint through save and reload", () => {
+  const { world, ops } = blank();
+  assert.equal(N, 54);
+  const home = makeHouse("corner", 0.4, [newVolume(49, 49, 52, 52)], 2);
+  assert.ok(ops.placeHouse(home).ok);
+  world.setLevel(N - 1, N - 1, 11);
+  ops.paintDisc("cobble", N - 0.5, N - 0.5, 1);
+  const copy = new World();
+  copy.load(world.save());
+  assert.ok(copy.houseAt(50, 50));
+  assert.equal(copy.level(N - 1, N - 1), 11);
+  assert.ok(copy.paint.at(-3)! > 0);
+  assert.deepEqual(copy.save(), world.save());
 });

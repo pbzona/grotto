@@ -1,4 +1,5 @@
 (async () => {
+  const { N } = await import('/src/world.ts');
   const { app, tools, ui, world, camera, controls, renderer } = window.__grotto;
   const { RES, GRID } = await import('/src/terrain.ts');
   const canvas = renderer.domElement, results = [];
@@ -13,7 +14,7 @@
   const click = p => { for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p); };
   // A raised shoulder along the north bank. Drag from low ground onto the lip, then climb away from it.
   world.clear(); world.heights.fill(9);
-  for (let z = 0; z < 48; z++) for (let x = 0; x < 48; x++) {
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
     if (z >= 27) world.setLevel(x, z, 0);
     else if (z < 19 || (x >= 18 && z < 21)) world.setLevel(x, z, 14);
   }

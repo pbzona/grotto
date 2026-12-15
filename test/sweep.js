@@ -1,4 +1,5 @@
 (async () => {
+  const { N } = await import('/src/world.ts');
   const g = window.__grotto, a = g.app, t = g.tools, w = g.world, R = [];
   const c = g.renderer.domElement;
   const scr = (x, y, z) => { g.camera.updateMatrixWorld(); const v = new (g.camera.position.constructor)(x, y, z).project(g.camera); const r = c.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; };
@@ -15,7 +16,7 @@
   key('Control'); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })); flush(); ok('undo terrain', w.level(12, 17) === lv0);
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })); flush(); ok('redo terrain', w.level(12, 17) > lv0);
   // paint
-  key('5'); t.paintType = 'cobble'; const p0 = w.paint[(20 * 48 + 14) * 4 + 1]; drag(scr(14.5, 3.5, 20.5), scr(15.5, 3.5, 20.5)); ok('paint cobble', w.paint[(20 * 48 + 14) * 4 + 1] > p0);
+  key('5'); t.paintType = 'cobble'; const p0 = w.paint[(20 * N + 14) * 4 + 1]; drag(scr(14.5, 3.5, 20.5), scr(15.5, 3.5, 20.5)); ok('paint cobble', w.paint[(20 * N + 14) * 4 + 1] > p0);
   // props: palm on land, boat on water, boat on land refused
   key('6'); t.propType = 'palm'; let np = w.props.size; click(scr(13, 3.5, 22)); ok('place palm', w.props.size === np + 1);
   t.propType = 'rowboat'; np = w.props.size; click(scr(22, 0.2, 35)); ok('place boat on water', w.props.size === np + 1);

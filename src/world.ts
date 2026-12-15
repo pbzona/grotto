@@ -1,7 +1,7 @@
 // World model for Grotto: a terraced cove heightfield, painted surface, parametric houses,
 // a walkway graph (docks, piers, boardwalks, stairs, rope bridges) and free-placed props.
 
-export const N = 48;               // the cove is N x N cells (1 unit each)
+export const N = 54;               // the cove is N x N cells (1 unit each)
 export const STEP = 0.5;           // height of one terrace level
 export const BASE_Y = -2.5;        // world y of level 0 (deep seabed)
 export const MAX_LEVEL = 24;
@@ -658,8 +658,11 @@ function seaStack(w: World, x: number, z: number, l: number) {
 }
 
 function carveClassic(w: World, fbm: Noise, rnd: (() => number) | null) {
+  // The starter pier, beach and cliff stairs are authored in a 48-cell harbour.
+  // Grow beyond them instead of moving the shoreline out from under the town.
+  const span = rnd ? N : 48;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const u = (i + 0.5) / N - 0.5, v = (j + 0.5) / N;
+    const u = (i + 0.5) / span - 0.5, v = (j + 0.5) / span;
     const n = fbm(i * 0.13, j * 0.13), n2 = fbm(i * 0.31 + 11, j * 0.31 + 5);
     // lagoon: an ellipse pushed south, wobbly shoreline
     const r = Math.hypot(u * 1.75, (v - 0.64) * 1.45) + (n - 0.5) * 0.12;
@@ -676,10 +679,15 @@ function carveClassic(w: World, fbm: Noise, rnd: (() => number) | null) {
     else L = 15 + Math.round(n * 5 + n2 * 2);                  // cliff tops
     // headlands drop into the open sea at the southern edge
     if (v > 0.9 && !mouth) { const t = (v - 0.9) / 0.1; L = Math.round(L * (1 - t * 0.35)); }
+    // A broad shoulder behind the east shore, with a gentle rim of higher rock.
+    if (!rnd) {
+      const shelf = sstep(1.25, 0.85, Math.hypot((i - 47) / 8, (j - 23) / 12));
+      L += (12 - L) * shelf;
+    }
     w.setLevel(i, j, clampL(L));
   }
   // a pair of sea stacks guarding the mouth
-  const stacks: [number, number, number][] = rnd ? [[14 + Math.floor(rnd() * 4), 41 + Math.floor(rnd() * 3), 11 + Math.floor(rnd() * 4)], [30 + Math.floor(rnd() * 4), 41 + Math.floor(rnd() * 3), 10 + Math.floor(rnd() * 4)]] : [[16, 43, 13], [31, 42, 11]];
+  const stacks: [number, number, number][] = rnd ? [[N / 2 - 10 + Math.floor(rnd() * 4), N - 7 + Math.floor(rnd() * 3), 11 + Math.floor(rnd() * 4)], [N / 2 + 6 + Math.floor(rnd() * 4), N - 7 + Math.floor(rnd() * 3), 10 + Math.floor(rnd() * 4)]] : [[16, 43, 13], [31, 42, 11]];
   for (const [x, z, l] of stacks) seaStack(w, x, z, l);
 }
 
@@ -705,7 +713,7 @@ function carveFjord(w: World, fbm: Noise, rnd: () => number) {
     w.setLevel(i, j, clampL(L));
   }
   // a lone skerry near the mouth
-  seaStack(w, 20 + Math.floor(rnd() * 8), 41 + Math.floor(rnd() * 3), 9 + Math.floor(rnd() * 3));
+  seaStack(w, N / 2 - 4 + Math.floor(rnd() * 8), N - 7 + Math.floor(rnd() * 3), 9 + Math.floor(rnd() * 3));
 }
 
 /** Open water with a handful of islands, one big enough for a village. */

@@ -66,7 +66,8 @@ async function boot() {
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   sun.castShadow = true;
   const sc = sun.shadow.camera as THREE.OrthographicCamera;
-  sc.left = -36; sc.right = 36; sc.top = 36; sc.bottom = -36; sc.near = 1; sc.far = 160;
+  const extent = N * 0.75; // half the diagonal plus room for rooflines
+  sc.left = -extent; sc.right = extent; sc.top = extent; sc.bottom = -extent; sc.near = 1; sc.far = 160;
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04; sun.shadow.radius = 3;
   const center = new THREE.Vector3(N / 2, 1, N / 2);
   sun.target.position.copy(center);
@@ -310,7 +311,7 @@ async function boot() {
       axes: "x east, y up, z south", tool: tools.tool, selection: tools.sel,
       category: ui.panel.querySelector("[data-group][aria-pressed=true]")?.textContent ?? null,
       piece: ui.panel.querySelector<HTMLElement>("[data-item][aria-pressed=true]")?.dataset.item ?? null,
-      houses: world.houses.size, props: world.props.size,
+      grid: N, houses: world.houses.size, props: world.props.size,
     });
     (window as any).advanceTime = (ms: number) => {
       const steps = Math.max(1, Math.round(ms / (1000 / 60)));

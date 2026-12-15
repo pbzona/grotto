@@ -3,7 +3,7 @@
   const ok = (name, yes, note = '') => R.push(`${yes ? 'PASS' : 'FAIL'} ${name} ${note}`);
   const { buildShop, marketVendor } = await import('/src/shops.ts');
   const { MeshBuilder } = await import('/src/mesh.ts');
-  const { shopBase } = await import('/src/world.ts');
+  const { N, shopBase } = await import('/src/world.ts');
   const facesAt = (m, axis, plane, u, v) => {
     const side = [0, 1, 2].filter(k => k !== axis), total = [];
     for (let i = 0; i < m.idx.length; i += 3) {
@@ -100,7 +100,7 @@
   }
   const { fitLandmark } = await import('/src/landmarks.ts');
   const coast = new w.constructor(); coast.heights.fill(2);
-  for (let j = 0; j < 24; j++) for (let i = 0; i < 48; i++) coast.setLevel(i, j, 8);
+  for (let j = 0; j < 24; j++) for (let i = 0; i < N; i++) coast.setLevel(i, j, 8);
   ok('boatyard needs shallow water in front', !fitLandmark(coast, 'boatyard', 24, 8, 0.3, {}, false).ok);
   ok('boatyard finds a site along a beach', fitLandmark(coast, 'boatyard', 24, 21, 0.3, {}, false).ok);
   const sea = new w.constructor(); sea.heights.fill(2);

@@ -1,8 +1,9 @@
 (() => {
   const g = window.__grotto, { app, world, tools, camera, controls, renderer } = g;
   const THREE = camera.position.constructor;
+  const N = world.save().n;
   world.clear();
-  for (let z = 0; z < 48; z++) for (let x = 0; x < 48; x++) world.setLevel(x, z, z < 22 ? 10 : 5);
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) world.setLevel(x, z, z < 22 ? 10 : 5);
   const h = { id: 'drag-house', seed: 0.3, palette: 0, style: 'plaster', foundation: 'auto', shutters: false, boxes: false, awning: false,
     volumes: [{ x0: 22.5, z0: 24, x1: 25.5, z1: 27, floors: 1, roof: 'gable', ridgeX: null, pitch: 1, curve: 0.3, overhang: 0.22 }] };
   world.houses.set(h.id, h);
