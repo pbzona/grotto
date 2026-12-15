@@ -8,7 +8,8 @@ import { nearestWallDock } from "./house-snap.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
 import { defaultPathY } from "./walkway-rules.ts";
-import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
+import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, surfaceAt } from "./props.ts";
+import { propProblem } from "./prop-rules.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
 import { doorEnds, liftVolumes, type DoorEnd, type HouseEdit } from "./house-ops.ts";
@@ -421,7 +422,7 @@ export class Tools {
         } else {
           const p = this.world.props.get(d.id); if (!p) break;
           const result = this.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 });
-          if (!result.ok) break;
+          if (!result.ok) { this.toastSoft(result.why); break; }
           d.changed = true; this.app.recordChange(result.change);
           this.refreshHandles(); this.refreshHighlight();
           break;
@@ -1168,28 +1169,6 @@ export class Tools {
     this.app.changed({ structures: true });
     this.updateGhost();
   }
-  /** Is a walkway within r of this point (edges as capsules, landings as discs)? */
-  private nearWalk(x: number, z: number, r: number) {
-    const w = this.world;
-    for (const n of w.nodes.values()) if (w.edgesOf(n.id).length && Math.hypot(n.x - x, n.z - z) < landingRadius(w, n) + r) return true;
-    for (const e of w.edges.values()) {
-      const a = w.nodes.get(e.a), b = w.nodes.get(e.b); if (!a || !b) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
-      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + r) return true;
-    }
-    return false;
-  }
-  private onDeck(x: number, z: number) {
-    for (const n of this.world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < landingRadius(this.world, n)) return true;
-    for (const e of this.world.edges.values()) {
-      const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b); if (!a || !b) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
-      if (t >= 0 && t <= 1 && Math.abs((x - a.x) * dz - (z - a.z) * dx) / Math.sqrt(L2) < e.width / 2) return true;
-    }
-    return false;
-  }
   /** What the remove tool is pointing at: the same pick a click uses. */
   private aimErase(): Selection | null { const p = this.pick(); return p ? this.ownerToSel(p.owner) : null; }
   private eraseAt() {
@@ -1404,33 +1383,8 @@ export class Tools {
   private toastSoft(msg: string) { const now = performance.now(); if (now - this.softT > 1800) { this.softT = now; this.toast(msg); } }
   /** Can this prop go here? The ghost turns coral when not, and placing is refused with the same reason. */
   propCheck(type: PropType, x: number, z: number): { ok: boolean; why?: string } {
-    const w = this.world, info = PROP_INFO[type];
-    if (x < 0.3 || z < 0.3 || x > N - 0.3 || z > N - 0.3) return { ok: false, why: "Too close to the edge" };
-    const water = w.height(x, z) < WATER_Y - 0.25;
-    if (info.water) {
-      if (!water) return { ok: false, why: "Boats need water" };
-      if (w.houseAt(x, z, info.r * 0.5)) return { ok: false, why: "A house is in the way" };
-      if (this.nearWalk(x, z, info.r * 0.55)) return { ok: false, why: "A dock is in the way" };
-      for (const p of w.props.values()) if (PROP_INFO[p.type]?.water && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return { ok: false, why: "Another boat is moored there" };
-      return { ok: true };
-    }
-    if (info.big) {
-      if (w.houseAt(x, z, info.r * 0.6)) return { ok: false, why: "A house is in the way" };
-      if (this.nearWalk(x, z, info.r * 0.5)) return { ok: false, why: "A walkway is in the way" };
-      for (const p of w.props.values()) if (PROP_INFO[p.type]?.big && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return { ok: false, why: "Too close to another landmark" };
-      return { ok: true };
-    }
-    if (isGreenery(type)) {
-      if (water) return { ok: false, why: "Needs land to grow on" };
-      if (w.houseAt(x, z, 0.2) || this.onDeck(x, z) || this.nearWalk(x, z, 0.15)) return { ok: false, why: "Won't grow through a walkway or house" };
-      const e = 0.35, sl = Math.max(Math.abs(w.height(x + e, z) - w.height(x - e, z)), Math.abs(w.height(x, z + e) - w.height(x, z - e))) / (2 * e);
-      if (sl > 1.4) return { ok: false, why: "Too steep to take root" };
-      if (type === "palm" && palmPierces(w, { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed })) return { ok: false, why: "It would lean through the walkway — turn it (R)" };
-      return { ok: true };
-    }
-    if (surfaceAt(w, x, z) < WATER_Y - 0.25) return { ok: false, why: "That would sink — put it on land or a deck" };
-    if (w.houseAt(x, z, 0.05)) return { ok: false, why: "A house is in the way" };
-    return { ok: true };
+    const why = propProblem(this.world, { type, x, z, rot: this.propRot, seed: this.propSeed });
+    return why ? { ok: false, why } : { ok: true };
   }
 
   /** WASD / arrow keys pan the camera target; called every frame. */

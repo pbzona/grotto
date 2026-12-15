@@ -4,6 +4,7 @@ import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, is
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { boardingRoutes, clearApproach, hullAccess } from "./hull-access.ts";
 import { fitLandmark, landmarkClash, type Fit } from "./placement.ts";
+import { propProblem } from "./prop-rules.ts";
 import { editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
 
@@ -484,20 +485,23 @@ export class WorldOps {
       if (i >= 0 && j >= 0 && i < N && j < N && Math.hypot(i + 0.5 - x, j + 0.5 - z) <= r) cells.push([i, j]);
     }
     const orig = cells.map(([i, j]) => this.world.baseLevel(i, j));
-    let changed = false;
-    cells.forEach(([i, j], k) => {
+    const next = cells.map(([i, j], k) => {
       const l = orig[k];
-      let next = l;
-      if (op === "raise") next = l + 1;
-      else if (op === "lower") next = l - 1;
-      else if (op === "flatten") next = l + Math.sign((flat ?? l) - l);
+      let value = l;
+      if (op === "raise") value = l + 1;
+      else if (op === "lower") value = l - 1;
+      else if (op === "flatten") value = l + Math.sign((flat ?? l) - l);
       else {
+        // Read every neighbour from the pre-stroke world: writing as we went smeared the result.
         let sum = 0;
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) sum += this.world.baseLevel(i + di, j + dj);
-        next = Math.round(sum / 9);
+        value = Math.round(sum / 9);
       }
-      next = Math.max(0, Math.min(MAX_LEVEL, next));
-      if (next !== l) { this.world.setLevel(i, j, next); changed = true; }
+      return Math.max(0, Math.min(MAX_LEVEL, value));
+    });
+    let changed = false;
+    cells.forEach(([i, j], k) => {
+      if (next[k] !== orig[k]) { this.world.setLevel(i, j, next[k]); changed = true; }
     });
     return changed ? { terrain: true } : null;
   }
@@ -703,15 +707,25 @@ export class WorldOps {
     if (![candidate.x, candidate.z, candidate.rot, candidate.seed].every(Number.isFinite)) return { ok: false, why: "Invalid prop position or variant" };
     const scratch = current.type === "hull" && [...this.world.edges.values()].some(e => e.tavern === id) ? this.previewWorld() : null;
     if (scratch) new WorldOps(scratch).detachTavern(id);
+    if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
     if (isLandmark(candidate.type)) {
       const moving = patch.x !== undefined || patch.z !== undefined;
-      const fit = fitLandmark(scratch ?? this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving);
+      // Cosmetic/rotation edits validate in place. Only an already-clashing legacy site may search nearby to repair.
+      const conflicted = !moving && !!landmarkClash(this.world, current);
+      const fit = fitLandmark(scratch ?? this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving || !conflicted);
       if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
       if (isShop(candidate.type) && patch.rot !== undefined && Math.cos(fit.rot - candidate.rot) < 0.99) return { ok: false, why: "That entrance won't fit here" };
-      candidate.x = fit.x; candidate.z = fit.z;
+      candidate.x = moving || conflicted ? fit.x : current.x;
+      candidate.z = moving || conflicted ? fit.z : current.z;
       if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0 ? Math.PI : 0);
+      if (!moving && !conflicted) {
+        const clash = landmarkClash(scratch ?? this.world, candidate);
+        if (clash) return { ok: false, why: clash };
+      }
+    } else {
+      const why = propProblem(this.world, candidate);
+      if (why) return { ok: false, why };
     }
-    if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
     if (scratch) {
       if (landmarkClash(scratch, candidate)) return { ok: false, why: "That approach is blocked" };
       const a = hullAccess(this.world, current).landing, b = hullAccess(scratch, candidate).landing;

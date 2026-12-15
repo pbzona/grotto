@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, grottoTies, type Prop, type ShopType } from "../src/world.ts";
+import { seedCove, seedStarter } from "../src/seed.ts";
 import { makeHouse } from "../src/house-model.ts";
 import { fitLandmark, landmarkClash } from "../src/placement.ts";
 import { WorldOps } from "../src/world-ops.ts";
@@ -246,6 +247,43 @@ test("placement order is symmetric: a landmark cannot be placed over a walkway",
   assert.equal(fitLandmark(w, "market", 24, 24, 0.25, {}, false, "ghost", 0, true).ok, false);
   assert.equal(fitLandmark(w, "lighthouse", 24, 24, 0.4, {}, false, "ghost", undefined, true).ok, false);
   assert.equal(fitLandmark(w, "hull", 24, 24, 0.4, {}, false, "ghost", undefined, true).ok, false);
+});
+
+test("cosmetic variants, rerolls and turns keep a placed landmark at its site", () => {
+  // Classic cove seed 5: the market at (38, 44.5) is the reported case.
+  const w = new World(); carveCove(w, "classic", 5); seedCove(new WorldOps(w), 5);
+  const market = [...w.props.values()].find(p => p.type === "market" && p.x > 35 && p.z > 40)!;
+  assert.ok(market, "seed 5 has a market on the far shore");
+  const at = (p: Prop) => [p.x, p.z];
+  const fixed = at(market);
+  const vendor = new WorldOps(w).reviseProp(market.id, { opts: { ...market.opts, vendor: "flower" } });
+  assert.equal(vendor.ok, true);
+  if (vendor.ok) { assert.deepEqual(at(vendor.value), fixed); assert.equal(vendor.value.opts?.vendor, "flower"); }
+  const reroll = new WorldOps(w).reviseProp(market.id, { seed: 0.77 });
+  assert.equal(reroll.ok, true);
+  if (reroll.ok) assert.deepEqual(at(reroll.value), fixed);
+  const turned = new WorldOps(w).reviseProp(market.id, { rot: market.rot + Math.PI / 2 });
+  assert.equal(turned.ok, true);
+  if (turned.ok) assert.deepEqual(at(turned.value), fixed);
+  assert.equal(landmarkClash(w, w.props.get(market.id)!), null);
+
+  // Starter hull, lighthouse and grotto: cosmetic/seed/rotation edits stay put or reject in place.
+  const starter = new World(), ops = new WorldOps(starter); seedStarter(ops);
+  for (const type of ["hull", "lighthouse", "grotto"] as const) {
+    const p = [...starter.props.values()].find(x => x.type === type)!;
+    assert.ok(p);
+    const patches: Partial<Pick<Prop, "opts" | "seed" | "rot">>[] = type === "hull"
+      ? [{ opts: { ...p.opts, cabin: "tall" } }, { opts: { ...p.opts, roof: "hip" } }, { seed: p.seed + 0.17 }, { rot: p.rot + Math.PI }]
+      : type === "grotto"
+        ? [{ opts: { ...p.opts, arch: "tall" } }, { seed: p.seed + 0.11 }]
+        : [{ seed: p.seed + 0.23 }];
+    for (const patch of patches) {
+      const cur = starter.props.get(p.id)!, before = at(cur), result = ops.reviseProp(p.id, patch);
+      assert.deepEqual(at(starter.props.get(p.id)!), before, `${type} stayed at its site`);
+      if (result.ok) assert.deepEqual(at(result.value), before, `${type} accepted ${JSON.stringify(patch)} in place`);
+      else assert.equal(landmarkClash(starter, starter.props.get(p.id)!), null, `${type} rejection changed nothing`);
+    }
+  }
 });
 
 test("older coves and existing landmarks remain valid", () => {

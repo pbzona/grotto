@@ -1,0 +1,116 @@
+// Pure placement rules for free props and boats, shared by ghost previews and WorldOps moves.
+// Kept free of Three.js and DOM imports so model tests and WorldOps can use it directly.
+import { WATER_Y, N, type World, type Prop } from "./world.ts";
+import { rng } from "./random.ts";
+import { deckAt, landingRadius } from "./walk-profile.ts";
+
+export const PROP_INFO: Record<string, { label: string; water?: boolean; big?: boolean; r: number }> = {
+  palm: { label: "Palm", r: 0.5 }, bougainvillea: { label: "Bougainvillea", r: 0.6 }, scrub: { label: "Scrub", r: 0.45 },
+  rock: { label: "Rock", r: 0.5 }, barrels: { label: "Barrels", r: 0.45 }, crates: { label: "Crates", r: 0.5 },
+  lantern: { label: "Lantern", r: 0.3 }, nets: { label: "Drying nets", r: 0.9 }, laundry: { label: "Laundry", r: 0.9 },
+  crane: { label: "Crane", r: 0.8 }, fruitGarland: { label: "Fruit garland", r: 0.9 }, pennant: { label: "Vendor pennant", r: 0.5 },
+  rowboat: { label: "Rowboat", water: true, r: 1.0 }, sloop: { label: "Sloop", water: true, r: 1.9 },
+  hull: { label: "Hull tavern", big: true, r: 4.2 }, grotto: { label: "Sea grotto", big: true, r: 3.4 }, lighthouse: { label: "Lighthouse", big: true, r: 1.4 },
+  market: { label: "Covered market", big: true, r: 2.7 }, boatyard: { label: "Boatyard", big: true, r: 3.3 }, bakery: { label: "Bakery", big: true, r: 2.4 },
+};
+
+/** Where a prop stands: the ground, or the deck of a walkway it sits on. */
+export function surfaceAt(world: World, x: number, z: number) {
+  return Math.max(world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), deckAt(world, x, z));
+}
+
+/** Palm trunk shape from its seed and options (shared by the mesh and the walkway cover test). */
+export function palmShape(p: Prop) {
+  const r = rng(p.seed);
+  const h0 = 2.4 + r() * 1.2, lean0 = 0.4 + r() * 0.5;
+  return { h: h0 * +(p.opts?.height ?? 1), lean: p.opts?.lean !== undefined ? +p.opts.lean : lean0 };
+}
+
+/** Greenery stands on the ground (never on a deck), with its base sunk to the low side so nothing floats on a slope. */
+export function groundBase(world: World, x: number, z: number, r: number) {
+  let lo = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
+  for (let k = 0; k < 8; k++) lo = Math.min(lo, world.height(Math.min(N, Math.max(0, x + Math.cos(k * 0.785) * r)), Math.min(N, Math.max(0, z + Math.sin(k * 0.785) * r))));
+  return lo - 0.06;
+}
+
+/** Would this palm's leaning trunk pass through a walkway deck? */
+export function palmPierces(world: World, p: Prop) {
+  const { h, lean } = palmShape(p), sc = p.scale ?? 1, c = Math.cos(p.rot), s = Math.sin(p.rot);
+  const y0 = groundBase(world, p.x, p.z, 0.16 * sc);
+  for (let i = 1; i <= 10; i++) {
+    const t = i / 10, off = lean * t * t * sc, x = p.x + c * off, z = p.z + s * off, y = y0 + t * h * sc;
+    for (const e of world.edges.values()) {
+      const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
+      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
+      const u = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
+      if (Math.hypot(a.x + dx * u - x, a.z + dz * u - z) > e.width / 2 + 0.15) continue;
+      const dy = a.y + (b.y - a.y) * u;
+      if (Math.abs(dy - y) < 0.35) return true;
+    }
+  }
+  return false;
+}
+
+/** Is a walkway within r of this point (edges as capsules, landings as discs)? */
+function nearWalk(world: World, x: number, z: number, r: number) {
+  for (const n of world.nodes.values()) if (world.edgesOf(n.id).length && Math.hypot(n.x - x, n.z - z) < landingRadius(world, n) + r) return true;
+  for (const e of world.edges.values()) {
+    const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
+    if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + r) return true;
+  }
+  return false;
+}
+
+function onDeck(world: World, x: number, z: number) {
+  for (const n of world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < landingRadius(world, n)) return true;
+  for (const e of world.edges.values()) {
+    const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
+    const t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
+    if (t >= 0 && t <= 1 && Math.abs((x - a.x) * dz - (z - a.z) * dx) / Math.sqrt(L2) < e.width / 2) return true;
+  }
+  return false;
+}
+
+export type PropLike = Pick<Prop, "type" | "x" | "z" | "rot" | "seed"> & Partial<Pick<Prop, "id" | "opts" | "scale">>;
+
+/** Why this non-landmark prop cannot stand at its position, or null when it can. */
+export function propProblem(world: World, prop: PropLike): string | null {
+  const info = PROP_INFO[prop.type];
+  if (!info) return "Unknown prop";
+  const { x, z } = prop;
+  if (![x, z].every(Number.isFinite)) return "Invalid prop position";
+  if (x < 0.3 || z < 0.3 || x > N - 0.3 || z > N - 0.3) return "Too close to the edge";
+  const water = world.height(x, z) < WATER_Y - 0.25;
+  if (info.water) {
+    if (!water) return "Boats need water";
+    if (world.houseAt(x, z, info.r * 0.5)) return "A house is in the way";
+    if (nearWalk(world, x, z, info.r * 0.55)) return "A dock is in the way";
+    for (const p of world.props.values())
+      if (p.id !== prop.id && PROP_INFO[p.type]?.water && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return "Another boat is moored there";
+    return null;
+  }
+  if (info.big) {
+    if (world.houseAt(x, z, info.r * 0.6)) return "A house is in the way";
+    if (nearWalk(world, x, z, info.r * 0.5)) return "A walkway is in the way";
+    for (const p of world.props.values())
+      if (p.id !== prop.id && PROP_INFO[p.type]?.big && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return "Too close to another landmark";
+    return null;
+  }
+  if (prop.type === "palm" || prop.type === "bougainvillea" || prop.type === "scrub" || prop.type === "rock") {
+    if (water) return "Needs land to grow on";
+    if (world.houseAt(x, z, 0.2) || onDeck(world, x, z) || nearWalk(world, x, z, 0.15)) return "Won't grow through a walkway or house";
+    const e = 0.35, sl = Math.max(Math.abs(world.height(x + e, z) - world.height(x - e, z)), Math.abs(world.height(x, z + e) - world.height(x, z - e))) / (2 * e);
+    if (sl > 1.4) return "Too steep to take root";
+    if (prop.type === "palm") {
+      const palm: Prop = { id: prop.id ?? "ghost", type: prop.type, x, z, rot: prop.rot, seed: prop.seed, ...(prop.opts !== undefined ? { opts: prop.opts } : {}), ...(prop.scale !== undefined ? { scale: prop.scale } : {}) };
+      if (palmPierces(world, palm)) return "It would lean through the walkway — turn it (R)";
+    }
+    return null;
+  }
+  if (surfaceAt(world, x, z) < WATER_Y - 0.25) return "That would sink — put it on land or a deck";
+  if (world.houseAt(x, z, 0.05)) return "A house is in the way";
+  return null;
+}
