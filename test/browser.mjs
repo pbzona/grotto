@@ -1,7 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 
-const port = 5175, origin = `http://127.0.0.1:${port}`, session = `grotto-check-${process.pid}`;
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+const port = await freePort(), origin = `http://127.0.0.1:${port}`, session = `grotto-check-${process.pid}`;
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { stdio: 'inherit' });
 function browser(args, input) {
   const result = spawnSync('agent-browser', ['--session', session, ...args], { input, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });

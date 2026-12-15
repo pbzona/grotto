@@ -31,18 +31,19 @@ export function landmarkClash(w: World, p: Prop): string | null {
     }
     const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
     const tieEdge = p.type === "grotto" && (tied(a) || tied(b));
+    const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const [x, z] of pts) {
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + 0.25) {
         if (isShop(p.type)) {
           const { d } = SHOP_DIMS[p.type];
-          const c = Math.cos(p.rot), s = Math.sin(p.rot);
           const lx = (x - p.x) * c + (z - p.z) * s, lz = -(x - p.x) * s + (z - p.z) * c;
           // Split approach edges may no longer touch the door node. Keep their central corridor open.
           if ((p.type === "boatyard" ? lz < -d / 2 + 0.32 : lz > d / 2 - 0.32) && Math.abs(lx) < Math.max(0.9, e.width / 2 + 0.35)) continue;
         }
-        // A walkway landing on a grotto quay grazes the rock beside the tie, but must not cut through the vault.
-        if (tieEdge && ties.some(q => Math.hypot(q.x - x, q.z - z) < 1.1)) continue;
+        // A walkway tied to a grotto quay may approach across the mouth front and graze the rock beside the tie,
+        // but it must not cut through the vault.
+        if (tieEdge && (ties.some(q => Math.hypot(q.x - x, q.z - z) < 1.1) || -(x - p.x) * s + (z - p.z) * c > 0.8 + 1e-6)) continue;
         return "A walkway is in the way";
       }
     }

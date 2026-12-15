@@ -41,7 +41,8 @@
   for (const kind of ['house', 'edge', 'prop']) {
     reset();
     const item = kind === 'house' ? [...w.houses.values()].find(h => h.volumes[0].roof !== 'flat')
-      : kind === 'edge' ? [...w.edges.values()][0] : [...w.props.values()].find(p => p.type === 'palm');
+      : kind === 'edge' ? [...w.edges.values()].find(e => { const x = w.nodes.get(e.a), y = w.nodes.get(e.b); return x && y && Math.min(x.x, y.x) > 40; })
+      : [...w.props.values()].find(p => p.type === 'palm');
     const label = kind === 'house' ? 'Pitch' : kind === 'edge' ? 'Width' : 'Size';
     t.select({ kind, id: item.id, ...(kind === 'house' ? { vi: 0 } : {}) });
     const range = () => [...document.querySelectorAll('.pr')].find(r => r.querySelector('.pl')?.textContent === label).querySelector('input');

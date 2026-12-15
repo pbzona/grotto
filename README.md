@@ -93,8 +93,9 @@ atomic loading, edit history, edge splitting, grotto modifiers, legacy migration
 edits through undo/redo.
 
 For browser checks, install [agent-browser](https://github.com/vercel-labs/agent-browser) and
-its browser, then run `pnpm run test:browser`. The runner starts Vite on port 5175, runs the
-interaction suites on fresh worlds with forced WebGL and automatic backend selection, and
+its browser, then run `pnpm run test:browser`. The runner starts its own Vite server on an
+ephemeral port with a per-process browser session, so simultaneous runs don't collide. It runs
+the interaction suites on fresh worlds with forced WebGL and automatic backend selection, and
 renders an on-demand frame after each suite. Any failed assertion exits nonzero. The output
 names the actual backend (automatic selection can fall back to WebGL) and reports warmed
 structure-rebuild timings. These timings are diagnostics, not a hardware-independent budget.
