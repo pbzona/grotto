@@ -181,6 +181,9 @@ export class Tools {
       this.shift = e.shiftKey;
       this.setBypassSnap(e.metaKey || e.ctrlKey || e.key === "Meta" || e.key === "Control");
       if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
+      // A range can rebuild its panel on change. Never queue its arrow for a
+      // later frame after focus has moved away from the original input.
+      if (e.code.startsWith("Arrow") && typingIn(document.activeElement)) { this.keys.delete(e.code); return; }
       if (PAN_KEYS.has(e.code)) this.keys.add(e.code);
     });
     window.addEventListener("keyup", e => {
