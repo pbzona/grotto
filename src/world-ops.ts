@@ -1,4 +1,4 @@
-import { junctionProblem } from "./walk-profile.ts";
+import { junctionProblem, walkProfile } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, shopNodeClash, houseRoofReach, grottoTieAt, shopDoorAt, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
@@ -196,14 +196,31 @@ export class WorldOps {
       const L = Math.hypot(B.x - A.x, B.z - A.z); if (L < 0.9 || depth > 5) return;
       const ux = (B.x - A.x) / L, uz = (B.z - A.z) / L, hw = e.width / 2;
       let worst = 0, wt = 0, wg = 0;
-      for (let t = 0.06; t < 0.95; t += 0.04) {
-        const x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t, y = A.y + (B.y - A.y) * t;
+      const ground = (t: number) => {
+        const x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t;
         let g = -Infinity;
         for (const o of [-hw, -hw / 2, 0, hw / 2, hw]) g = Math.max(g, Hc(x - uz * o, z + ux * o));
-        const over = g + 0.1 - y;
+        return g;
+      };
+      for (let t = 0.06; t < 0.95; t += 0.04) {
+        const g = ground(t), over = g + 0.1 - (A.y + (B.y - A.y) * t);
         if (over > worst) { worst = over; wt = t; wg = g; }
       }
       if (worst < 0.06) return;
+      // A small lip may sit entirely beneath the higher end of each tread. Check
+      // before splitting, but keep the original ridge position for real obstructions.
+      const { steps, s0, s1, yAt } = walkProfile(w, e, A, B);
+      if (steps && worst < 0.06 + Math.abs(A.y - B.y) / steps) {
+        let clear = true;
+        for (let i = 0; i < steps && clear; i++) {
+          const start = s0 + (s1 - s0) * i / steps, end = s0 + (s1 - s0) * (i + 1) / steps;
+          const top = Math.max(yAt(start), yAt(end));
+          for (const d of [start, (start + end) / 2, end]) {
+            if (d >= 0 && d <= L && ground(d / L) + 0.04 >= top) clear = false;
+          }
+        }
+        if (clear) return;
+      }
       // never right against an end: that makes stubby sawtooth steps (or a post on top of a post)
       const t = Math.min(1 - 0.4 / L, Math.max(0.4 / L, wt));
       const q = (a: number, b: number) => Math.abs(a - b) < 1e-6 ? a : Math.round((a + (b - a) * t) * 4) / 4; // a straight run stays on its line

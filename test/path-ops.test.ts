@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Edits } from "../src/edits.ts";
 import { seedStarter } from "../src/seed.ts";
 import { jointOf, walkProfile } from "../src/walk-profile.ts";
-import { defaultPathY } from "../src/walkway-rules.ts";
+import { defaultDeckY, defaultPathY } from "../src/walkway-rules.ts";
 import { World } from "../src/world.ts";
 import { WorldOps, type EditResult } from "../src/world-ops.ts";
 
@@ -246,4 +246,21 @@ test("lighthouse: allow a shallow shoulder and an uphill-supported lip, not a cu
   const result = ops.editEdge(blocked.id, { style: "path" });
   assert.ok(!result.ok && /landmark/.test(result.why));
   assert.equal(world.edges.get(blocked.id), blocked);
+});
+
+
+test("small terrace lips beneath the treads leave one editable flight in either direction", () => {
+  const world = new World(), ops = new WorldOps(world); seedStarter(ops);
+  const point = (x: number, z: number) => ({ kind: "new" as const, x, z, y: defaultDeckY(world, x, z), pad: 0 });
+  for (const top of [point(3, 44.5), point(2, 44)]) {
+    const low = point(3, 48);
+    for (const [a, b] of [[top, low], [low, top]]) {
+      const plan = ops.previewWalk(a, b, "deck", 1.1, true);
+      if (!plan.ok) assert.fail(plan.why);
+      const added = [...plan.graph.edges.values()].filter(e => !world.edges.has(e.id));
+      assert.equal(added.length, 1);
+      assert.equal(plan.graph.nodes.size, world.nodes.size + 2);
+      accepted(new WorldOps(plan.graph).editEdge(added[0].id, { style: "path" }));
+    }
+  }
 });
