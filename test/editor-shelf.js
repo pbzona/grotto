@@ -88,5 +88,29 @@
   assert('floors handle is picked and grows on hover', tools.layer.hot === floors && floors.scale.x > restingScale);
   const hot = screen(floors.position);
   assert('hover does not shift the visible floors handle centre', Math.hypot(hot[0] - resting[0], hot[1] - resting[1]) < 0.5);
+  // Force a deterministic rejection after a real accepted preview; the model
+  // collision tests cover the site-specific reasons separately.
+  const range = name => document.querySelector(`#panel input[aria-label="${name}"]`);
+  function gesture(name, op, read, valid, rejected) {
+    const initial = read(), original = app.ops[op];
+    const input = value => { slider.value = value; slider.dispatchEvent(new Event('input')); };
+    let slider = range(name);
+    input(valid);
+    assert(`${name} previews`, read() === valid && valid !== initial);
+    app.ops[op] = () => ({ ok: false, why: 'Too close to the market' });
+    try { input(rejected); } finally { app.ops[op] = original; }
+    assert(`${name} retains last preview and live control`, read() === valid && app.edits.active && slider.isConnected && document.querySelector('#toast').textContent.includes('Too close'));
+    slider.dispatchEvent(new Event('change'));
+    assert(`${name} commits once`, !app.edits.active && +range(name).value === valid && app.undo() && read() === initial);
+    assert(`${name} redo`, app.redo() && read() === valid);
+    for (const cancel of [new KeyboardEvent('keydown', { key: 'Escape' }), new Event('pointercancel')]) {
+      slider = range(name); input(initial); slider.dispatchEvent(cancel);
+      assert(`${name} ${cancel.type} restores preview`, !app.edits.active && read() === valid);
+    }
+  }
+  gesture('Eaves', 'editHouse', () => world.houses.get(added[0].id).volumes[0].overhang, .15, .45);
+  const edge = [...world.edges.values()].find(e => e.style === 'deck' && e.width > .8);
+  tools.select({ kind: 'edge', id: edge.id });
+  gesture('Width', 'editEdge', () => world.edges.get(edge.id).width, .8, 2);
   return log.join('\n');
 })()

@@ -536,8 +536,11 @@ export class UI {
     const slider = (host: HTMLElement, min: number, max: number, step: number, val: number, fn: (v: number) => void) => {
       const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
       const editing = t.tool === "select" && !!t.sel;
+      i.setAttribute("aria-label", host.parentElement!.querySelector(".pl")!.textContent!);
       i.oninput = () => { if (editing && !app.edits.active) app.begin(true); fn(+i.value); };
-      i.onchange = () => { if (editing) { app.commit(); this.refresh(); } };
+      // Returning the thumb to its initial value need not fire change.
+      const finish = () => { if (editing && app.edits.active) { app.commit(); this.refresh(); } };
+      i.onchange = i.onpointerup = finish;
       i.onpointercancel = () => { if (editing) { app.cancel(); this.refresh(); } };
       i.onkeydown = e => { if (editing && e.key === "Escape") { e.stopPropagation(); app.cancel(); this.refresh(); } };
       host.appendChild(i);
@@ -717,7 +720,10 @@ export class UI {
     if (!this.app.edits.active) this.app.begin();
     const patch = op === "style" ? { style: v as WalkStyle } : op === "width" ? { width: v as number } : { rail: v as boolean };
     const result = this.app.ops.editEdge(id, patch);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); this.refresh(); return; }
+    if (!result.ok) {
+      if (op !== "width") { this.app.cancel(); this.refresh(); }
+      this.toast(result.why); return;
+    }
     this.app.recordChange(result.change); this.tools.refreshHandles(); if (!this.app.edits.active) this.refresh();
   }
 }
