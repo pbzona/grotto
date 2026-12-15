@@ -24,3 +24,5 @@ Lighthouse hillside: preserve straight flights across stone/timber seams and che
 Harbour chart and inspector: selected the lighter composition over the bound sketchbook. Paired 1280 and 390 views, checked slider rejection and cancellation, disclosure/focus restoration and tailored prop cards. pnpm run check (132) and both browser backends passed.
 
 Harbour trades: player-placed Net-Menders’ Yard, Cliff Bathhouse and Smugglers’ Storehouse share shop siting, saves and walk ties. The yard leaves the apron empty, the baths use a stone shelf against the bank rather than carving the world, and the hidden hatch faces water. Checked daytime and night views, the 390px shelf, and walkway ties in both placement orders. pnpm run check passed (156 tests); pnpm run test:browser passed WebGL and WebGPU.
+
+Dock repairs: aim the tavern from a pier tip or click a short pier then its stair ring; external rope corners now follow the platform. The lighthouse turn at (3,48) connects to (5,51) in both directions without manual height changes. Verified 162 model tests and both browser backends, including real mouse checks for the near-miss tie and lighthouse climb.

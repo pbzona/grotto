@@ -51,5 +51,57 @@
   if (low(vertices()) > DECK_Y - 0.3) throw new Error('short rope span no longer sags');
   a.x = 6; b.x = 22; b.y = DECK_Y + 5;
   if (low(vertices()) < WATER_Y + 0.15) throw new Error('rope span climbing from a dock dips into the sea');
-  return 'PASS long rope span stays clear of the water\nPASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing';
+  // Sample only the landing mesh, not the rail ends already supplied by each span.
+  const nodeVertices = id => {
+    const mb = new MeshBuilder(); buildWalks(w, mb, { lights: [], foam: [] });
+    const pts = [];
+    mb.triOwner.forEach((owner, t) => {
+      if (mb.owners[owner] !== `w:n:${id}`) return;
+      for (const i of mb.idx.slice(3 * t, 3 * t + 3)) pts.push([mb.pos[3 * i], mb.pos[3 * i + 1], mb.pos[3 * i + 2], mb.mat[i]]);
+    });
+    return pts;
+  };
+  w.edges.clear(); w.nodes.clear();
+  const corner = { id: 'corner', x: 16, z: 20, y: DECK_Y, pad: 0 };
+  w.nodes.set(corner.id, corner);
+  const leg = (id, dx, dz, rise = 0) => {
+    w.nodes.set(id, { id, x: corner.x + dx, z: corner.z + dz, y: DECK_Y + rise, pad: 0 });
+    const e = { id, a: id, b: corner.id, style: 'deck', rail: true, width: 1.1 };
+    w.edges.set(id, e);
+    return e;
+  };
+  const rails = () => nodeVertices(corner.id).filter(([, , , mat]) => mat === M.cloth);
+  const near = (pts, dx, dz) => pts.some(([x, y, z]) => Math.hypot(x - corner.x - dx, z - corner.z - dz) < 0.1 && y > DECK_Y + 0.48);
+  leg('east', 5, 0);
+  const stairs = leg('stairs', 0, 5, 2.5);
+  const outside = rails();
+  if (!near(outside, -0.53, 0) || !near(outside, 0, -0.53) || !near(outside, -0.53, -0.53)) throw new Error('missing outside L between deck and stair rails');
+  if (near(outside, 0.53, 0) || near(outside, 0, 0.53)) throw new Error('landing rails obstruct a span');
+  stairs.rail = false;
+  if (rails().length) throw new Error('landing rails extend onto an unrailed branch');
+  stairs.rail = true;
+  corner.pad = 1.5;
+  if (!near(rails(), -1.46, -1.46)) throw new Error('rails cut across the enlarged pad');
+  corner.pad = 0;
+  w.nodes.get('stairs').x -= 4;
+  if (!rails().length) throw new Error('mitred bend missing outer rails');
+  w.nodes.get('stairs').x += 4;
+  const west = leg('west', -5, 0);
+  stairs.rail = false;
+  const tee = rails();
+  if (!near(tee, 0, -0.53) || near(tee, 0, 0.53)) throw new Error('T junction must rail only the exposed side');
+  west.style = 'path';
+  if (rails().length) throw new Error('dock ropes block a path junction');
+
+  const { hullAccess } = await import('/src/hull-access.ts');
+  const hull = { id: 'hull', type: 'hull', x: 24, z: 24, rot: 0, seed: 7 };
+  w.props.set(hull.id, hull);
+  w.edges.clear(); w.nodes.clear();
+  Object.assign(corner, hullAccess(w, hull).landing);
+  w.nodes.set(corner.id, corner);
+  leg('approach', -5, 0);
+  if (nodeVertices(corner.id).length) throw new Error('tavern landing still has pier-end fittings');
+  corner.z += 0.2;
+  if (!nodeVertices(corner.id).length) throw new Error('nearby independent pier lost its fittings');
+  return 'PASS long rope span stays clear of the water\nPASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing\nPASS dock rails follow exposed corners, bends, pads and junctions\nPASS only exact tavern ties suppress pier fittings';
 })()

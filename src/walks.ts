@@ -1,4 +1,5 @@
-import { WATER_Y, N, grottoTieAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { WATER_Y, N, grottoTieAt, shopDoorAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { tavernTie } from "./hull-access.ts";
 import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3 } from "./mesh.ts";
 import { doorOf, type Light } from "./houses.ts";
 
@@ -68,7 +69,7 @@ function platformSeats(world: World) {
 /** How far a post's own decking reaches from it; 0 when it lays none. Mirrors the cases in `nodeMesh`. */
 function platformReach(world: World, n: WalkNode) {
   const es = world.edgesOf(n.id);
-  if ((!es.length && n.pad <= 0) || grottoTieAt(world, n.x, n.z)) return 0;
+  if ((!es.length && n.pad <= 0) || grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return 0;
   if (n.pad > 0) return n.pad * Math.SQRT2;
   if (groundRopeJoint(world, n)) return 0;
   const joint = jointOf(world, n);
@@ -291,12 +292,55 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   }
 }
 
+/** Follow the exposed rim between neighbouring deck rails. Keep every branch in
+ * angular order, even an unrailed one: its mouth must never be roped across. */
+function landingRails(world: World, mb: MeshBuilder, n: WalkNode, es: WalkEdge[]) {
+  if (doorOf(world, n) || shopDoorAt(world, n.x, n.z, 0.3)) return;
+  const outline = platformOutline(world, n);
+  if (!outline) return;
+  const legs = es.map(e => {
+    const o = world.nodes.get(e.a === n.id ? e.b : e.a)!;
+    const angle = Math.atan2(o.z - n.z, o.x - n.x);
+    if (e.style !== "deck" || !e.rail) return { angle };
+    // Measure outwards from this node, regardless of which way the edge was drawn.
+    const { s0, s1 } = walkProfile(world, e, n, o);
+    if (s1 - s0 <= 0.1) return { angle };
+    const c = Math.cos(angle), s = Math.sin(angle), offset = e.width / 2 - 0.02;
+    const tie = (side: number): V3 => [n.x + c * s0 - s * side * offset, n.y + 0.62, n.z + s * s0 + c * side * offset];
+    return { angle, tie, half: Math.atan2(offset, s0) };
+  }).sort((a, b) => a.angle - b.angle);
+  const turn = 2 * Math.PI;
+  const distance = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+  for (let i = 0; i < legs.length; i++) {
+    const a = legs[i], b = legs[(i + 1) % legs.length];
+    if (!a.tie || !b.tie) continue;
+    const gap = (b.angle - a.angle + turn) % turn;
+    if (gap <= a.half + b.half) continue;
+    const start = a.tie(1), end = b.tie(-1);
+    const corners = outline.map(([x, z]) => ({ x, z, angle: (Math.atan2(z - n.z, x - n.x) - a.angle + turn) % turn }))
+      .filter(p => p.angle > a.half && p.angle < gap - b.half)
+      .sort((p, q) => p.angle - q.angle);
+    let prev = start;
+    for (const { x, z } of corners) {
+      const inset = 0.05 / Math.hypot(x - n.x, z - n.z);
+      const p: V3 = [x + (n.x - x) * inset, n.y + 0.62, z + (n.z - z) * inset];
+      if (distance(prev, p) < 0.15 || distance(p, end) < 0.15) continue;
+      mb.paint(hexRGB(TAR), M.plank).cyl(p[0], p[2], n.y - 0.06, n.y + 0.66, 0.066, 0.058, 7);
+      ropeLine(mb, prev, p, Math.min(0.06, distance(prev, p) * 0.06));
+      prev = p;
+    }
+    const d = distance(prev, end);
+    if (d > 0.1) ropeLine(mb, prev, end, Math.min(0.06, d * 0.06));
+  }
+}
+
 function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat = 0) {
   const top = n.y - seat;   // the surface of this post's own decking; see `platformSeats`
   const es = world.edgesOf(n.id);
   if (!es.length && n.pad <= 0) return;
-  // tied on to a grotto quay: the quay is the landing
-  if (grottoTieAt(world, n.x, n.z)) return;
+  // The landmark already supplies a landing and supports at the tie.
+  if (grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return;
+  if (es.filter(e => e.style === "deck" && e.rail).length >= 2) landingRails(world, mb, n, es);
   if (es.some(e => e.style === "path")) {
     // Reuse the standing outline, including explicit pads and thresholds at house doors.
     const pts = platformOutline(world, n);

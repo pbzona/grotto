@@ -1,4 +1,4 @@
-import { tavernAt } from "./hull-access.ts";
+import { hullAccess, tavernAt } from "./hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
@@ -221,7 +221,7 @@ export class Tools {
   private setBypassSnap(bypass: boolean) {
     if (this.bypassSnap === bypass) return;
     this.bypassSnap = bypass;
-    if (this.tool === "walk" || (this.tool === "house" && !this.placingSpecial)) this.updateGhost();
+    if (this.tool === "walk" || (this.tool === "house" && (!this.placingSpecial || this.placingType === "hull"))) this.updateGhost();
     else if (this.drag?.t === "extend" && this.drag.changed) this.dragExtend(this.drag);
   }
   private setRay(e: PointerEvent | WheelEvent | MouseEvent) {
@@ -251,8 +251,20 @@ export class Tools {
     const d = deckHit(this.world, r.origin, r.direction);
     return d && (!s || d.t < s.distanceTo(r.origin)) ? new THREE.Vector3(d.x, d.y, d.z) : s;
   }
+  /** Aim at the raised stair, not the water a low camera sees behind it. */
+  private boardingHit() {
+    for (const p of this.world.props.values()) if (p.type === "hull") {
+      const { landing } = hullAccess(this.world, p), hit = this.planeHit(landing.y);
+      if (hit && Math.hypot(hit.x - landing.x, hit.z - landing.z) < 0.48)
+        return new THREE.Vector3(landing.x, landing.y, landing.z);
+    }
+    return null;
+  }
   /** The pointer's spot for whatever is being placed. */
-  private placeSpot() { return this.tool === "walk" || (this.tool === "prop" && !isLandmark(this.placingType)) ? this.standing() : this.surface(); }
+  private placeSpot() {
+    if (this.tool === "walk" && !this.bypassSnap) return this.boardingHit() ?? this.standing();
+    return this.tool === "walk" || (this.tool === "prop" && !isLandmark(this.placingType)) ? this.standing() : this.surface();
+  }
   private pick(): { owner: string; point: THREE.Vector3; normal: THREE.Vector3 } | null {
     for (const b of this.app.boats) b.mesh.updateMatrixWorld();
     const objs: THREE.Object3D[] = [this.app.structures, ...this.app.boats.map(b => b.mesh)];
@@ -417,14 +429,15 @@ export class Tools {
         const x = Math.min(N - 0.3, Math.max(0.3, d.ox + g.x - d.start.x)), z = Math.min(N - 0.3, Math.max(0.3, d.oz + g.z - d.start.z));
         if (d.t === "nodeMove") {
           const n = this.world.nodes.get(d.id); if (!n) break;
-          const result = this.app.ops.moveNode(n.id, Math.round(x * 4) / 4, Math.round(z * 4) / 4);
+          const tie = !this.bypassSnap && this.world.edgesOf(n.id).length === 1 ? this.boardingHit() ?? tavernAt(this.world, x, z, 1) : null;
+          const result = this.app.ops.moveNode(n.id, tie?.x ?? Math.round(x * 4) / 4, tie?.z ?? Math.round(z * 4) / 4, tie?.y);
           if (!result.ok) { this.toastSoft(result.why); break; }
           d.changed = true; this.app.recordChange(result.change);
           this.refreshHandles(); this.refreshHighlight();
           break;
         } else {
           const p = this.world.props.get(d.id); if (!p) break;
-          const result = this.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 });
+          const result = this.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 }, this.bypassSnap);
           if (!result.ok) { this.toastSoft(result.why); break; }
           d.changed = true; this.app.recordChange(result.change);
           this.refreshHandles(); this.refreshHighlight();
@@ -944,7 +957,7 @@ export class Tools {
     const from = this.world.nodes.get(d.from); if (!from) return;
     const g = this.surface(); if (!g) return;
     // pulled up to a house it docks at the wall, so it really opens a door
-    const dock = this.bypassSnap ? null : nearestWallDock(this.world, g, () => from.y);
+    const dock = this.bypassSnap ? null : this.boardingHit() ?? tavernAt(this.world, g.x, g.z) ?? nearestWallDock(this.world, g, () => from.y);
     const x = dock?.x ?? Math.round(g.x * 4) / 4, z = dock?.z ?? Math.round(g.z * 4) / 4;
     if (Math.hypot(x - from.x, z - from.z) < 0.6) return;
     const result = this.app.ops.previewExtension(from.id, x, z, d.node?.id, dock?.y);
@@ -1068,10 +1081,17 @@ export class Tools {
   private planWalkPoint(p: { x: number; z: number }, prev: WalkNode | null, splitEdge?: string): WalkPlan {
     const w = this.world;
     const sn = this.snapWalk(p, prev, splitEdge);
+    const stair = this.bypassSnap ? null : tavernAt(w, p.x, p.z);
+    if (stair && (!prev || Math.hypot(prev.x - stair.x, prev.z - stair.z) > 0.06)) {
+      const post = [...w.nodes.values()].find(n => Math.hypot(n.x - stair.x, n.z - stair.z) < 0.06);
+      if (post) return { kind: "node", ...post, snap: "door" };
+      if (sn?.kind !== "node" || Math.hypot(p.x - stair.x, p.z - stair.z) < Math.hypot(p.x - sn.x, p.z - sn.z))
+        return { kind: "new", ...stair, pad: 0, snap: "door" };
+    }
     if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
     const q = this.bypassSnap ? null : this.quayAt(p);
     if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
-    const shop = this.bypassSnap ? null : tavernAt(w, p.x, p.z) ?? shopDoorAt(w, p.x, p.z);
+    const shop = this.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
     if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
     if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
     // Level runs start at the chosen cut depth. During the first drag, that offset
@@ -1326,6 +1346,10 @@ export class Tools {
       if (preview && !preview.ok && /tight|between landings/.test(preview.why)) this.toastSoft(preview.why);
       // Show tie points only while the corresponding magnets are active.
       if (!this.bypassSnap) for (const p of w.props.values()) {
+        if (p.type === "hull") {
+          const { landing } = hullAccess(w, p);
+          this.snapMarker(mb, landing, 0.45);
+        }
         if (p.type !== "grotto") continue;
         const c = Math.cos(p.rot), s = Math.sin(p.rot);
         for (const t of grottoTies(p)) {

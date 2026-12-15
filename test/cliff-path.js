@@ -75,5 +75,13 @@
   ok('undo affects only the last flight', world.edges.get(upper.id)?.style === 'deck' && world.edges.get(lower.id)?.style === 'path');
   ui.redo(); app.update(0);
   ok('redo restores the through stair', world.edges.get(upper.id)?.style === 'path' && !platformOutline(world, mid));
+  ui.undo(); ui.undo(); app.update(0);
+  ok('both flights are timber before extending the lower turn', world.edges.get(lower.id)?.style === 'deck' && world.edges.get(upper.id)?.style === 'deck');
+  tools.setTool('walk'); tools.walkStyle = 'deck'; tools.walkLift = 0; tools.walkPad = false;
+  camera.position.set(7, 21, 55); controls.target.set(4, 2, 49); controls.update(); camera.updateMatrixWorld();
+  const count = world.edges.size;
+  click(aim(5, 51)); click(aim(3, 48)); tools.endChain(); app.update(0);
+  ok('connect uphill into the lighthouse turn without a manual height adjustment', world.edges.size > count && world.nodes.get(b.id).y > b.y);
+  ui.undo(); ok('undo restores the prior incline', world.edges.size === count && world.nodes.get(b.id).y === b.y);
   return results.join('\n');
 })()
