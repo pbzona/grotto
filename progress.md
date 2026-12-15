@@ -50,3 +50,5 @@ Procedural placement: deck heights, compact pier ends, palm clearance, neighbour
 Decorative props now have only Small/Large buttons on the shelf and inspector. Palms retain detailed controls. Verified repeat placement, blocked rock enlargement, undo/redo and all 11 preview pairs. pnpm run check (224 tests) and pnpm run test:browser both passed.
 
 Relaxed storehouse, bathhouse and net yard siting. Verified all three side by side on high flat land using mouse clicks, plus inland rotation, shallow-water moves and undo. pnpm run check passed 227 tests and production build; pnpm run test:browser passed 1,178 checks.
+
+Compact inspectors: moved Randomize to a labeled dice icon in object and placement headers, removed Turn/Remove footers, and kept R and Delete shortcuts. Checked desktop and narrow screenshots, randomize undo and keyboard edits. pnpm run check passed 227 tests and the build; pnpm run test:browser passed 1,192 checks.
