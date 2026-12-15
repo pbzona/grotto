@@ -52,6 +52,19 @@
   ok('inspector resizes one stone', w.props.get(rock.id).scale === 0.6 && [...w.props.values()].at(-1).scale === 2.5);
   a.undo(); a.update(0); ok('undo restores boulder', w.props.get(rock.id).scale === 2.5);
   a.redo(); a.update(0); ok('redo restores pebble', w.props.get(rock.id).scale === 0.6);
+  // Drag past the available room alongside a path. The stone must remain selectable.
+  const n1 = a.addNode(16, 20.2, 1.62), n2 = a.addNode(23, 20.2, 1.62);
+  a.ops.addEdge(n1, n2, 'path', 1.1); w.rebuildCarving(); a.markAll(); a.update(0);
+  t.select(null); t.select({ kind: 'prop', id: rock.id });
+  const fine = () => document.querySelector('#panel input[aria-label="Fine tune"]');
+  const resize = () => { const input = fine(); input.value = '3'; input.dispatchEvent(new Event('input')); return input; };
+  const first = resize(); a.update(0);
+  ok('path limits rock slider without hiding the preview', +first.value === 1.5 && w.props.get(rock.id).scale === 1.5 && drawn(rock.id));
+  first.dispatchEvent(new Event('pointercancel')); a.update(0);
+  ok('cancel restores adjacent rock', w.props.get(rock.id).scale === 0.6 && drawn(rock.id));
+  resize().dispatchEvent(new Event('change')); a.update(0);
+  a.undo(); a.update(0); ok('undo restores nested pebble', w.props.get(rock.id).scale === 0.6 && drawn(rock.id));
+  a.redo(); a.update(0); ok('redo keeps the enlarged stone visible', w.props.get(rock.id).scale === 1.5 && drawn(rock.id));
   // A grass-topped cliff above the flooded channel supports a visible, editable palm.
   w.clear(); w.heights.fill(18);
   a.addProp('grotto', 20, 20, 0, 0.2); w.rebuildCarving(); a.markAll(); a.update(0);

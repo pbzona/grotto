@@ -2,7 +2,7 @@ import { catalogArt } from "./catalog-art.ts";
 import type { App } from "../app.ts";
 import { HOUSE_PRESETS, type Tools } from "../tools/tools.ts";
 import { PALETTES } from "../../model/house-model.ts";
-import { PROP_INFO, ROCK_SIZES } from "../../model/prop-rules.ts";
+import { PROP_INFO, ROCK_SIZES, rockScaleLimit } from "../../model/prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../../geometry/shops/shops.ts";
 import { propOpt, type Prop, type PropType, type WalkStyle } from "../../model/world.ts";
 import { GROTTO_OPTS } from "../../model/grotto.ts";
@@ -281,7 +281,7 @@ export function renderPanel(host: PanelHost) {
         slider(row("Turn"), 0, 360, 5, ((pr.rot * 180 / Math.PI) % 360 + 360) % 360, v => live({ rot: v * Math.PI / 180 }));
         if (pr.type === "rock") {
           rockSizes(pr.scale ?? 1, scale => regrow({ scale }));
-          slider(row("Fine tune"), 0.5, 3, 0.05, pr.scale ?? 1, scale => {
+          slider(row("Fine tune"), 0.5, rockScaleLimit(app.world, pr), 0.05, pr.scale ?? 1, scale => {
             live({ scale }); t.refreshHandles(); t.refreshHighlight();
           });
         } else slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));

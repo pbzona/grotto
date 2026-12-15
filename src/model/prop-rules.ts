@@ -51,7 +51,9 @@ function landmarkCovers(world: World, o: Prop, p: Pick<Prop, "x" | "z">, radius:
 /** Is this greenery covered by a walkway, a house or a landmark? Then it isn't drawn (it comes back if that goes). */
 export function greeneryHidden(world: World, p: Prop) {
   if (!isGreenery(p.type)) return false;
-  if (p.type === "rock") return rockCovered(world, p);
+  // Only construction over the centre conceals a stone. Its low shoulder can
+  // tuck under neighbouring boards and walls, regardless of placement order.
+  if (p.type === "rock") return rockCovered(world, p, 0);
   const r = (p.type === "palm" ? 0.2 : 0.35) * (p.scale ?? 1);
   if (world.houseAt(p.x, p.z, r + 0.1)) return true;
   for (const n of world.nodes.values()) if (world.edgesOf(n.id).length && Math.hypot(n.x - p.x, n.z - p.z) < landingRadius(world, n) + r) return true;
@@ -126,12 +128,8 @@ function nearWalk(world: World, x: number, z: number, r: number) {
   return false;
 }
 
-/** Rocks can nest together but must not disappear into structures on placement. */
-export function rockCovered(world: World, p: Pick<Prop, "x" | "z" | "type" | "scale">) {
-  // Retain the original clearance for existing stones. Allow for the wider
-  // shoulder and satellite stone on boulders without spacing rocks apart.
-  const scale = p.scale ?? 1;
-  const r = scale <= 1 ? 0.35 * scale + 0.1 : propRadius(p);
+/** Reserve the solid core on placement, not every chip in the selection ring. */
+function rockCovered(world: World, p: Pick<Prop, "x" | "z">, r: number) {
   if (world.houseAt(p.x, p.z, r) || nearWalk(world, p.x, p.z, r)) return true;
   for (const o of world.props.values()) if (landmarkCovers(world, o, p, 0.45 + r)) return true;
   return false;
@@ -176,7 +174,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
   if (prop.type === "rock") {
     if (water) return "Rocks need a patch of land";
     if (Math.min(x, z, N - x, N - z) < propRadius(prop)) return "Too close to the edge";
-    if (rockCovered(world, prop)) return "Leave room around buildings and walks";
+    if (rockCovered(world, prop, 0.42 * (prop.scale ?? 1))) return "Leave room around buildings and walks";
     return null;
   }
   if (prop.type === "palm" || prop.type === "bougainvillea" || prop.type === "scrub") {
@@ -193,4 +191,16 @@ export function propProblem(world: World, prop: PropLike): string | null {
   if (surfaceAt(world, x, z) < WATER_Y - 0.25) return "That would sink — put it on land or a deck";
   if (world.houseAt(x, z, 0.05)) return "A house is in the way";
   return null;
+}
+
+/** The largest free slider step at this spot. Keep a previously placed stone
+ * editable if a neighbour was added later and reduced the available space. */
+export function rockScaleLimit(world: World, rock: Prop) {
+  let lo = 10, hi = 60; // 0.5–3 in twentieths
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (propProblem(world, { ...rock, scale: mid / 20 })) hi = mid - 1;
+    else lo = mid;
+  }
+  return Math.max(rock.scale ?? 1, lo / 20);
 }
