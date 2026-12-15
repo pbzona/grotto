@@ -203,7 +203,12 @@ function houseFoundation(world: World, h: House) {
     base = Math.max(gmin + PLINTH, gmax - Math.min(sink, (gmax - gmin) * 0.55)); rock = true;
     if (over) base = Math.max(base, DECK_Y);
   }
-  else if (h.foundation === "keyed") { base = Math.max(gmin + PLINTH, over ? DECK_Y : -99); plinth = true; stilts = over; }
+  else if (h.foundation === "keyed") {
+    // Seat the plinth in a gentle slope, but don't bury the first storey when
+    // an uphill brush stroke raises the back of the lot.
+    base = Math.max(gmin + PLINTH, gmax - (FLOOR_H - 0.75), over ? DECK_Y : -Infinity);
+    plinth = true;
+  }
   else if (over) { base = Math.max(DECK_Y, gmax + PLINTH); stilts = true; }
   else if (gmax - gmin > 0.55) { base = gmax + PLINTH; stilts = true; }
   else { base = gmax + PLINTH; plinth = true; }
