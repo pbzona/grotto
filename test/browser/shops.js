@@ -195,5 +195,15 @@
     ok('moving a selected shop moves its highlight', Math.hypot(now.x - start.x, now.z - start.z) > 0.5 && Math.abs(U.highlight.value.x - (now.x - (old.z - old.x) / 2)) < 0.1, `old=${start.x.toFixed(1)},${old.x.toFixed(1)} new=${now.x.toFixed(1)},${U.highlight.value.x.toFixed(1)} target=${target.x.toFixed(1)}`);
     t.cancelDrag();
   } else ok('moving a selected shop moves its highlight', false, 'no alternate site');
+  t.setTool('house'); w.clear(); w.heights.fill(16); a.markAll(); a.update(0);
+  for (const type of ['storehouse', 'bathhouse', 'netYard']) {
+    t.buildingChoice = type; t.shopHeading = Math.PI / 3; t.hover = { x: 24, z: 24 }; t.updateGhost();
+    ok(`${type} previews on high inland ground`, t.ghost.visible && !t.ghostBad.visible);
+    t.placeProp(); a.update(0);
+    const [p] = w.props.values();
+    ok(`${type} keeps the chosen inland site and heading`, p?.type === type && p.x === 24 && p.z === 24 && p.rot === t.shopHeading && a.structures.userData.owners.includes(`p:${p.id}`));
+    a.undo(); a.update(0);
+    ok(`${type} undoes cleanly inland`, !w.props.size);
+  }
   return R.join('\n');
 })()

@@ -331,11 +331,26 @@ for (const type of ["netYard", "bathhouse", "storehouse"] as const) {
   });
 }
 
+for (const type of ["storehouse", "bathhouse", "netYard"] as const) {
+  test(`${type}: place on high dry ground, turn freely and move into shallows`, () => {
+    const w = new World(), ops = new WorldOps(w);
+    w.heights.fill(16);
+    for (let z = 30; z < 45; z++) for (let x = 10; x < 40; x++) w.setLevel(x, z, 2);
+    const placed = ops.placeLandmark(type, 20, 18, .5, {}, false, Math.PI / 3);
+    assert.ok(placed.ok);
+    const p = placed.value;
+    assert.deepEqual([p.x, p.z, p.rot], [20, 18, Math.PI / 3]);
+    const turned = ops.reviseProp(p.id, { rot: Math.PI });
+    assert.ok(turned.ok && turned.value.rot === Math.PI);
+    const moved = ops.reviseProp(p.id, { x: 20, z: 36 });
+    assert.ok(moved.ok);
+    assert.equal(shopBase(w, moved.value), DECK_Y);
+    assert.equal(landmarkClash(w, moved.value), null);
+  });
+}
+
 test("harbour trades refuse unsuitable terrain without changing the cove", () => {
   const w = new World(), ops = new WorldOps(w);
-  w.heights.fill(8);
-  for (const type of ["bathhouse", "storehouse"] as const) assert.equal(ops.placeLandmark(type, 24, 24, .5).ok, false);
-  assert.ok(fitLandmark(w, "netYard", 24, 24, .5, {}, false).ok);
   w.heights.fill(0);
   for (const type of ["netYard", "bathhouse", "storehouse"] as const) assert.equal(ops.placeLandmark(type, 24, 24, .5).ok, false);
   assert.equal(w.props.size, 0);

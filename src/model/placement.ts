@@ -160,21 +160,22 @@ export function siteScore(w: World, p: Prop): { s: number; why?: string } {
     const { w: wid, d } = SHOP_DIMS[p.type], gs: number[] = [];
     if (p.type === "bathhouse") {
       const terrace = bathTerrace(w, p), sill = G(0, d / 2 + 0.6);
-      if (terrace.rise < 1.15 || terrace.peak - terrace.high > 5 || terrace.high - terrace.low > 1.45)
-        return { s: -Infinity, why: "Find a shelf at the foot of a cliff" };
-      if (sill < WATER_Y - 1.3 || terrace.low < WATER_Y - 1.5 || Math.abs(sill - terrace.high) > 1.2)
-        return { s: -Infinity, why: "The baths need a gentle bank or shallows" };
-      return { s: -Math.abs(terrace.rise - 2.5) * 0.3 - (terrace.high - terrace.low) * 0.45 };
+      // A rising bank makes a natural backdrop, but the stone terrace can stand alone.
+      if (terrace.peak - terrace.high > 5 || terrace.rise < -2.5 || terrace.high - terrace.low > 2.5)
+        return { s: -Infinity, why: "Try a gentler slope for the pools" };
+      if (sill < WATER_Y - 2 || terrace.low < WATER_Y - 2 || Math.abs(sill - terrace.high) > 2)
+        return { s: -Infinity, why: "The baths need land or shallows near the entrance" };
+      return { s: -Math.abs(terrace.rise - 2.5) * 0.08 - (terrace.high - terrace.low) * 0.3 };
     }
     for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) gs.push(G(x, z));
     const lo = Math.min(...gs), hi = Math.max(...gs);
     if (p.type === "netYard" || p.type === "storehouse") {
-      const front = G(0, d / 2 + 0.6), back = G(0, -d / 2 - 0.45);
-      if (p.type === "storehouse" && (back >= WATER_Y || front < WATER_Y || hi > WATER_Y + 1.5))
-        return { s: -Infinity, why: "Face the big doors inland and the back hatch toward the sea" };
-      if (lo < WATER_Y - (p.type === "netYard" ? 1.9 : 2.6) || hi - lo > (p.type === "netYard" ? 1.35 : 3.1) || Math.abs(front - hi) > 1.25)
-        return { s: -Infinity, why: "Try a gentler bank or shallower water" };
-      return { s: -(hi - lo) * 0.4 - Math.abs(front - hi) * 0.4 };
+      // Both timber platforms have piles and a front landing. Neither needs a coastline.
+      const front = G(0, d / 2 + 0.6);
+      if (lo < WATER_Y - 2.6 || hi - lo > 3.1 || hi - front > 2.5)
+        return { s: -Infinity, why: "Try a gentler slope or shallower water" };
+      if (front > hi + 1.25) return { s: -Infinity, why: "The entrance needs clear ground" };
+      return { s: -(hi - lo) * 0.25 - Math.abs(front - hi) * 0.25 };
     }
     if (p.type === "market") {
       if (lo < WATER_Y - 3.1 || hi - lo > 3.2 || G(0, d / 2 + 0.6) < WATER_Y - 3.1) return { s: -Infinity, why: "Too deep or steep for market stilts" };

@@ -3,7 +3,7 @@ import { type MeshBuilder, type Light, M, hexRGB, rng } from "../mesh.ts";
 
 const timber = "#543d33", iron = "#393837", brass = "#d99c49";
 
-/** The quay is at +z; the low, unmarked goods hatch faces the water. */
+/** The loading doors face +z; the unmarked goods hatch is at the rear. */
 export function storehouse(m: MeshBuilder, p: Prop, L: Light[]) {
   const r = rng(p.seed);
   const [roof, siding, doors] = [
