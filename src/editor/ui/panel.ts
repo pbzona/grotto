@@ -1,0 +1,330 @@
+import { catalogArt } from "./catalog-art.ts";
+import type { App } from "../app.ts";
+import { HOUSE_PRESETS, type Tools } from "../tools/tools.ts";
+import { PALETTES } from "../../model/house-model.ts";
+import { PROP_INFO, ROCK_SIZES } from "../../model/prop-rules.ts";
+import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../../geometry/shops/shops.ts";
+import { propOpt, type Prop, type PropType, type WalkStyle } from "../../model/world.ts";
+import { GROTTO_OPTS } from "../../model/grotto.ts";
+import { HULL_OPTS, isGreenery, isShop } from "../../model/shop-rules.ts";
+import { BUILDINGS, PROPS, type CatalogGroup } from "./catalog.ts";
+
+export interface PanelHost {
+  panel: HTMLDivElement;
+  app: App;
+  tools: Tools;
+  lastCatalogItem: Map<string, string>;
+  refresh(): void;
+  toast(msg: string): void;
+  nodeEdit(id: string, op: "y" | "pad", v: number): void;
+  edgeEdit(id: string, op: "style" | "width" | "rail", v: string | number | boolean): void;
+}
+
+const I = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ROOF: Record<string, string> = {
+  gable: I('<path d="M3 17L12 6l9 11z"/>'), hip: I('<path d="M3 17l5-9h8l5 9z"/>'),
+  flat: I('<path d="M3 12h18v5H3z"/><path d="M3 10h18"/>'), shed: I('<path d="M3 17V9l18 4v4z"/>'),
+};
+const FOUND: Record<string, string> = {
+  auto: I('<path d="M5 19l7-14 7 14M8 14h8"/>'), stilts: I('<path d="M4 8h16M6 8v11M12 8v11M18 8v11"/>'),
+  rock: I('<path d="M3 19c1-5 3-9 7-10s5 2 8 3 3 5 3 7z"/>'), keyed: I('<path d="M4 10h16v9H4z"/><path d="M4 14h16M9 10v4M15 14v5"/>'),
+};
+
+function buildCatalog(host: PanelHost, label: string, groups: CatalogGroup[], current: string, choose: (id: string) => void) {
+  const active = groups.find(group => group.items.some(([id]) => id === current)) ?? groups[0];
+  host.lastCatalogItem.set(active.name, current);
+  const head = document.createElement("div"); head.className = "shelf-head";
+  const title = document.createElement("h2"); title.textContent = label; head.appendChild(title);
+  const tabs = document.createElement("div"); tabs.className = "catalog-groups";
+  tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", `${label} categories`);
+  for (const group of groups) {
+    const b = document.createElement("button"), selected = group === active;
+    b.textContent = group.name; b.dataset.group = group.name; b.dataset.focus = `group:${group.name}`;
+    b.className = `chip${selected ? " on" : ""}`; b.setAttribute("aria-pressed", String(selected));
+    b.onclick = () => { if (!selected) choose(host.lastCatalogItem.get(group.name) ?? group.items[0][0]); };
+    tabs.appendChild(b);
+  }
+  head.appendChild(tabs);
+  const grid = document.createElement("div"); grid.className = "catalog-grid";
+  grid.setAttribute("role", "group"); grid.setAttribute("aria-label", active.name);
+  for (const [id, name] of active.items) {
+    const b = document.createElement("button"); b.className = "catalog-item"; b.dataset.item = id; b.dataset.focus = `item:${id}`;
+    b.setAttribute("aria-pressed", String(id === current)); b.innerHTML = catalogArt(id);
+    const caption = document.createElement("span"); caption.textContent = name; b.appendChild(caption);
+    b.onclick = () => { if (id !== current) choose(id); }; grid.appendChild(b);
+  }
+  host.panel.append(head, grid);
+}
+
+export function renderPanel(host: PanelHost) {
+  const { panel: p, tools: t, app } = host;
+  t.onAutoBearing = undefined;
+  p.innerHTML = "";
+  const s = t.sel;
+  const show = !(t.tool === "erase" || (t.tool === "select" && !s));
+  p.style.display = show ? "" : "none";
+  if (!show) return;
+
+  const title = (text: string, legend?: [string, string][]) => {
+    const h = document.createElement("div"); h.className = "ph";
+    h.innerHTML = `<h2>${text}</h2>` + (legend ? `<div class="leg">${legend.map(([c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>` : "");
+    p.appendChild(h);
+  };
+  const illustration = (id: string) => p.querySelector(".ph")!.insertAdjacentHTML("afterbegin", catalogArt(id));
+  const heading = (label: string, scope = "") => {
+    const h = document.createElement("h3"); h.textContent = label;
+    if (scope) h.append(Object.assign(document.createElement("small"), { textContent: scope }));
+    p.append(h);
+  };
+  /** one labelled row; returns the control container */
+  const row = (label: string) => { const r = document.createElement("div"); r.className = "pr"; r.innerHTML = `<span class="pl">${label}</span><div class="pc"></div>`; p.appendChild(r); return r.querySelector(".pc") as HTMLDivElement; };
+  const chip = (container: HTMLElement, content: string, on: boolean, fn: () => void, tip?: string, cls = "") => {
+    const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip; b.onclick = fn;
+    b.dataset.focus = `${container.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
+    if (tip && cls === "ic" && p.classList.contains("inspector")) {
+      b.append(tip);
+      if (tip !== "Turn ridge" && tip !== "Reroll details") b.setAttribute("aria-pressed", String(on));
+    }
+    container.appendChild(b); return b;
+  };
+  const seg = (container: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(container, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
+  const rockSizes = (scale: number, change: (size: number) => void) => {
+    const container = row("Size");
+    for (const [label, size] of Object.entries(ROCK_SIZES))
+      chip(container, label, size === scale, () => change(size)).setAttribute("aria-pressed", String(size === scale));
+  };
+  const walkStyles = (style: WalkStyle, choose: (v: WalkStyle) => void) => {
+    const styles = row("Style"); styles.classList.add("walk-styles");
+    seg(styles, [["deck", "Deck"], ["rope", "Rope"], ["path", "Cliff path", "Cut a sandstone shelf into the cliff"]], style, v => choose(v as WalkStyle));
+  };
+  const rail = (checked: boolean, change: (v: boolean) => void) => {
+    seg(row("Railing"), [["off", "None"], ["on", "Rope rail", "Timber posts and rope along both sides"]], checked ? "on" : "off", v => {
+      if (checked !== (v === "on")) change(v === "on");
+    });
+  };
+  const slider = (container: HTMLElement, min: number, max: number, step: number, val: number, fn: (v: number) => void) => {
+    const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
+    const editing = t.tool === "select" && !!t.sel;
+    i.setAttribute("aria-label", container.parentElement!.querySelector(".pl")!.textContent!);
+    i.dataset.focus = i.getAttribute("aria-label")!;
+    i.oninput = () => { if (editing && !app.edits.active) app.begin(true); fn(+i.value); };
+    // Returning the thumb to its initial value need not fire change.
+    const finish = () => { if (editing && app.edits.active) { app.commit(); host.refresh(); } };
+    i.onchange = i.onpointerup = finish;
+    i.onpointercancel = () => { if (editing) { app.cancel(); host.refresh(); } };
+    i.onkeydown = e => { if (editing && e.key === "Escape") { e.stopPropagation(); app.cancel(); host.refresh(); } };
+    container.appendChild(i);
+    return i;
+  };
+  const bearing = (angle: number | null, placing = false) => {
+    const container = row("Rotation"); container.classList.add("bearing");
+    container.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3" stroke="currentColor"/><g><path d="M12 3l4 10-4-1-4 1z" fill="var(--acc)"/><path d="M12 21l4-8-4-1-4 1z" fill="currentColor"/></g></svg>';
+    const needle = container.querySelector("g")!;
+    const degrees = (rad: number) => Math.round(Math.atan2(Math.sin(rad), Math.cos(rad)) * 180 / Math.PI);
+    const showAngle = (value: number) => {
+      needle.setAttribute("transform", `rotate(${value} 12 12)`);
+      input.setAttribute("aria-valuetext", `${(value + 360) % 360} degrees`);
+    };
+    const input = slider(container, -180, 180, 1, degrees(angle ?? 0), value => {
+      showAngle(value);
+      const rad = value * Math.PI / 180;
+      if (placing) { markAuto(false); t.previewHeading(rad); }
+      else t.setBearing(rad);
+    });
+    showAngle(+input.value);
+    if (!placing) return;
+    const auto = chip(container, "Auto", false, () => { original = null; t.previewHeading(null); markAuto(true); }, "Follow the shore or dock");
+    const markAuto = (on: boolean) => { auto.classList.toggle("on", on); auto.setAttribute("aria-pressed", String(on)); };
+    markAuto(angle === null);
+    t.onAutoBearing = rot => { input.value = String(degrees(rot)); showAngle(+input.value); };
+    let original = angle;
+    input.onchange = () => { original = t.placingSpecial ? t.shopHeading : t.houseHeading; };
+    const cancel = () => { input.value = String(degrees(original ?? 0)); showAngle(+input.value); markAuto(original === null); t.previewHeading(original); };
+    input.onpointercancel = cancel;
+    input.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } };
+  };
+  const stepper = (container: HTMLElement, val: string, dec: () => void, inc: () => void) => {
+    chip(container, "−", false, dec, "", "sq"); const v = document.createElement("span"); v.className = "val"; v.textContent = val; container.appendChild(v); chip(container, "+", false, inc, "", "sq");
+  };
+  /** variant choices for a landmark: size, cabin, roof, masts, annex / size, arch, dock */
+  const variantRows = (pr: Prop, set: (k: string, v: string | number) => void) => {
+    const pick = (label: string, key: string, choices: readonly (string | number)[], names: string[]) => {
+      const cur = propOpt(pr, key, choices);
+      seg(row(label), choices.map((c, i) => [String(c), names[i]] as [string, string]), String(cur), v => set(key, typeof choices[0] === "number" ? +v : v));
+    };
+    if (pr.type === "hull") {
+      pick("Size", "size", HULL_OPTS.size, ["S", "M", "L"]);
+      pick("Cabin", "cabin", HULL_OPTS.cabin, ["Low", "Tall", "Stern"]);
+      pick("Roof", "roof", HULL_OPTS.roof, ["Gable", "Hip", "Awning"]);
+      pick("Masts", "masts", HULL_OPTS.masts, ["0", "1", "2"]);
+      pick("Annex", "annex", HULL_OPTS.annex, ["None", "Deck", "Shack"]);
+    } else if (pr.type === "grotto") {
+      pick("Size", "size", GROTTO_OPTS.size, ["S", "M", "L"]);
+      pick("Arch", "arch", GROTTO_OPTS.arch, ["Round", "Tall", "Wide"]);
+      pick("Dock", "dock", GROTTO_OPTS.dock, ["Left", "Right", "Both"]);
+    } else if (pr.type === "market") {
+      const current = MARKET_KEYS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)];
+      seg(row("Vendor"), MARKET_KEYS.map((key, i) => [key, MARKET_VENDORS[i]]), current, key => set("vendor", key));
+    }
+  };
+  const actions = (items: [string, () => void, string?][]) => { const d = document.createElement("div"); d.className = "pa"; for (const [l, fn, cls] of items) chip(d, l, false, fn, "", cls ?? ""); p.appendChild(d); };
+
+  if (t.tool === "select" && s) {
+    if (s.kind === "house") {
+      const h = app.world.houses.get(s.id); if (!h) return;
+      const v = h.volumes[s.vi] ?? h.volumes[0];
+      const kind = v.kind ?? "room";
+      const part = h.volumes.length > 1 ? `Part ${s.vi + 1} of ${h.volumes.length}` : "";
+      const art = kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+      title(`${HOUSE_PRESETS[art].label}${part ? ` <small>${part}</small>` : ""}`,
+        [["#fff1c9", "stretch"], ["#8fd3f0", "move"], ["#e6a676", "floors"]]);
+      illustration(art);
+      heading("Colours & walls", part && "Whole house");
+      const g = document.createElement("div"); g.className = "sws";
+      PALETTES.forEach((pal, i) => {
+        const d = chip(g, pal.name, h.palette === i, () => t.houseEdit("palette", i), pal.name, "sw");
+        d.style.setProperty("--wall", pal.wall); d.style.setProperty("--trim", pal.trim);
+        d.setAttribute("aria-pressed", String(h.palette === i));
+      });
+      p.appendChild(g);
+      const walls = row("Walls");
+      for (const [value, name] of [["plaster", "Plaster"], ["plank", "Plank"], ["stone", "Stone"]]) {
+        const b = chip(walls, `<i class="sample ${value}"></i>${name}`, h.style === value, () => t.houseEdit("style", value), name);
+        b.setAttribute("aria-pressed", String(h.style === value));
+      }
+      if (kind !== "lookout") {
+        heading("Roof", part);
+        const r = row("Shape"); r.classList.add("samples");
+        for (const k of ["gable", "hip", "flat", "shed"]) chip(r, ROOF[k], v.roof === k, () => t.houseEdit("roof", k), { gable: "Gable", hip: "Hip", flat: "Flat terrace", shed: "Lean-to" }[k], "ic");
+        chip(r, I('<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/>'), false, () => t.houseEdit("ridge"), "Turn ridge", "ic");
+        if (v.roof !== "flat") {
+          const fine = document.createElement("details");
+          fine.innerHTML = '<summary data-focus="fine">Fine-tune roof</summary>';
+          p.append(fine);
+          slider(row("Pitch"), 0.5, 1.6, 0.05, v.pitch, x => t.houseEdit("pitch", x));
+          slider(row("Curve"), -1, 1, 0.05, v.curve, x => t.houseEdit("curve", x));
+          slider(row("Eaves"), 0.05, 0.45, 0.01, v.overhang, x => t.houseEdit("overhang", x));
+          while (fine.nextElementSibling) fine.append(fine.nextElementSibling);
+        }
+      }
+      heading("Structure");
+      bearing(h.frame?.rot ?? 0);
+      stepper(row(part ? `Part ${s.vi + 1} floors` : "Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
+      const fr = row(part ? "House base" : "Base"); fr.classList.add("samples", "foundation");
+      if (h.benchY !== undefined) {
+        const note = document.createElement("small");
+        note.innerHTML = "<b>Cliff terrace</b><br>Changing the base removes the terrace.";
+        fr.appendChild(note);
+      }
+      for (const k of ["auto", "stilts", "rock", "keyed"]) chip(fr, FOUND[k], h.benchY === undefined && h.foundation === k, () => t.houseEdit("foundation", k), { auto: "Auto", stilts: "Stilts", rock: "Rock outcrop", keyed: "Stone plinth" }[k], "ic");
+      seg(row("+ Wing"), [["room", "Room"], ["shed", "Lean-to"], ["tower", "Tower"], ["lookout", "Lookout"]], "", v2 => t.houseEdit("wing", v2));
+      heading("Decorations", part && "Whole house");
+      const dr = row("Details"); dr.classList.add("samples");
+      chip(dr, I('<path d="M5 4h5v16H5zM14 4h5v16h-5z"/><path d="M5 9h5M14 9h5M5 14h5M14 14h5"/>'), h.shutters, () => t.houseEdit("toggle", "shutters"), "Shutters", "ic");
+      chip(dr, I('<path d="M4 14h16l-2 6H6z"/><circle cx="8" cy="10" r="2"/><circle cx="16" cy="10" r="2"/><circle cx="12" cy="8" r="2"/>'), h.boxes, () => t.houseEdit("toggle", "boxes"), "Flower boxes", "ic");
+      chip(dr, I('<path d="M3 8h18l-2 5H5z"/><path d="M5 13v7M19 13v7"/>'), h.awning, () => t.houseEdit("toggle", "awning"), "Awnings", "ic");
+      chip(dr, I('<path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/>'), false, () => t.houseEdit("reroll"), "Reroll details", "ic");
+
+      actions([[h.volumes.length > 1 && s.vi > 0 ? "Remove part" : "Remove", () => t.deleteSelection(), "warn"]]);
+    } else if (s.kind === "node") {
+      const n = app.world.nodes.get(s.id); if (!n) return;
+      title(app.world.edgesOf(n.id).some(e => e.style === "path") ? "Path point" : "Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
+      stepper(row("Height"), n.y.toFixed(2), () => host.nodeEdit(s.id, "y", -0.25), () => host.nodeEdit(s.id, "y", 0.25));
+      seg(row("Landing"), [["0", "None"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
+      actions([["Remove", () => t.deleteSelection(), "warn"]]);
+    } else if (s.kind === "edge") {
+      const e = app.world.edges.get(s.id); if (!e) return;
+      title("Walkway", [["#8fd3f0", "move ends"]]);
+      walkStyles(e.style, v => host.edgeEdit(s.id, "style", v));
+      slider(row("Width"), 0.7, 2, 0.1, e.width, x => host.edgeEdit(s.id, "width", x));
+      if (e.style !== "rope") rail(e.rail, v => host.edgeEdit(s.id, "rail", v));
+      actions([["Remove", () => t.deleteSelection(), "warn"]]);
+    } else if (s.kind === "prop") {
+      const pr = app.world.props.get(s.id); if (!pr) return;
+      title(pr.type === "market" ? `${MARKET_VENDORS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)]}'s market` : PROP_INFO[pr.type].label);
+      illustration(pr.type);
+      const regrow = (patch: Partial<Pick<Prop, "seed" | "opts" | "scale">>) => {
+        app.begin();
+        const result = app.ops.reviseProp(pr.id, patch);
+        if (!result.ok) { app.cancel(); host.toast(result.why); host.refresh(); return; }
+        app.recordChange(result.change); t.refreshHandles(); t.refreshHighlight(); host.refresh();
+      };
+      variantRows(pr, (k, v) => regrow({ opts: { ...pr.opts, [k]: v } }));
+      if (isShop(pr.type)) bearing(pr.rot);
+      if (isGreenery(pr.type)) {
+        // live sliders: one undo step per gesture
+        const live = (patch: Partial<Pick<Prop, "rot" | "scale" | "opts">>) => {
+          const result = app.ops.reviseProp(pr.id, patch);
+          if (result.ok) app.recordChange(result.change); else host.toast(result.why);
+        };
+        const option = (key: string, value: number) => live({ opts: { ...app.world.props.get(pr.id)?.opts, [key]: value } });
+        slider(row("Turn"), 0, 360, 5, ((pr.rot * 180 / Math.PI) % 360 + 360) % 360, v => live({ rot: v * Math.PI / 180 }));
+        if (pr.type === "rock") {
+          rockSizes(pr.scale ?? 1, scale => regrow({ scale }));
+          slider(row("Fine tune"), 0.5, 3, 0.05, pr.scale ?? 1, scale => {
+            live({ scale }); t.refreshHandles(); t.refreshHighlight();
+          });
+        } else slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));
+        if (pr.type === "palm") {
+          slider(row("Height"), 0.6, 1.6, 0.05, +(pr.opts?.height ?? 1), v => option("height", v));
+          slider(row("Lean"), 0, 1.4, 0.05, pr.opts?.lean !== undefined ? +pr.opts.lean : 0.6, v => option("lean", v));
+        }
+      }
+      const acts: [string, () => void, string?][] = [["Reroll", () => regrow({ seed: Math.random(), opts: undefined })], ["Remove", () => t.deleteSelection(), "warn"]];
+      if (pr.type !== "grotto" && !isShop(pr.type)) acts.unshift([pr.type === "hull" ? "Flip" : "Turn", () => t.rotate()]);
+      actions(acts);
+    }
+    return;
+  }
+
+  switch (t.tool) {
+    case "house": {
+      const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.houseHeading = t.shopHeading = null; t.ghostOpts = {}; host.refresh(); t.updateGhost(); };
+      buildCatalog(host, "Buildings", BUILDINGS, t.buildingChoice, choose);
+      if (!t.placingSpecial || isShop(t.placingType)) {
+        bearing(t.placingSpecial ? t.shopHeading : t.houseHeading, true);
+      }
+      if (t.placingSpecial) {
+        const gp = { type: t.placingType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
+        variantRows(gp, (key, value) => { t.ghostOpts = { ...t.ghostOpts, [key]: value }; host.refresh(); t.updateGhost(); });
+        actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
+      }
+      break;
+    }
+    case "walk":
+      title("Walkways");
+      walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); host.refresh(); });
+      if (t.walkStyle === "path") seg(row("Grade"), [["terrain", "Terrain", "Start each point at ground height"], ["level", "Level", "Continue at the previous point’s height"]], t.walkLevel ? "level" : "terrain", v => {
+        t.walkLevel = v === "level"; if (t.chain) t.walkLift = 0;
+        t.updateGhost(); host.refresh();
+      });
+      if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); host.refresh(); });
+      stepper(row("Height"), `${t.walkLift >= 0 ? "+" : ""}${t.walkLift.toFixed(2)}`, () => t.nudgeLift(-1), () => t.nudgeLift(1));
+      chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; t.updateGhost(); host.refresh(); });
+      if (t.chain) actions([["Finish", () => t.endChain()]]);
+      break;
+    case "terrain":
+      title("Terrain");
+      seg(row("Mode"), [["raise", "Raise"], ["lower", "Lower"], ["flatten", "Flat"], ["smooth", "Smooth"]], t.terrainOp, v => { t.terrainOp = v as any; host.refresh(); });
+      slider(row("Brush"), 0.5, 6, 0.5, t.brush, x => t.setBrush(x));
+      break;
+    case "paint": {
+      title("Paint");
+      const PAINT: [string, string, string][] = [["path", "#c2a276", "Sandy path"], ["cobble", "#9d8f7a", "Cobbles"], ["greenery", "#7c9648", "Greenery"], ["sand", "#e3c795", "Sand"], ["erase", "transparent", "Clear"]];
+      const r = row("Surface");
+      for (const [k, c, tip] of PAINT) chip(r, `<i class="dot" style="background:${c}${k === "erase" ? ";border:1.5px dashed var(--dim)" : ""}"></i>`, t.paintType === k, () => { t.paintType = k as any; host.refresh(); }, tip, "ic");
+      slider(row("Brush"), 0.5, 6, 0.5, t.brush, x => t.setBrush(x));
+      break;
+    }
+    case "prop": {
+      buildCatalog(host, "Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; host.refresh(); t.updateGhost(); });
+      if (t.propType === "rock") rockSizes(t.rockScale, size => { t.rockScale = size; t.updateGhost(); host.refresh(); });
+      if (t.propType === "hull" || t.propType === "grotto") {
+        const gp = { type: t.propType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
+        variantRows(gp, (k, v) => { t.ghostOpts = { ...t.ghostOpts, [k]: v }; host.refresh(); t.updateGhost(); });
+        actions([["Shuffle", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
+      }
+      break;
+    }
+  }
+}

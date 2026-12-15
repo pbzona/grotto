@@ -1,0 +1,154 @@
+import { uid, type Prop, type PropType, type World } from "./world.ts";
+import { grottoTieAt } from "./grotto.ts";
+import { isLandmark, isShop, shopDoorAt } from "./shop-rules.ts";
+import { doorOf } from "./house-model.ts";
+import { boardingRoutes, clearApproach, hullAccess, hullPlan, tavernTie } from "./hull-access.ts";
+import { fitLandmark, landmarkClash, siteScore, type Fit } from "./placement.ts";
+import { propProblem } from "./prop-rules.ts";
+import { junctionProblem } from "./walk-profile.ts";
+import { passageChangeProblem } from "./passages.ts";
+import { addWalkEdge, addWalkNode, clearLandmarks, mergeInline, previewWorld, resolveWalkTarget, walkwayClash } from "./walk-settle.ts";
+import type { EditResult, WorldChange } from "./world-ops.ts";
+
+export const propChange = (type: PropType): WorldChange => type === "grotto" ? { terrain: true, structures: true } : { structures: true };
+
+/** Remove only the auto-built spur. Keep player branches and their posts. */
+export function detachTavern(w: World, id: string) {
+  const ends = new Set<string>();
+  for (const e of w.edges.values()) if (e.tavern === id) {
+    ends.add(e.a); ends.add(e.b); w.edges.delete(e.id);
+  }
+  for (const key of ends) if (!w.edgesOf(key).length && !w.nodes.get(key)?.pad) w.nodes.delete(key);
+  mergeInline(w, ends);
+}
+
+/** Rank only legal shore sites. All graph writes, including span splits, are provisional. */
+export function planTavern(world: World, x: number, z: number, seed: number, opts: Prop["opts"], flip: boolean, bypass: boolean, id = "ghost"): Fit {
+  const sites: Fit[] = [];
+  let standalone: Fit;
+  if (flip) {
+    const original = planTavern(world, x, z, seed, opts, false, bypass, id);
+    const turned = { x: original.x, z: original.z, rot: original.rot + Math.PI };
+    const why = landmarkClash(world, { ...turned, id, type: "hull", seed, opts });
+    if (!original.ok || why) return { ...turned, ok: false, why: why ?? original.why };
+    standalone = { ...turned, ok: true }; sites.push(standalone);
+  } else standalone = fitLandmark(world, "hull", x, z, seed, opts, false, id, undefined, false, bypass ? undefined : sites);
+  if (bypass || !world.edges.size) return standalone;
+  let best = standalone, cost = Infinity;
+  // Solve backwards from actual pier tips, rather than hoping a half-cell
+  // search lands inside the tiny gap between a valid join and a clash.
+  const { footLx, dz } = hullPlan({ seed, opts });
+  if (!flip) for (const n of world.nodes.values()) {
+    if (n.pad || Math.hypot(n.x - x, n.z - z) > 8) continue;
+    const edges = world.edgesOf(n.id);
+    if (edges.length !== 1 || edges[0].tavern || edges[0].style !== "deck" || doorOf(world, n) ||
+        grottoTieAt(world, n.x, n.z) || shopDoorAt(world, n.x, n.z, 0.35) || tavernTie(world, n.x, n.z, 0.1)) continue;
+    const e = edges[0], other = world.nodes.get(e.a === n.id ? e.b : e.a)!;
+    const heading = Math.atan2(n.z - other.z, n.x - other.x);
+    for (const turn of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+      const rot = heading + turn * Math.PI / 12, c = Math.cos(rot), s = Math.sin(rot);
+      const px = n.x - footLx * c + dz * s, pz = n.z - footLx * s - dz * c;
+      const d = Math.hypot(px - x, pz - z);
+      if (d > 4.25) continue;
+      const p: Prop = { id, type: "hull", seed, opts, x: px, z: pz, rot };
+      const terrain = siteScore(world, p).s;
+      const score = d + 0.12 * Math.abs(turn) - 0.16 * terrain;
+      if (score >= cost || landmarkClash(world, p)) continue;
+      const graph = previewWorld(world); graph.props.set(id, p);
+      if (junctionProblem(graph, [n.id], world)) continue;
+      best = { x: px, z: pz, rot, ok: true, boarding: { graph, join: n } };
+      cost = score;
+    }
+  }
+  const clear = clearLandmarks(world);
+  for (const [rank, site] of sites.entries()) {
+    const p: Prop = { id, type: "hull", seed, opts, x: site.x, z: site.z, rot: site.rot };
+    for (const { points, target, join, length } of boardingRoutes(world, p)) {
+      const score = length * 0.65 + Math.hypot(x - p.x, z - p.z) + rank * 0.035;
+      if (score >= cost) break;
+      if (!clearApproach(world, points, join, target)) continue;
+      const graph = previewWorld(world);
+      const junction = resolveWalkTarget(graph, target);
+      if (!junction) continue;
+      const nodes = points.map(q => addWalkNode(graph, q.x, q.z, q.y));
+      nodes.push(junction);
+      for (let i = 1; i < nodes.length; i++) addWalkEdge(graph, nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
+      graph.props.set(id, p);
+      if (junctionProblem(graph, nodes.map(n => n.id), world) || landmarkClash(graph, p) || walkwayClash(graph, clear) || passageChangeProblem(world, graph)) continue;
+      best = { ...site, boarding: { graph, join } }; cost = score;
+    }
+  }
+  return best;
+}
+
+/** Fit, validate and add a landmark using the same solver as the placement ghost. */
+export function placeLandmarkOp(world: World, type: PropType, x: number, z: number, seed: number, opts?: Prop["opts"], flip = false, heading?: number, bypass = false): EditResult<Prop> {
+  if (!isLandmark(type) || ![x, z, seed].every(Number.isFinite)) return { ok: false, why: "Invalid landmark" };
+  const id = uid("p");
+  const fit = type === "hull" ? planTavern(world, x, z, seed, opts, flip, bypass, id)
+    : fitLandmark(world, type, x, z, seed, opts, flip, "ghost", heading);
+  if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
+  if (fit.boarding) {
+    world.nodes = fit.boarding.graph.nodes;
+    world.edges = fit.boarding.graph.edges;
+  }
+  const p: Prop = { id, type, x: fit.x, z: fit.z, rot: fit.rot, seed, ...(opts && Object.keys(opts).length ? { opts: { ...opts } } : {}) };
+  world.props.set(p.id, p);
+  if (type === "grotto" || fit.boarding) world.rebuildCarving();
+  return { ok: true, value: p, change: fit.boarding ? { structures: true, terrain: true } : propChange(type) };
+}
+
+/** A rejected revision leaves the live prop untouched, including its grotto carving. */
+export function revisePropOp(world: World, id: string, patch: Partial<Pick<Prop, "x" | "z" | "rot" | "seed" | "scale" | "opts">>, bypass = false): EditResult<Prop> {
+  const current = world.props.get(id);
+  if (!current) return { ok: false, why: "Prop no longer exists" };
+  const candidate = { ...current, ...patch };
+  if (![candidate.x, candidate.z, candidate.rot, candidate.seed].every(Number.isFinite)) return { ok: false, why: "Invalid prop position or variant" };
+  const scratch = current.type === "hull" && [...world.edges.values()].some(e => e.tavern === id) ? previewWorld(world) : null;
+  if (scratch) detachTavern(scratch, id);
+  if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
+  if (candidate.type === "hull" && (patch.x !== undefined || patch.z !== undefined)) {
+    const graph = scratch ?? previewWorld(world);
+    graph.props.delete(id);
+    const fit = planTavern(graph, candidate.x, candidate.z, candidate.seed, candidate.opts, false, bypass, id);
+    if (!fit.ok) return { ok: false, why: fit.why ?? "No beach here" };
+    const next = { ...candidate, x: fit.x, z: fit.z, rot: fit.rot };
+    world.nodes = (fit.boarding?.graph ?? graph).nodes;
+    world.edges = (fit.boarding?.graph ?? graph).edges;
+    world.props.set(id, next);
+    world.rebuildCarving();
+    return { ok: true, value: next, change: { structures: true, terrain: true } };
+  }
+  if (isLandmark(candidate.type)) {
+    const moving = patch.x !== undefined || patch.z !== undefined;
+    // Cosmetic/rotation edits validate in place. Only an already-clashing legacy site may search nearby to repair.
+    const conflicted = !moving && !!landmarkClash(world, current);
+    // A pier-aligned pose need not lie on the tenth-unit placement grid.
+    // Cosmetic changes must retain its exact heading and point of contact.
+    const fit = candidate.type === "hull" && !conflicted
+      ? { ...candidate, ok: Number.isFinite(siteScore(scratch ?? world, candidate).s), why: "That hull won't fit this beach" }
+      : fitLandmark(scratch ?? world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving || !conflicted);
+    if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
+    if (isShop(candidate.type) && patch.rot !== undefined && Math.cos(fit.rot - candidate.rot) < 0.99) return { ok: false, why: "That entrance won't fit here" };
+    candidate.x = moving || conflicted ? fit.x : current.x;
+    candidate.z = moving || conflicted ? fit.z : current.z;
+    if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0 ? Math.PI : 0);
+    if (!moving && !conflicted) {
+      const clash = landmarkClash(scratch ?? world, candidate);
+      if (clash) return { ok: false, why: clash };
+    }
+  } else {
+    const why = propProblem(world, candidate);
+    if (why) return { ok: false, why };
+  }
+  if (scratch) {
+    if (landmarkClash(scratch, candidate)) return { ok: false, why: "That approach is blocked" };
+    const a = hullAccess(world, current).landing, b = hullAccess(scratch, candidate).landing;
+    if (Math.hypot(a.x - b.x, a.z - b.z) > 0.01) {
+      world.nodes = scratch.nodes; world.edges = scratch.edges;
+    } else if (landmarkClash(world, candidate)) return { ok: false, why: "That change would block the boarding walk" };
+  }
+  world.props.set(id, candidate);
+  if (candidate.type === "grotto") world.rebuildCarving();
+  return { ok: true, value: candidate, change: propChange(candidate.type) };
+}
