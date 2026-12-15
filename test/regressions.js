@@ -117,11 +117,35 @@
   Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
   try { ok('storage errors are visible', !a.save() && message.includes('Export')); }
   finally { Storage.prototype.setItem = setItem; a.onSaveError = previous; }
-  const key = 'grotto.cove.v1', original = localStorage.getItem(key);
-  localStorage.setItem(key, '{broken');
-  ok('corrupt stored save is backed up', !a.restore() && localStorage.getItem(key + '.recovery') === '{broken');
-  if (original === null) localStorage.removeItem(key); else localStorage.setItem(key, original);
-  reset(); a.hour = hour; a.saveError = null;
+  {
+    const key = 'grotto.cove.v1', recovery = key + '.recovery';
+    const original = localStorage.getItem(key), originalRecovery = localStorage.getItem(recovery);
+    const setItem = Storage.prototype.setItem, corrupt = '{"broken":';
+    let failRecovery = true, writes = [];
+    Storage.prototype.setItem = function (k, v) {
+      if (failRecovery && k === recovery) throw new DOMException('Full', 'QuotaExceededError');
+      writes.push(k);
+      return setItem.call(this, k, v);
+    };
+    try {
+      localStorage.setItem(key, corrupt);
+      localStorage.removeItem(recovery);
+      writes = [];
+      ok('corrupt stored save cannot be backed up while storage is full', !a.restore() && localStorage.getItem(key) === corrupt && localStorage.getItem(recovery) === null);
+      ok('saving refuses to overwrite the corrupt original while backup fails', !a.save() && localStorage.getItem(key) === corrupt && localStorage.getItem(recovery) === null && (a.saveError ?? '').includes('Export'));
+      failRecovery = false; writes = [];
+      ok('a retried save backs up the exact corrupt payload before replacing it', a.save() && localStorage.getItem(recovery) === corrupt && writes[0] === recovery && writes[1] === key);
+      const replacement = JSON.parse(localStorage.getItem(key) || '{}');
+      ok('the replacement save holds the current world and hour', JSON.stringify(replacement.world) === JSON.stringify(w.save()) && replacement.hour === a.hour);
+    } finally {
+      Storage.prototype.setItem = setItem;
+      failRecovery = false;
+      if (original === null) localStorage.removeItem(key); else setItem.call(localStorage, key, original);
+      if (originalRecovery === null) localStorage.removeItem(recovery); else setItem.call(localStorage, recovery, originalRecovery);
+      a.recoverySave = null; a.saveError = null;
+      reset(); a.hour = hour;
+    }
+  }
 
   const samples = [];
   for (let n = 0; n < 8; n++) { a.changed({ structures: true }); const start = performance.now(); a.update(0); samples.push(performance.now() - start); }
@@ -278,6 +302,24 @@
     g.controls.target.copy(home); g.camera.position.copy(cam0); g.controls.update(); reset();
   }
   results.push(`PERF warmed unchanged structure rebuild median=${samples[4].toFixed(1)}ms max=${samples.at(-1).toFixed(1)}ms`);
+  {
+    // non-default cove metadata round-trips through JSON export/import, then browser.mjs checks reload
+    a.newCove('fjord', 7); a.hour = 21.25; a.update(0);
+    const snapshot = () => JSON.stringify({ world: w.save(), hour: a.hour, cove: a.cove });
+    const original = snapshot();
+    let blob = null;
+    const create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = b => { blob = b; return create.call(URL, b); };
+    HTMLAnchorElement.prototype.click = () => {};
+    try { g.ui['exportFile'](); } finally { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; }
+    const exported = await blob.text();
+    const payload = JSON.parse(exported);
+    ok('JSON export carries non-default cove metadata, world and hour', payload.grotto === 1 && payload.cove?.kind === 'fjord' && payload.cove?.seed === 7 && payload.hour === 21.25 && JSON.stringify(payload.world) === JSON.stringify(w.save()));
+    a.newCove('islets', 3); a.hour = 4; a.update(0);
+    ok('switching cove changes metadata and world', snapshot() !== original && a.cove.kind === 'islets' && a.cove.seed === 3);
+    a.importFile(payload); a.update(0);
+    ok('JSON import restores cove metadata, world and hour', snapshot() === original);
+  }
   {
     const { UI } = await import('/src/ui.ts');
     const getItem = Storage.prototype.getItem, setItem = Storage.prototype.setItem;

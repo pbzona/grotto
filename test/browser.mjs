@@ -34,7 +34,7 @@ try {
   }
   if (!ready) throw new Error('Vite startup timed out');
   for (const mode of ['webgl', 'auto']) {
-    for (const file of process.argv[2] ? [process.argv[2]] : ['sweep.js', 'features.js', 'landmarks.js', 'shops.js', 'drag-plane.js', 'regressions.js', 'coves.js', 'trees.js', 'rope-ground.js', 'cliff-path.js', 'acute.js', 'house-snap.js', 'editor-shelf.js']) {
+    for (const file of process.argv[2] ? [process.argv[2]] : ['sweep.js', 'features.js', 'landmarks.js', 'shops.js', 'drag-plane.js', 'regressions.js', 'preferences.js', 'coves.js', 'trees.js', 'rope-ground.js', 'cliff-path.js', 'acute.js', 'house-snap.js', 'editor-shelf.js']) {
       browser(['open', `${origin}/?test&fresh${mode === 'webgl' ? '&webgl' : ''}`]);
       browser(['wait', '--fn', '!!window.__grotto']);
       const backend = evaluate('window.__grotto.renderer.backend.constructor.name');
@@ -43,19 +43,42 @@ try {
         browser(['set', 'viewport', '390', '844']);
         browser(['wait', '--fn', 'innerWidth === 390 && innerHeight === 844']);
       }
-      const result = evaluate(readFileSync(new URL(file, import.meta.url), 'utf8'));
+      const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+      if (file === 'preferences.js') {
+        const prior = JSON.parse(evaluate(`JSON.stringify({ quality: localStorage.getItem('grotto.quality'), shading: localStorage.getItem('grotto.shading'), sound: localStorage.getItem('grotto.sound'), crowd: localStorage.getItem('grotto.crowd') })`));
+        try {
+          const first = evaluate(source);
+          console.log(`${mode} (${backend}) ${file}\n${first}`);
+          if (typeof first !== 'string' || /(^|\n)FAIL\b/.test(first) || !first.includes('PASS ')) throw new Error(`${file} failed`);
+          browser(['open', `${origin}/?test${mode === 'webgl' ? '&webgl' : ''}`]);
+          browser(['wait', '--fn', '!!window.__grotto']);
+          const second = evaluate(readFileSync(new URL('preferences-check.js', import.meta.url), 'utf8'));
+          console.log(`${mode} (${backend}) preferences-check.js\n${second}`);
+          if (typeof second !== 'string' || /(^|\n)FAIL\b/.test(second) || !second.includes('PASS ')) throw new Error('preferences-check.js failed');
+          console.log('PASS preferences survive reload and cove import');
+        } finally {
+          try {
+            evaluate(`(() => { const prior = ${JSON.stringify(prior)}; const keys = [['grotto.quality', 'quality'], ['grotto.shading', 'shading'], ['grotto.sound', 'sound'], ['grotto.crowd', 'crowd']]; for (const [key, name] of keys) { if (prior[name] === null) localStorage.removeItem(key); else localStorage.setItem(key, prior[name]); } return true; })()`);
+          } catch { /* the page may be gone after a failure */ }
+        }
+        continue;
+      }
+      const result = evaluate(source);
       if (viewport) browser(['set', 'viewport', ...viewport.map(String)]);
       console.log(`${mode} (${backend}) ${file}\n${result}`);
       if (typeof result !== 'string' || /(^|\n)FAIL\b/.test(result) || !result.includes('PASS ')) throw new Error(`${file} failed`);
       const rendered = evaluate('(async () => { const image = await window.__grotto.snap(); return image.startsWith("data:image/png") && image.length > 1000; })()');
       if (!rendered) throw new Error('Render smoke check failed');
       if (file === 'regressions.js') {
-        const saved = evaluate('(() => { if (!window.__grotto.app.save()) throw new Error("Save failed"); return JSON.stringify({ world: window.__grotto.world.save(), hour: window.__grotto.app.hour }); })()');
+        const snapshot = 'JSON.stringify({ world: window.__grotto.world.save(), hour: window.__grotto.app.hour, cove: window.__grotto.app.cove })';
+        const saved = evaluate(`(() => { if (!window.__grotto.app.save()) throw new Error("Save failed"); return ${snapshot}; })()`);
         browser(['open', `${origin}/?test${mode === 'webgl' ? '&webgl' : ''}`]);
         browser(['wait', '--fn', '!!window.__grotto']);
-        const restored = evaluate('JSON.stringify({ world: window.__grotto.world.save(), hour: window.__grotto.app.hour })');
+        const restored = evaluate(snapshot);
         if (restored !== saved) throw new Error('Save did not survive page reload');
-        console.log('PASS saved world and time survive page reload');
+        const meta = JSON.parse(restored);
+        if (meta.cove?.kind !== 'fjord' || meta.cove?.seed !== 7 || meta.hour !== 21.25) throw new Error('Reload lost non-default cove metadata or hour');
+        console.log('PASS saved world, hour and cove metadata survive page reload');
       }
     }
   }
