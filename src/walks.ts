@@ -122,7 +122,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   if (L < 0.05) return;
   const u: V3 = [dx / L, 0, dz / L], s: V3 = [-u[2], 0, u[0]];
   const w = e.width, hw = w / 2;
-  const { s0, s1, yAt, stairs, steps, breaks, sag } = walkProfile(world, e, A, B);
+  const { s0, s1, yAt, stairs, steps, breaks, sag, crossing } = walkProfile(world, e, A, B);
   const tA = s0, tB = L - s1;
   const P = (d: number, off: number, y: number): V3 => [A.x + u[0] * d + s[0] * off, y, A.z + u[2] * d + s[2] * off];
   const r0 = hsh(e.id.length * 7.1 + A.x * 3.3 + B.z * 1.7);
@@ -133,14 +133,20 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
       const p = P(d, off, 0);
       return world.height(Math.min(N - 0.01, Math.max(0.01, p[0])), Math.min(N - 0.01, Math.max(0.01, p[2])));
     };
-    const floating = (d: number) => deckY(d) - Math.max(ground(d, 0), ground(d, -hw * 0.85), ground(d, hw * 0.85)) > 0.28;
-    const railY = (d: number, side: number) => Math.max(yAt(d) + 0.95 + Math.sin(Math.PI * (d - s0) / (s1 - s0)) * sag * 0.15, ground(d, side * hw * 0.85) + 0.85);
+    const floating = (d: number) => !!crossing || deckY(d) - Math.max(ground(d, 0), ground(d, -hw * 0.85), ground(d, hw * 0.85)) > 0.28;
+    const start = crossing?.start ?? s0, end = crossing?.end ?? s1;
+    const railY = (d: number, side: number) => {
+      const t = Math.max(0, Math.min(1, (d - start) / (end - start)));
+      return Math.max(yAt(d) + 0.95 + Math.sin(Math.PI * t) * sag * 0.15, ground(d, side * hw * 0.85) + 0.85);
+    };
     const n = Math.max(2, Math.ceil((s1 - s0) / 0.3));
     for (let i = 0; i < n; i++) {
       const d = s0 + (i + 0.5) * (s1 - s0) / n;
       if (!floating(d - 0.1) || !floating(d) || !floating(d + 0.1)) continue;
       mb.paint(hexRGB(DECK, 0.85 + hsh(i * 3.7 + r0) * 0.25), M.plank);
-      mb.beam(P(d, -hw * 0.85, deckY(d) - 0.03), P(d, hw * 0.85, deckY(d) - 0.03), u, 0.1, 0.025);
+      const approach = d < start || d > end;
+      const half = Math.min(approach ? 0.14 : 0.1, (s1 - s0) / n * 0.46);
+      mb.beam(P(d, -hw * 0.85, deckY(d) - 0.03), P(d, hw * 0.85, deckY(d) - 0.03), u, half, 0.025);
     }
     for (const side of [-1, 1]) {
       const off = side * hw * 0.85;
@@ -148,6 +154,27 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
         const p = P(d, off, 0), g = ground(d, off);
         mb.paint(hexRGB(TAR), M.plank);
         mb.cyl(p[0], p[2], Math.min(g - 0.2, yAt(d) - 0.4), railY(d, side) + 0.1, 0.07, 0.06, 7);
+      }
+      // Timber bearers under the close-set approach boards, lashed off at each lip.
+      for (const [anchor, lip] of [[s0, start], [s1, end]]) {
+        if (Math.abs(lip - anchor) < 0.2) continue;
+        mb.paint(hexRGB(TAR), M.plank);
+        const pieces = Math.ceil(Math.abs(lip - anchor) / 0.3);
+        const bearer = (i: number) => {
+          const d = anchor + (lip - anchor) * i / pieces;
+          return P(d, off, deckY(d) - 0.105);
+        };
+        for (let i = 0; i < pieces; i++) mb.beam(bearer(i), bearer(i + 1), s, 0.045, 0.05);
+        const p = P(lip, off, 0), y = railY(lip, side), base = deckY(lip);
+        // Brace an overhanging corner back to the bank on oblique crossings.
+        const foot = Math.max(ground(lip, off) - 0.18, base - 0.72);
+        mb.cyl(p[0], p[2], foot, y + 0.09, 0.06, 0.055, 7);
+        if (foot > ground(lip, off)) {
+          const back = lip + Math.sign(anchor - lip) * Math.min(0.72, Math.abs(anchor - lip));
+          mb.beam(P(lip, off, foot + 0.03), P(back, off, deckY(back) - 0.1), s, 0.04, 0.04);
+        }
+        mb.paint(hexRGB("#c9a675"), M.cloth);
+        for (const turn of [-0.045, 0]) mb.cyl(p[0], p[2], y + turn, y + turn + 0.035, 0.075, 0.075, 7);
       }
       // On land the rope becomes a railing; only suspended sections need slats, base rope and hangers.
       const posts = Math.max(1, Math.ceil((s1 - s0) / 1.3));
@@ -172,7 +199,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
         mb.tube([P(da, off, deckY(da) - 0.06), P(db, off, deckY(db) - 0.06)], 0.022, 4);
       }
       for (let i = 1; i < 6; i++) {
-        const d = s0 + (s1 - s0) * i / 6;
+        const d = start + (end - start) * i / 6;
         if (!floating(d)) continue;
         mb.paint(hexRGB("#b89a70"), M.cloth);
         mb.beam(P(d, off, deckY(d) - 0.05), P(d, off, railY(d, side)), u, 0.008, 0.008, false);
