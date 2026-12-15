@@ -123,6 +123,7 @@
   const multi = [...world.houses.values()].find(h => h.volumes.length > 1);
   tools.select({ kind: 'house', id: multi.id, vi: 1 });
   assert('scope of edits is visible', card.textContent.includes('Part 2 of') && card.textContent.includes('Whole house'));
+  app.addProp('barrels', 24.6, 28.55, 0, 0.4);
   for (const type of ['market', 'palm', 'barrels']) {
     const prop = [...world.props.values()].find(p => p.type === type);
     tools.select({ kind: 'prop', id: prop.id });

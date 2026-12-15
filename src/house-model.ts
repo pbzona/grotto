@@ -1,4 +1,4 @@
-import { DOOR_REACH, nearWalls, FLOOR_H, PLINTH, DECK_Y, WATER_Y, N, type World, type House, type Volume, type WalkNode } from "./world.ts";
+import { houseLocal, housePoint, houseVector, DOOR_REACH, nearWalls, FLOOR_H, PLINTH, DECK_Y, WATER_Y, N, type World, type House, type Volume, type WalkNode } from "./world.ts";
 import { rng, hsh } from "./random.ts";
 import type { Home } from "./villagers.ts";
 
@@ -17,7 +17,13 @@ export interface Bay { vi: number; side: number; floor: number; a: [number, numb
 export interface Layout { base: number; gmin: number; gmax: number; over: boolean; stilts: boolean; plinth: boolean; rock: boolean; bays: Bay[]; lean: [number, number]; top: number; lived: boolean }
 
 export const SIDES: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-export function sideLine(v: Volume, s: number): { a: [number, number]; b: [number, number]; n: [number, number] } {
+type WallLine = { a: [number, number]; b: [number, number]; n: [number, number] };
+function worldLine(h: House, l: WallLine): WallLine {
+  const a = housePoint(h, ...l.a), b = housePoint(h, ...l.b), n = houseVector(h, ...l.n);
+  return { a: [a.x, a.z], b: [b.x, b.z], n: [n.x, n.z] };
+}
+export function sideLine(v: Volume, s: number, h?: House): WallLine {
+  if (h?.frame) return worldLine(h, sideLine(v, s));
   switch (s) {
     case 0: return { a: [v.x0, v.z1], b: [v.x1, v.z1], n: [0, 1] };
     case 1: return { a: [v.x1, v.z1], b: [v.x1, v.z0], n: [1, 0] };
@@ -102,7 +108,8 @@ export function houseGround(world: World, h: House) {
   let gmin = Infinity, gmax = -Infinity, over = false;
   for (const v of h.volumes) for (let z = v.z0 + 0.1; z <= v.z1 - 0.1 + 1e-6; z += Math.max(0.3, (v.z1 - v.z0 - 0.2) / Math.ceil((v.z1 - v.z0) / 0.5)))
     for (let x = v.x0 + 0.1; x <= v.x1 - 0.1 + 1e-6; x += Math.max(0.3, (v.x1 - v.x0 - 0.2) / Math.ceil((v.x1 - v.x0) / 0.5))) {
-      const g = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
+      const q = housePoint(h, x, z);
+      const g = world.height(Math.min(N, Math.max(0, q.x)), Math.min(N, Math.max(0, q.z)));
       gmin = Math.min(gmin, g); gmax = Math.max(gmax, g);
       if (g < WATER_Y + 0.05) over = true;
     }
@@ -136,11 +143,12 @@ export function doorOf(world: World, n: WalkNode) {
     if (!nearWalls(h, n.x, n.z)) continue;
     const base = h.benchY ?? houseFoundation(world, h).base;
     const hit = nodeWall(h, n, base);
-    if (hit) return { house: h, base, hit, line: sideLine(h.volumes[hit.vi], hit.side) };
+    if (hit) return { house: h, base, hit, line: sideLine(h.volumes[hit.vi], hit.side, h) };
   }
   return null;
 }
 export function nodeWall(h: House, n: WalkNode, base: number) {
+  if (h.frame) n = { ...n, ...houseLocal(h, n.x, n.z) };
   let best: { vi: number; side: number; floor: number; t: number; d: number } | null = null;
   h.volumes.forEach((v, vi) => {
     for (let s = 0; s < 4; s++) {
@@ -185,7 +193,7 @@ export function lookoutLanterns(world: World): { house: string; x: number; y: nu
       if (vkind(v) !== "lookout") continue;
       base ??= houseLayout(world, h).base;
       const y = base + walledFloors(v) * FLOOR_H + lookoutRoof(v).posts - 0.35;
-      out.push({ house: h.id, x: (v.x0 + v.x1) / 2, y, z: (v.z0 + v.z1) / 2 });
+      out.push({ house: h.id, ...housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2), y });
     }
   }
   return out.sort((a, b) => (a.house < b.house ? -1 : 1));
@@ -216,7 +224,7 @@ function houseFoundation(world: World, h: House) {
   return { base, gmin, gmax, over, stilts, plinth, rock };
 }
 
-export function houseLayout(world: World, h: House): Layout {
+export function houseLayout(world: World, h: House, local = false): Layout {
   const foundation = houseFoundation(world, h), { base } = foundation;
   const r = rng(h.seed + 0.37);
   const lean: [number, number] = [(r() - 0.5) * 0.05, (r() - 0.5) * 0.05];
@@ -271,14 +279,15 @@ export function houseLayout(world: World, h: House): Layout {
   });
   // one front door on the ground floor if nothing else asked for one
   if (!bays.some(b => b.kind === "door" && b.floor === 0)) {
-    const cx = N / 2, cz = N * 0.62;
+    const { x: cx, z: cz } = houseLocal(h, N / 2, N * 0.62);
     let best: Bay | null = null, bs = -Infinity;
     for (const b of bays) {
       if (b.floor !== 0 || b.b[0] === b.a[0] && b.b[1] === b.a[1]) continue;
       if (h.volumes[b.vi].openings?.[b.key] === "window" || h.volumes[b.vi].openings?.[b.key] === "wall") continue;
       const mx = (b.a[0] + b.b[0]) / 2, mz = (b.a[1] + b.b[1]) / 2;
       const dx = cx - mx, dz = cz - mz, dl = Math.hypot(dx, dz) || 1;
-      const front = world.height(mx + b.n[0] * 0.8, mz + b.n[1] * 0.8);
+      const q = housePoint(h, mx + b.n[0] * 0.8, mz + b.n[1] * 0.8);
+      const front = world.height(q.x, q.z);
       const score = (b.n[0] * dx + b.n[1] * dz) / dl - Math.abs(front - (base - PLINTH)) * 0.6 + (b.vi === 0 ? 0.3 : 0) + hsh(b.a[0] * 3 + b.a[1] * 7) * 0.1;
       if (score > bs) { bs = score; best = b; }
     }
@@ -300,6 +309,7 @@ export function houseLayout(world: World, h: House): Layout {
     const mid = list[Math.floor((list.length - 1) / 2)];
     if (!h.volumes[mid.vi].openings?.[mid.key]) mid.kind = "door";
   }
+  if (!local && h.frame) for (const b of bays) Object.assign(b, worldLine(h, b));
   return { ...foundation, bays, lean, top, lived: doors.size > 0 };
 }
 

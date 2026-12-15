@@ -595,7 +595,7 @@ export class WorldOps {
   previewHouse(proposal: House, snap = false): EditResult<{ house: House; world: World; dock: WalkNode | null }> {
     const plan = snap ? planHouseSnap(this.world, proposal) : null;
     const house = plan?.house ?? proposal;
-    if (!house.volumes.length || !house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, undefined, 1, houseRoofReach(v))))
+    if (!house.volumes.length || !house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, undefined, 1, houseRoofReach(v), house)))
       return { ok: false, why: "Not enough room there" };
     if (house.benchY !== undefined) {
       const why = benchProblem(this.world, house);
@@ -637,7 +637,7 @@ export class WorldOps {
     if (!result) return { ok: false, why: edit.kind === "wing" ? "No free side for a wing" : "Invalid house edit" };
     if (!result.house.volumes.every(validVolume)) return { ok: false, why: "Invalid house edit" };
     if (["roof", "overhang", "wing", "floors", "pitch", "kind"].includes(edit.kind) &&
-        !result.house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v))))
+        !result.house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), result.house)))
       return { ok: false, why: "That roof would overlap another building" };
     if (edit.kind === "foundation") delete result.house.benchY;
     if (edit.kind === "wing" && result.house.benchY !== undefined) {
@@ -652,7 +652,7 @@ export class WorldOps {
     const current = this.world.houses.get(id);
     if (!current) return { ok: false, why: "House no longer exists" };
     if (!candidate.volumes.length || !candidate.volumes.every(validVolume) ||
-        !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v))) ||
+        !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), candidate)) ||
         candidate.benchY === undefined && siteDrop(this.world, candidate) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
     const next = structuredClone(candidate);
     const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];

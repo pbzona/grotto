@@ -4,7 +4,7 @@ import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
 import { MeshBuilder, type V3 } from "./mesh.ts";
 import { buildHouse, houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, sideLine, HouseBuild, Bay } from "./houses.ts";
-import { nearestWallDock } from "./house-snap.ts";
+import { nearestWallDock, planHouseSnap } from "./house-snap.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
 import { defaultPathY } from "./walkway-rules.ts";
@@ -14,6 +14,7 @@ import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
 import { doorEnds, liftVolumes, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { U } from "./materials.ts";
+import { housePoint, houseLocal, houseVector } from "./world.ts";
 import { HandleLayer } from "./handles.ts";
 
 type WalkPlan = WalkTarget & { x: number; y: number; z: number; pad: number; snap?: "node" | "edge" | "quay" | "door" };
@@ -65,13 +66,27 @@ export function segments(lo: number, hi: number): [number, number][] {
   return out;
 }
 
-/** Clip a roof triangle to the same world-space interval the lift gesture edits. */
-function clipStrip(face: THREE.Vector3[], axis: "x" | "z", lo: number, hi: number) {
+function houseOutline(h: House, v: Volume, pad = 0): [number, number][] {
+  const x0 = v.x0 - pad, x1 = v.x1 + pad, z0 = v.z0 - pad, z1 = v.z1 + pad;
+  return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => {
+    const p = housePoint(h, x, z);
+    return [p.x, p.z];
+  });
+}
+
+function houseBounds(h: House, v: Volume) {
+  const corners = houseOutline(h, v), xs = corners.map(p => p[0]), zs = corners.map(p => p[1]);
+  return { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
+}
+
+/** Clip world-space roof triangles to the local interval the lift gesture edits. */
+function clipStrip(h: House, face: THREE.Vector3[], axis: "x" | "z", lo: number, hi: number) {
+  const coord = (p: THREE.Vector3) => houseLocal(h, p.x, p.z)[axis];
   const clip = (points: THREE.Vector3[], bound: number, sign: number) => {
     const out: THREE.Vector3[] = [];
     for (let i = 0; i < points.length; i++) {
       const a = points[(i + points.length - 1) % points.length], b = points[i];
-      const da = (a[axis] - bound) * sign, db = (b[axis] - bound) * sign;
+      const da = (coord(a) - bound) * sign, db = (coord(b) - bound) * sign;
       if (da * db < 0) out.push(a.clone().lerp(b, da / (da - db)));
       if (db >= 0) out.push(b);
     }
@@ -527,30 +542,39 @@ export class Tools {
   // ---------- keyboard-facing actions ----------
   setBrush(b: number) { this.brush = Math.max(0.5, Math.min(6, b)); this.updateBrush(); this.onChange?.(); }
   nudgeLift(dir: number) { this.walkLift = Math.max(-2, Math.min(8, this.walkLift + dir * 0.25)); this.updateGhost(); this.onChange?.(); }
-  rotate() {
+  rotate(dir = 1) {
+    const turn = (a: number) => (a + dir * Math.PI / 12 + 2 * Math.PI) % (2 * Math.PI);
     if (this.tool === "prop" || this.placingSpecial) {
       if (this.placingType === "hull") this.landFlip = !this.landFlip;
       else if (this.placingType === "grotto") { const d = GROTTO_OPTS.dock; const cur = propOpt({ seed: this.propSeed, opts: this.ghostOpts }, "dock", d); this.ghostOpts = { ...this.ghostOpts, dock: d[(d.indexOf(cur) + 1) % d.length] }; }
       else if (isShop(this.placingType)) {
         const h = this.hover;
         const rot = this.shopHeading ?? (h ? this.fitAt(this.placingType, h.x, h.z).rot : 0);
-        this.shopHeading = (rot + Math.PI / 2) % (Math.PI * 2);
+        this.shopHeading = turn(rot);
       } else this.propRot += Math.PI / 4;
       this.updateGhost(); this.onChange?.(); return;
     }
-    if (this.tool === "house") { this.houseTurn = !this.houseTurn; this.updateGhost(); return; }
+    if (this.tool === "house") { this.houseHeading = turn(this.houseHeading ?? this.previewBearing); this.updateGhost(); this.onChange?.(); return; }
     const s = this.sel;
     if (s?.kind === "prop") {
       const p = this.world.props.get(s.id);
       if (p && p.type !== "grotto") {
         this.app.begin();
-        const rot = p.rot + (p.type === "hull" ? Math.PI : isShop(p.type) ? Math.PI / 2 : Math.PI / 4);
+        const rot = p.rot + (p.type === "hull" ? Math.PI : isShop(p.type) ? dir * Math.PI / 12 : Math.PI / 4);
         const result = this.app.ops.reviseProp(p.id, { rot });
         if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
         this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight();
       }
     }
-    else if (s?.kind === "house") this.houseEdit("ridge");
+    else if (s?.kind === "house") {
+      const h = this.world.houses.get(s.id); if (!h) return;
+      const v = h.volumes[0];
+      const frame = h.frame ?? { x: (v.x0 + v.x1) / 2, z: (v.z0 + v.z1) / 2, rot: 0 };
+      this.app.begin();
+      const result = this.app.ops.replaceHouse(h.id, { ...h, frame: { ...frame, rot: turn(frame.rot) } }, { origin: h, doors: doorEnds(this.world, h) });
+      if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+      this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight(); this.onChange?.();
+    }
   }
   deleteSelection() {
     const s = this.sel; if (!s) return;
@@ -576,7 +600,7 @@ export class Tools {
     const P = HOUSE_PRESETS[this.preset];
     let x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), z0 = Math.min(a.z, b.z), z1 = Math.max(a.z, b.z);
     if (!moved || x1 - x0 < 1 || z1 - z0 < 1) {
-      const w = this.houseTurn ? P.d : P.w, dd = this.houseTurn ? P.w : P.d;
+      const w = P.w, dd = P.d;
       x0 = snap(snap(a.x) - w / 2); z0 = snap(snap(a.z) - dd / 2); x1 = x0 + w; z1 = z0 + dd;
     }
     return { x0, z0, x1, z1 };
@@ -585,11 +609,28 @@ export class Tools {
     const P = HOUSE_PRESETS[this.preset];
     const v = newVolume(r.x0, r.z0, r.x1, r.z1, P.floors, P.roof);
     if (P.kind) v.kind = P.kind;
-    return makeHouse("ghost", this.ghostSeed, [v]);
+    const h = makeHouse("ghost", this.ghostSeed, [v]);
+    const x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2;
+    this.previewBearing = this.houseHeading ?? 0;
+    if (this.houseHeading === null && !this.bypassSnap) {
+      // Follow the closest walk only when that bearing produces a real doorway.
+      let nearest = Math.hypot(r.x1 - x, r.z1 - z) + 1.8, angle = 0;
+      for (const e of this.world.edges.values()) {
+        const a = this.world.nodes.get(e.a)!, b = this.world.nodes.get(e.b)!;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        const d = Math.hypot(a.x + t * dx - x, a.z + t * dz - z);
+        if (d < nearest) { nearest = d; angle = Math.atan2(dz, dx); }
+      }
+      const rot = angle - Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(rot) > 1e-5 && planHouseSnap(this.world, { ...h, frame: { x, z, rot } })) this.previewBearing = rot;
+    }
+    if (this.previewBearing) h.frame = { x, z, rot: this.previewBearing };
+    return h;
   }
   private ghostSeed = Math.random();
-  /** placing turned a quarter: the preset's width and depth swap */
-  private houseTurn = false;
+  private previewBearing = 0;
+  houseHeading: number | null = null;
   /** Would this house hang off a drop too steep to stand on? A house already there may still move to somewhere no worse. */
   private steep(h: House, before?: number) {
     const d = siteDrop(this.world, h);
@@ -676,7 +717,8 @@ export class Tools {
     // cheap box test first: the full structure raycast only runs over the selected part
     const hb = this.world.houses.get(s.id), vb = hb?.volumes[s.vi];
     if (!hb || !vb) return;
-    const lb = houseLayout(this.world, hb).base, box = this.hoverBox.set(new THREE.Vector3(vb.x0 - 0.3, lb, vb.z0 - 0.3), new THREE.Vector3(vb.x1 + 0.3, lb + vb.floors * FLOOR_H + Math.max(vb.x1 - vb.x0, vb.z1 - vb.z0) * 1.5, vb.z1 + 0.3));
+    const lb = houseLayout(this.world, hb).base, bounds = houseBounds(hb, vb);
+    const box = this.hoverBox.set(new THREE.Vector3(bounds.x0 - 0.3, lb, bounds.z0 - 0.3), new THREE.Vector3(bounds.x1 + 0.3, lb + vb.floors * FLOOR_H + Math.max(vb.x1 - vb.x0, vb.z1 - vb.z0) * 1.5, bounds.z1 + 0.3));
     if (!this.ray.ray.intersectsBox(box)) { this.setReveal(null); return; }
     const p = this.pick();
     const o = p && this.ownerToSel(p.owner);
@@ -684,7 +726,8 @@ export class Tools {
     if (!p || !h || !v || o?.kind !== "house" || o.id !== s.id || o.vi !== s.vi) { this.setReveal(null); return; }
     const eave = houseLayout(this.world, h).base + v.floors * FLOOR_H;
     if (p.point.y > eave - 0.05) { this.setReveal({ roof: true }); return; }
-    const d = [v.z1 - p.point.z, v.x1 - p.point.x, p.point.z - v.z0, p.point.x - v.x0].map(Math.abs);
+    const { x, z } = houseLocal(h, p.point.x, p.point.z);
+    const d = [v.z1 - z, v.x1 - x, z - v.z0, x - v.x0].map(Math.abs);
     this.setReveal({ side: d.indexOf(Math.min(...d)) });
   }
   private positionHandleLabel(hnd: THREE.Object3D) {
@@ -740,16 +783,23 @@ export class Tools {
       const v = h.volumes[s.vi] ?? h.volumes[0];
       const lay = houseLayout(this.world, h);
       const base = lay.base, eave = base + v.floors * FLOOR_H;
+      const worldPoint = (x: number, y: number, z: number) => {
+        const p = housePoint(h, x, z);
+        return V(p.x, y, p.z);
+      };
       // outline of the selected part
-      const e = 0.12, x0 = v.x0 - e, x1 = v.x1 + e, z0 = v.z0 - e, z1 = v.z1 + e;
-      const ring = (y: number) => [V(x0, y, z0), V(x1, y, z0), V(x1, y, z0), V(x1, y, z1), V(x1, y, z1), V(x0, y, z1), V(x0, y, z1), V(x0, y, z0)];
-      L.setLines([...ring(base), ...ring(eave), ...[[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([x, z]) => [V(x, base, z), V(x, eave, z)])]);
+      const corners = houseOutline(h, v, 0.12);
+      const ring = (y: number) => corners.flatMap(([x, z], i) => {
+        const [nx, nz] = corners[(i + 1) % corners.length];
+        return [V(x, y, z), V(nx, y, nz)];
+      });
+      L.setLines([...ring(base), ...ring(eave), ...corners.flatMap(([x, z]) => [V(x, base, z), V(x, eave, z)])]);
       const wall = (part: Volume, side: number, a?: number, b?: number) => {
         const S = sideLine(part, side), alongX = side % 2 === 0;
         const lo = a ?? (alongX ? part.x0 : part.z0), hi = b ?? (alongX ? part.x1 : part.z1);
         // Float above the wall but behind shutters (0.03), frames (0.035) and floor bands (0.05).
         const washDepth = 0.015;
-        const point = (u: number, y: number) => V(
+        const point = (u: number, y: number) => worldPoint(
           (alongX ? u : S.a[0]) + S.n[0] * washDepth + (y - base) * lay.lean[0], y,
           (alongX ? S.a[1] : u) + S.n[1] * washDepth + (y - base) * lay.lean[1],
         );
@@ -767,7 +817,8 @@ export class Tools {
         const f = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92].find(f => !covers(f).length);
         const [cx, cz] = at(f ?? 0.5, 0.55);
         const y = f !== undefined ? yMid : Math.max(...covers(0.5).map(o => base + o.floors * FLOOR_H)) + 0.5;
-        L.add(V(cx, y, cz), { t: "side", side }, { glyph: "stretch", label: "Stretch wall", wash: () => [wall(v, side)], color: C.stretch, dir: V(S.n[0], 0, S.n[1]) });
+        const normal = houseVector(h, S.n[0], S.n[1]);
+        L.add(worldPoint(cx, y, cz), { t: "side", side }, { glyph: "stretch", label: "Stretch wall", wash: () => [wall(v, side)], color: C.stretch, dir: V(normal.x, 0, normal.z) });
       }
       const rv = this.reveal;
       // wing: each stretch of the hovered wall can be pulled out
@@ -779,7 +830,7 @@ export class Tools {
           const ox = along ? c : S.a[0] + S.n[0] * 0.1, oz = along ? S.a[1] + S.n[1] * 0.1 : c;
           if (h.volumes.some((o, oi) => oi !== s.vi && ox > o.x0 && ox < o.x1 && oz > o.z0 && oz < o.z1)) continue;
           const px = along ? c : S.a[0] + S.n[0] * 0.32, pz = along ? S.a[1] + S.n[1] * 0.32 : c;
-          L.add(V(px, yT, pz), { t: "seg", side, a, b }, { glyph: "wing", label: "Add wing", wash: () => [wall(v, side, a, b)], color: C.wing, px: 10 });
+          L.add(worldPoint(px, yT, pz), { t: "seg", side, a, b }, { glyph: "wing", label: "Add wing", wash: () => [wall(v, side, a, b)], color: C.wing, px: 10 });
         }
         L.setRevealedWash([wall(v, side)]);
       }
@@ -788,16 +839,17 @@ export class Tools {
         const alongX = v.x1 - v.x0 >= v.z1 - v.z0;
         const lo = alongX ? v.x0 : v.z0, hi = alongX ? v.x1 : v.z1;
         const segs = segments(lo, hi);
-        const near = alongX ? (cam.z > (v.z0 + v.z1) / 2 ? v.z1 + 0.3 : v.z0 - 0.3) : (cam.x > (v.x0 + v.x1) / 2 ? v.x1 + 0.3 : v.x0 - 0.3);
+        const eye = houseLocal(h, cam.x, cam.z);
+        const near = alongX ? (eye.z > (v.z0 + v.z1) / 2 ? v.z1 + 0.3 : v.z0 - 0.3) : (eye.x > (v.x0 + v.x1) / 2 ? v.x1 + 0.3 : v.x0 - 0.3);
         const roof = this.drag ? [] : this.roofFaces(`h:${s.id}:${s.vi}`, eave);
         L.setRevealedWash(roof);
         if (segs.length > 1) for (const [a, b] of segs) {
           const c = (a + b) / 2;
-          L.add(alongX ? V(c, eave + 0.25, near) : V(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "lift", label: "Lift roof section", wash: () => roof.map(face => clipStrip(face, alongX ? "x" : "z", a, b)), color: C.lift, px: 10 });
+          L.add(alongX ? worldPoint(c, eave + 0.25, near) : worldPoint(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "lift", label: "Lift roof section", wash: () => roof.map(face => clipStrip(h, face, alongX ? "x" : "z", a, b)), color: C.lift, px: 10 });
         }
       }
       // move and floors sit just over the roof and whatever stands on it
-      const top = V((v.x0 + v.x1) / 2, base + roofTop(h, v) + 0.3, (v.z0 + v.z1) / 2);
+      const top = worldPoint((v.x0 + v.x1) / 2, base + roofTop(h, v) + 0.3, (v.z0 + v.z1) / 2);
       L.add(top, { t: "move" }, { glyph: "move", label: "Move building", wash: () => h.volumes.flatMap(walls), color: C.move });
       L.add(top, { t: "floors" }, { glyph: "floors", label: "Change storeys", wash: () => walls(v), color: C.height, slot: 1 });
     } else if (s.kind === "node") {
@@ -831,7 +883,13 @@ export class Tools {
   refreshHighlight() {
     const s = this.sel;
     let r = [-100, -100, -100, -100];
-    if (s?.kind === "house") { const h = this.world.houses.get(s.id); const v = h?.volumes[s.vi]; if (v) r = [v.x0 - 0.02, v.z0 - 0.02, v.x1 + 0.02, v.z1 + 0.02]; }
+    if (s?.kind === "house") {
+      const h = this.world.houses.get(s.id), v = h?.volumes[s.vi];
+      if (h && v) {
+        const b = houseBounds(h, v);
+        r = [b.x0 - 0.02, b.z0 - 0.02, b.x1 + 0.02, b.z1 + 0.02];
+      }
+    }
     else if (s?.kind === "prop") { const p = this.world.props.get(s.id); if (p) { const rr = PROP_INFO[p.type].r; r = [p.x - rr, p.z - rr, p.x + rr, p.z + rr]; } }
     else if (s?.kind === "node") { const n = this.world.nodes.get(s.id); if (n) { const rr = landingRadius(this.world, n); r = [n.x - rr, n.z - rr, n.x + rr, n.z + rr]; } }
     else if (s?.kind === "edge") { const e = this.world.edges.get(s.id); const a = e && this.world.nodes.get(e.a), b = e && this.world.nodes.get(e.b); if (a && b) r = [Math.min(a.x, b.x) - 0.3, Math.min(a.z, b.z) - 0.3, Math.max(a.x, b.x) + 0.3, Math.max(a.z, b.z) + 0.3]; }
@@ -874,7 +932,8 @@ export class Tools {
       const plane = o.position.y;
       const hit = this.planeHit(plane);
       const coord = side === 0 ? v.z1 : side === 1 ? v.x1 : side === 2 ? v.z0 : v.x0;
-      const along = hit ? (side % 2 ? hit.x : hit.z) : coord;
+      const local = hit && houseLocal(h, hit.x, hit.z);
+      const along = local ? (side % 2 ? local.x : local.z) : coord;
       let wingVi: number | undefined;
       if (e.shiftKey) {
         // extrude a new wing from the middle of this side
@@ -907,7 +966,8 @@ export class Tools {
     const lay = houseLayout(this.world, h);
     const hit = this.planeHit(lay.base + 0.28); if (!hit) return;
     const [nx, nz] = SIDE_N[d.side];
-    const out = (hit.x - (d.side % 2 ? d.wall : 0)) * nx + (hit.z - (d.side % 2 ? 0 : d.wall)) * nz;
+    const local = houseLocal(h, hit.x, hit.z);
+    const out = (local.x - (d.side % 2 ? d.wall : 0)) * nx + (local.z - (d.side % 2 ? 0 : d.wall)) * nz;
     const depth = Math.max(0, Math.min(6, snap(out)));
     const base = d.orig;
     const vols = base.volumes.map(v => ({ ...v }));
@@ -979,7 +1039,8 @@ export class Tools {
     const vi = d.wingVi ?? s.vi;
     const v = h.volumes[vi];
     const side = d.side;
-    const along = (side % 2 ? hit.x : hit.z) - (d.extrude ? 0 : d.grab);
+    const local = houseLocal(h, hit.x, hit.z);
+    const along = (side % 2 ? local.x : local.z) - (d.extrude ? 0 : d.grab);
     const val = snap(along);
     const ov = d.orig.volumes[s.vi] ?? d.orig.volumes[0];
     const test: Volume = { ...v };
@@ -1025,9 +1086,11 @@ export class Tools {
     const dx = snap(g.x - d.start.x), dz = snap(g.z - d.start.z);
     const vols = d.orig.volumes.map(v => ({ ...v, x0: v.x0 + dx, x1: v.x1 + dx, z0: v.z0 + dz, z1: v.z1 + dz }));
     if (vols.every((v, i) => v.x0 === h.volumes[i].x0 && v.z0 === h.volumes[i].z0)) return;
-    if (!vols.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, h))) return;
-    if (h.benchY === undefined && this.steep({ ...h, volumes: vols }, siteDrop(this.world, d.orig))) return;
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols }, { origin: d.orig, doors: d.doors });
+    const candidate = { ...h, volumes: vols }, frame = d.orig.frame;
+    if (frame) candidate.frame = { ...frame, x: frame.x + dx, z: frame.z + dz };
+    if (!vols.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, h, undefined, undefined, candidate))) return;
+    if (h.benchY === undefined && this.steep(candidate, siteDrop(this.world, d.orig))) return;
+    const result = this.app.ops.replaceHouse(h.id, candidate, { origin: d.orig, doors: d.doors });
     if (!result.ok) return;
     this.housesChanged = true;
     this.app.recordChange(result.change);
@@ -1293,9 +1356,9 @@ export class Tools {
       const mb = new MeshBuilder();
       const out: HouseBuild = { mb, lights: [], anchors: [], foam: [] };
       buildHouse(world, house, out);
-      if (dock) this.snapMarker(mb, dock, 0.52);
+      if (dock) { buildWalkPreview(w, world, mb); this.snapMarker(mb, dock, 0.52); }
       const v = house.volumes[0];
-      return setG(mb.toGeometry(), !result.ok, { rect: [v.x0, v.z0, v.x1, v.z1], y: houseLayout(world, house).base + 0.03 });
+      return setG(mb.toGeometry(), !result.ok, { poly: houseOutline(house, v), y: houseLayout(world, house).base + 0.03 });
     }
     if ((this.tool === "prop" || this.placingSpecial) && this.hover) {
       const type = this.placingType;

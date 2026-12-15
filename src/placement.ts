@@ -1,5 +1,5 @@
 import { hullAccess } from "./hull-access.ts";
-import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, bakeryDock, bathTerrace, type World, type Prop, type PropType } from "./world.ts";
+import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopBase, bakeryDock, bathTerrace, type World, type Prop, type PropType } from "./world.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
@@ -43,7 +43,7 @@ export function landmarkClash(w: World, p: Prop): string | null {
     }
   }
   if (isShop(p.type)) for (const h of w.houses.values()) for (const v of h.volumes)
-    if (shopHouseOverlap(p, v, houseRoofReach(v))) return "Too close to a house roof";
+    if (shopHouseOverlap(p, v, houseRoofReach(v), h)) return "Too close to a house roof";
   for (const [x, z] of pts) {
     if (x < 0.4 || z < 0.4 || x > N - 0.4 || z > N - 0.4) return "Too close to the edge";
     if (w.houseAt(x, z, 0.2)) return "A house is in the way";
@@ -127,8 +127,6 @@ export function siteScore(w: World, p: Prop): { s: number; why?: string } {
   }
   if (isShop(p.type)) {
     const { w: wid, d } = SHOP_DIMS[p.type], gs: number[] = [];
-    for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) gs.push(G(x, z));
-    const lo = Math.min(...gs), hi = Math.max(...gs);
     if (p.type === "bathhouse") {
       const terrace = bathTerrace(w, p), sill = G(0, d / 2 + 0.6);
       if (terrace.rise < 1.15 || terrace.peak - terrace.high > 5 || terrace.high - terrace.low > 1.45)
@@ -137,11 +135,13 @@ export function siteScore(w: World, p: Prop): { s: number; why?: string } {
         return { s: -Infinity, why: "The baths need a gentle bank or shallows" };
       return { s: -Math.abs(terrace.rise - 2.5) * 0.3 - (terrace.high - terrace.low) * 0.45 };
     }
+    for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) gs.push(G(x, z));
+    const lo = Math.min(...gs), hi = Math.max(...gs);
     if (p.type === "netYard" || p.type === "storehouse") {
       const front = G(0, d / 2 + 0.6), back = G(0, -d / 2 - 0.45);
       if (p.type === "storehouse" && (back >= WATER_Y || front < WATER_Y || hi > WATER_Y + 1.5))
         return { s: -Infinity, why: "Face the big doors inland and the back hatch toward the sea" };
-      if (lo < WATER_Y - 1.9 || hi - lo > (p.type === "netYard" ? 1.35 : 2.4) || Math.abs(front - hi) > 1.25)
+      if (lo < WATER_Y - (p.type === "netYard" ? 1.9 : 2.6) || hi - lo > (p.type === "netYard" ? 1.35 : 3.1) || Math.abs(front - hi) > 1.25)
         return { s: -Infinity, why: "Try a gentler bank or shallower water" };
       return { s: -(hi - lo) * 0.4 - Math.abs(front - hi) * 0.4 };
     }
@@ -187,18 +187,21 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
   const ranked: { fit: Fit; score: number }[] = [];
   const probe: Prop = { id: selfId, type, x: hx, z: hz, rot: 0, seed, opts };
   let best: Fit | null = null, bestS = -Infinity, why = "Won't fit here";
-  const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: isShop(type) ? 4 : 16 }, (_, i) => (i / (isShop(type) ? 4 : 16)) * Math.PI * 2);
-  const R = exact ? 0 : type === "hull" ? 4 : type === "bathhouse" ? 3.5 : type === "boatyard" ? 3 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
-  const consider = (x: number, z: number, rot: number) => {
+  const count = isShop(type) ? 24 : 16;
+  const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: count }, (_, i) => (i / count) * Math.PI * 2);
+  const R = exact ? 0 : type === "hull" ? 4 : ["bathhouse", "boatyard", "storehouse"].includes(type) ? 4 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
+  const consider = (x: number, z: number, rot: number, dockY?: number) => {
     const d = Math.hypot(x - hx, z - hz); if (d > R + 1e-6) return;
-    const px = Math.round(x * 10) / 10, pz = Math.round(z * 10) / 10;
+    const precise = dockY !== undefined || exact && isShop(type);
+    const px = precise ? x : Math.round(x * 10) / 10, pz = precise ? z : Math.round(z * 10) / 10;
     probe.x = px; probe.z = pz; probe.rot = rot + (flip && type === "hull" ? Math.PI : 0);
     const sc = siteScore(w, probe);
-    if (sc.s === -Infinity) { if (d < 1e-6 && rot === rots[0]) why = sc.why ?? why; return; }
-    const score = sc.s - d * 0.35;
+    if (sc.s === -Infinity) { if (d < 0.36 && rot === rots[0]) why = sc.why ?? why; return; }
+    if (dockY !== undefined && Math.abs(shopBase(w, probe) - dockY) > 0.25) return;
+    const score = sc.s - d * 0.35 + (dockY === undefined ? 0 : 1.2);
     if (score <= bestS && (!sites || ranked.length >= 24 && score <= ranked[23].score)) return;
     const clash = landmarkClash(w, probe);
-    if (clash) { if (d < 1e-6) why = clash; return; }
+    if (clash) { if (d < 0.36) why = clash; return; }
     const fit = { x: px, z: pz, rot: probe.rot, ok: true };
     if (sites) {
       ranked.push({ fit, score }); ranked.sort((a, b) => b.score - a.score);
@@ -206,7 +209,18 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
     }
     if (score > bestS) { bestS = score; best = fit; }
   };
-  if (type === "hull" && !exact) {
+  if (isShop(type) && !exact && heading === undefined) {
+    // Continue a pier's actual bearing, even between manual turn increments.
+    const offset = (SHOP_DIMS[type].d / 2 + 0.6) * (type === "boatyard" ? -1 : 1);
+    for (const n of w.nodes.values()) {
+      const edges = w.edgesOf(n.id);
+      if (edges.length !== 1 || n.pad > 0) continue;
+      const e = edges[0], a = w.nodes.get(e.a === n.id ? e.b : e.a)!;
+      const rot = Math.atan2(n.x - a.x, a.z - n.z) + (offset < 0 ? Math.PI : 0);
+      consider(n.x + Math.sin(rot) * offset, n.z - Math.cos(rot) * offset, rot, n.y);
+    }
+  }
+  if ((type === "hull" || isShop(type)) && !exact) {
     // Visit near sites first. A fixed grid keeps small pointer motions from
     // changing every terrain sample and swinging the hull end for end.
     const cx = Math.round(hx * 2) / 2, cz = Math.round(hz * 2) / 2;
@@ -221,7 +235,7 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
     }
   } else for (let dz = -R; dz <= R + 1e-6; dz += 0.5) for (let dx = -R; dx <= R + 1e-6; dx += 0.5)
     for (const rot of rots) consider(hx + dx, hz + dz, rot);
-  if (type === "bakery") for (const n of w.nodes.values()) {
+  if (type === "bakery" && !exact) for (const n of w.nodes.values()) {
     if (!w.edgesOf(n.id).length || w.height(n.x, n.z) >= WATER_Y) continue;
     for (const rot of rots) {
       const offset = SHOP_DIMS.bakery.d / 2 + 0.6;
@@ -229,7 +243,7 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
     }
   }
   const selected = best as Fit | null;
-  if (!selected) return { x: hx, z: hz, rot: 0, ok: false, why };
+  if (!selected) return { x: hx, z: hz, rot: heading ?? 0, ok: false, why };
   if (sites) sites.push(...ranked.map(r => r.fit));
   return selected;
 }

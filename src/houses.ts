@@ -1,4 +1,4 @@
-import { World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
+import { housePoint, World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3 } from "./mesh.ts";
 import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Layout, type Bay } from "./house-model.ts";
 export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf, nodeWall, villagerHomes, lookoutLanterns, houseLayout, makeHouse, SIDES, MAX_SITE_DROP, DOOR_REACH, type Palette, type Bay, type Layout } from "./house-model.ts";
@@ -27,7 +27,16 @@ export function buildHouses(world: World): HouseBuild {
 
 export function buildHouse(world: World, h: House, out: HouseBuild, ghost = false) {
   const mb = out.mb;
-  const lay = houseLayout(world, h);
+  const lay = houseLayout(world, h, true);
+  const height = (x: number, z: number) => {
+    const q = housePoint(h, x, z);
+    return world.height(q.x, q.z);
+  };
+  const turn = ([x, y, z]: V3): V3 => {
+    const q = housePoint(h, x, z);
+    return [q.x, y, q.z];
+  };
+  const lights = out.lights.length, anchors = out.anchors.length, foam = out.foam.length;
   const pal = PALETTES[h.palette % PALETTES.length];
   const wall = hexRGB(pal.wall), trim = hexRGB(pal.trim), roofC = hexRGB(pal.roof), wood = hexRGB(WOOD), tar = hexRGB(TAR), stone = hexRGB(STONE);
   const r = rng(h.seed);
@@ -35,7 +44,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
   mb.setOwner(`h:${h.id}:0`);
 
   // ---------- foundations ----------
-  mb.xf = null;
+  mb.xf = h.frame ? turn : null;
   const posts: [number, number][] = [];
   if (lay.stilts) {
     for (const v of h.volumes) {
@@ -49,7 +58,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     }
     mb.paint(tar, M.plank);
     for (const [x, z] of posts) {
-      const g = world.height(x, z);
+      const g = height(x, z);
       if (base - g < 0.12) continue;
       mb.setOwner(`h:${h.id}:0`);
       mb.cyl(x, z, g - 0.35, base, 0.1, 0.085, 7, false, hsh(x * 9 + z));
@@ -61,7 +70,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       const [ax, az] = posts[i], [bx, bz] = posts[j];
       const d = Math.hypot(ax - bx, az - bz);
       if (d > 1.6 || d < 0.6) continue;
-      const ga = world.height(ax, az), gb = world.height(bx, bz);
+      const ga = height(ax, az), gb = height(bx, bz);
       const lo = Math.max(ga, gb, WATER_Y - 0.1) + 0.15;
       if (base - lo < 0.9) continue;
       const side: V3 = norm([-(bz - az), 0, bx - ax]);
@@ -80,7 +89,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
         for (let i = 0; i <= count; i++) {
           const x = a[0] + (b[0] - a[0]) * i / count + n[0] * 0.06;
           const z = a[1] + (b[1] - a[1]) * i / count + n[1] * 0.06;
-          low = Math.min(low, world.height(x, z));
+          low = Math.min(low, height(x, z));
         }
       }
       mb.paint(hexRGB("#b38b63"), M.stone);
@@ -89,7 +98,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       mb.box([v.x0 - 0.11, base - 0.15, v.z0 - 0.11], [v.x1 + 0.11, base - 0.045, v.z1 + 0.11]);
       mb.box([v.x0, base - 0.045, v.z0], [v.x1, base, v.z1], "-y");
     } else if (lay.rock) {
-      rockBase(mb, world, v, base, lay.gmin, h.seed);
+      rockBase(mb, height, v, base, lay.gmin, h.seed);
       mb.paint(wood, M.plank);
       mb.box([v.x0 - 0.06, base - 0.12, v.z0 - 0.06], [v.x1 + 0.06, base, v.z1 + 0.06]);
     } else if (lay.plinth) {
@@ -104,7 +113,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
 
   // ---------- walls ----------
   const [lx, lz] = lay.lean;
-  mb.xf = (p: V3) => { const k = Math.max(0, p[1] - base); return [p[0] + k * lx, p[1], p[2] + k * lz]; };
+  mb.xf = (p: V3) => { const k = Math.max(0, p[1] - base); const q: V3 = [p[0] + k * lx, p[1], p[2] + k * lz]; return h.frame ? turn(q) : q; };
   for (const bay of lay.bays) {
     mb.setOwner(`h:${h.id}:${bay.vi}`);
     const v = h.volumes[bay.vi];
@@ -140,10 +149,12 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     // ---------- roofs ----------
     if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, h, out);
     else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, lay);
-    if (kind === "room") for (let sd = 0; sd < 4; sd++) { const L = sideLine(v, sd); (out.faces ??= []).push({ house: h.id, a: L.a, b: L.b, n: L.n, base, floors: wallFloors }); }
+    if (kind === "room") for (let sd = 0; sd < 4; sd++) { const L = sideLine(v, sd, h); (out.faces ??= []).push({ house: h.id, a: L.a, b: L.b, n: L.n, base, floors: wallFloors }); }
     out.anchors.push(...[[v.x0 - 0.1, v.z0 - 0.1], [v.x1 + 0.1, v.z0 - 0.1], [v.x1 + 0.1, v.z1 + 0.1], [v.x0 - 0.1, v.z1 + 0.1]].map(([x, z]) => ({ x, y: topY - 0.1, z, house: h.id })));
   });
   mb.xf = null;
+  if (h.frame) for (const p of [...out.lights.slice(lights), ...out.anchors.slice(anchors), ...out.foam.slice(foam)])
+    Object.assign(p, housePoint(h, p.x, p.z));
   void ghost; void cross; void sub;
 }
 
@@ -476,7 +487,7 @@ function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number
 
 /** A sandstone outcrop under a house: a noisy, rounded, stepped pedestal flaring into the slope,
  *  plus boulder shoulders hugging any wall that backs onto higher ground. */
-function rockBase(mb: MeshBuilder, world: World, v: Volume, base: number, gmin: number, seed: number) {
+function rockBase(mb: MeshBuilder, height: World["height"], v: Volume, base: number, gmin: number, seed: number) {
   const cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2, hw = (v.x1 - v.x0) / 2, hd = (v.z1 - v.z0) / 2;
   const M_ = 28, K = 7;
   const y0 = gmin - 0.8, y1 = base - 0.05;
@@ -511,7 +522,7 @@ function rockBase(mb: MeshBuilder, world: World, v: Volume, base: number, gmin: 
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n;
       const px = L.a[0] + (L.b[0] - L.a[0]) * t, pz = L.a[1] + (L.b[1] - L.a[1]) * t;
-      const out = world.height(Math.min(N, Math.max(0, px + L.n[0] * 1.3)), Math.min(N, Math.max(0, pz + L.n[1] * 1.3)));
+      const out = height(Math.min(N, Math.max(0, px + L.n[0] * 1.3)), Math.min(N, Math.max(0, pz + L.n[1] * 1.3)));
       if (out < base + 0.35) continue;
       const topY = Math.min(out, base + FLOOR_H * 1.6);
       const r = rng(seed * 31 + i * 7 + s);

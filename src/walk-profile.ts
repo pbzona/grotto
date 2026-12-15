@@ -1,6 +1,6 @@
 import { tavernTie } from "./hull-access.ts";
 import { grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
-import { doorOf } from "./house-model.ts";
+import { doorOf, houseLayout } from "./house-model.ts";
 import { WALK_W, isStairs, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
 
 const OCT = Math.cos(Math.PI / 8);
@@ -85,6 +85,14 @@ function quayTrim(world: World, n: WalkNode, to: WalkNode | undefined) {
   return t.half / Math.max(a, b, 1e-3) - 0.03;
 }
 
+// The actual opening can be half a bay away from the snapped post.
+function sillShift(world: World, n: WalkNode, door: NonNullable<ReturnType<typeof doorOf>>) {
+  const { hit, line: { n: [nx, nz] } } = door;
+  const bay = houseLayout(world, door.house).bays.find(b => b.kind === "door" && b.vi === hit.vi && b.side === hit.side && b.floor === hit.floor &&
+    (n.x - b.a[0]) * nz - (n.z - b.a[1]) * nx >= -1e-6 && (n.x - b.b[0]) * nz - (n.z - b.b[1]) * nx <= 1e-6);
+  return bay ? ((bay.a[0] + bay.b[0]) / 2 - n.x) * nz - ((bay.a[1] + bay.b[1]) / 2 - n.z) * nx : 0;
+}
+
 function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   const q = quayTrim(world, n, e && world.nodes.get(e.a === n.id ? e.b : e.a));
   if (q !== null) return q;
@@ -94,7 +102,17 @@ function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   const j = jointOf(world, n);
   // running straight on: the decks overrun the post a touch so a slight kink leaves no gap
   if (j === "through") return -(w / 2) * Math.tan((Math.PI - junctionAngle(world, n)) / 2) - 0.01;
-  if (j === "threshold") return w * 0.42;
+  // A side approach needs level room to turn and an opening in the handrail.
+  // A head-on span already ends square to the sill; don't shorten its flight.
+  if ((j === "end" || j === "threshold") && e?.style === "deck") {
+    const door = doorOf(world, n), o = world.nodes.get(e.a === n.id ? e.b : e.a);
+    if (door && o) {
+      const [nx, nz] = door.line.n, dx = o.x - n.x, dz = o.z - n.z;
+      const along = (dx * nz - dz * nx) / (Math.hypot(dx, dz) || 1);
+      const room = Math.abs(along) * Math.max(0.44, w * 0.42);
+      return Math.abs(along) < 0.01 ? 0 : Math.max(room, along * sillShift(world, n, door) + 0.4 * Math.abs(along));
+    }
+  }
   if (j === "square") return jointHalf(world, n) - 0.01;
   if (j === "bend") return bendKite(world, n).t - 0.01;
   if (j === "landing") return Math.min(landingRadius(world, n) * OCT - 0.05, Math.max((w / 2) * 0.55, junctionTrim(world, n)));
@@ -126,6 +144,41 @@ export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode)
   };
   return { s0, s1, yAt, stairs, steps, breaks, sag };
 }
+type Point = [number, number];
+
+/** Convex envelope of a sill and one or two approach cross-sections. */
+function hull(pts: Point[]) {
+  const half = (points: Point[]) => {
+    const chain: Point[] = [];
+    for (const p of points) {
+      while (chain.length >= 2) {
+        const a = chain[chain.length - 2], b = chain[chain.length - 1];
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-8) break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    chain.pop();
+    return chain;
+  };
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return half(pts).concat(half(pts.reverse()));
+}
+
+/** Keep the positive side of a line, cutting across any straddling edges. */
+export function clipOutline(pts: Point[], distance: (p: Point) => number) {
+  const out: Point[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], da = distance(a), db = distance(b);
+    if (da >= -1e-7) out.push(a);
+    if (Math.min(da, db) < -1e-7 && Math.max(da, db) > 1e-7) {
+      const t = da / (da - db);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
 export const jointHalf = (world: World, n: WalkNode) => world.edgesOf(n.id).reduce((m, e) => Math.max(m, e.width), WALK_W) / 2;
 
 /**
@@ -156,11 +209,27 @@ export function platformOutline(world: World, n: WalkNode): [number, number][] |
   }
   const door = doorOf(world, n);
   if (!door) return null;
-  // A side door fills the strip across the run as well as the last few centimetres to the wall.
-  const [nx, nz] = door.line.n, hw = Math.max(...es.map(e => e.width)) / 2, d = Math.max(0.05, door.hit.d);
-  const outer = joint === "threshold" ? hw : 0;
-  const at = (along: number, out: number): [number, number] => [n.x + nx * out + nz * along, n.z + nz * out - nx * along];
-  return [at(hw, outer), at(-hw, outer), at(-hw, -d), at(hw, -d)];
+  const { hit, line: { n: [nx, nz] } } = door;
+  const shift = sillShift(world, n, door);
+  const pts: Point[] = [];
+  for (const side of [-1, 1]) {
+    const t = shift + side * 0.34;
+    for (const depth of [0, 0.24]) pts.push([n.x + nz * t + nx * (depth - hit.d), n.z - nx * t + nz * (depth - hit.d)]);
+  }
+  // Join the full-width ends of the trimmed approaches, not a second deck over the walk.
+  const cuts = [];
+  for (const e of es) {
+    const other = world.nodes.get(e.a === n.id ? e.b : e.a)!;
+    const dx = other.x - n.x, dz = other.z - n.z, length = Math.hypot(dx, dz) || 1;
+    const ux = dx / length, uz = dz / length, { s0 } = walkProfile(world, e, n, other);
+    for (const off of [-e.width / 2, e.width / 2]) {
+      for (const t of [0, s0]) pts.push([n.x + ux * t - uz * off, n.z + uz * t + ux * off]);
+    }
+    cuts.push(([x, z]: Point) => s0 - (x - n.x) * ux - (z - n.z) * uz);
+  }
+  let apron = clipOutline(hull(pts), ([x, z]) => hit.d + (x - n.x) * nx + (z - n.z) * nz);
+  for (const cut of cuts) apron = clipOutline(apron, cut);
+  return apron.length >= 3 ? apron : null;
 }
 
 /** A piece of walkway something can stand on: its outline from above, and the plane of its top (height `y` at (x, z), sloping by gx, gz). */

@@ -1,5 +1,5 @@
 import type { WorldOps } from "./world-ops.ts";
-import { N, DECK_Y, WATER_Y, carveCove, SHOP_DIMS, STEP, levelY, newVolume, uid, isLandmark, landmarkSamples, grottoDims, grottoDocks, grottoTies, grottoTieAt, shopEntrance, World, type Prop, type RoofType, type PropType, type WalkNode } from "./world.ts";
+import { housePoint, N, DECK_Y, WATER_Y, carveCove, SHOP_DIMS, STEP, levelY, newVolume, uid, isLandmark, landmarkSamples, grottoDims, grottoDocks, grottoTies, grottoTieAt, World, type Prop, type RoofType, type PropType, type WalkNode } from "./world.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "./house-model.ts";
 import { fitLandmark, grottoSites, landmarkClash } from "./placement.ts";
 import { planSloop, seaRoute } from "./voyages.ts";
@@ -40,18 +40,6 @@ export function seedStarter(app: WorldOps) {
     const stepW = app.addNode(21.25, 14, houseLayout(w, hW).base);
     const stepE = app.addNode(28, 14.25, houseLayout(w, hE).base);
     app.addEdge(bwW, stepW); app.addEdge(bwE, stepE);
-    // --- west terraces: a cluster with a lookout on the cliff ---
-    // a stepped house: one end lifted a storey, the rest a roof terrace with a door onto it
-    { const lo = newVolume(8, 24.5, 9.5, 27.5, 1, "flat"), hi = newVolume(6.5, 24.5, 8, 27.5, 2, "gable"); hi.ridgeX = false;
-      const bay = newVolume(7, 27.5, 8, 28, 2, "gable"); bay.ridgeX = false;
-      H("h", 0.702, [hi, lo, bay], 2); }
-    // cliff houses perched on sandstone outcrops
-    { const a = newVolume(13, 12, 16, 14.5, 2, "gable"), b = newVolume(16, 12.5, 17.5, 14, 1, "flat");
-      H("h", 0.431, [a, b], 5, { foundation: "rock" }); }
-    { const a = newVolume(38.5, 29.5, 41, 32.5, 2, "hip"), b = newVolume(38.5, 32.5, 40, 33.5, 1, "gable"); b.ridgeX = false;
-      H("h", 0.587, [a, b], 1, { foundation: "rock" }); }
-    H("h", 0.811, [newVolume(6.5, 30, 9.5, 32.5, 1, "gable"), newVolume(9.5, 30.5, 10.5, 32, 1, "shed")], 3, { style: "plank" });
-    H("h", 0.905, [newVolume(3, 19.5, 5, 21.5, 3, "hip", ), ], 7).volumes[0].kind = "lookout";
     // --- east: lookout tower on the headland ---
     H("h", 0.955, [newVolume(41, 36, 43, 38, 3, "hip")], 0).volumes[0].kind = "lookout";
     // The grotto walk joins the foot of the east stairs. Keep the upper lane short
@@ -83,21 +71,16 @@ export function seedStarter(app: WorldOps) {
         linkGrotto(app, p);
       }
     }
-    // rowboats tied up alongside the pier (the village sloop berths at the head by itself)
+    // A rowboat tied up alongside the pier (the village sloop berths at the head by itself)
     app.addProp("rowboat", 26.1, 26.3, 0.05, 0.17);
-    app.addProp("rowboat", 23.95, 21.5, -0.08, 0.33);
     for (const [x, z, s] of [[17.2, 14.8, 1], [27.8, 16.6, 2], [12.2, 20.4, 3], [11.2, 27.5, 4], [36.4, 27, 5], [35.8, 33.5, 6], [15, 15.8, 7], [33.8, 20.5, 8]] as const)
       app.addProp("palm", x, z, s, s * 0.137);
     for (const [x, z] of [[24.2, 13.8], [18.9, 12.3], [10.0, 26], [10.4, 29.2], [30.0, 12.6], [37.4, 23.4]] as const) app.addProp("bougainvillea", x, z, 0, x * 0.01);
     for (const [x, z] of [[13, 13], [9, 18], [38, 14], [39, 30], [14.5, 36], [34, 37]] as const) app.addProp("scrub", x, z, 0, z * 0.01);
     for (const [x, z] of [[11.4, 33.8], [36.7, 36.5], [14.2, 38.6]] as const) app.addProp("rock", x, z, x, 0.3);
     app.addProp("crates", 24.6, 29.4, 0.3, 0.2);
-    app.addProp("barrels", 24.6, 28.55, 0, 0.4);
-    app.addProp("nets", 13.2, 17.8, 0.9, 0.5);
-    app.addProp("laundry", 8, 29, 0, 0.7);
     app.addProp("lantern", 23.5, 16.7, 0, 0.1);
     app.addProp("crane", 25.4, 29.4, -0.6, 0.5);
-    app.addProp("barrels", 10.5, 23.4, 0, 0.9);
     // --- paint: cobbles by the terrace houses, sandy paths ---
     for (let x = 18; x <= 30; x += 1) app.paintDisc("cobble", x, 14.2, 0.9);
     for (let z = 23; z <= 34; z += 1) app.paintDisc("path", 10.7, z, 0.6);
@@ -110,13 +93,15 @@ export function seedStarter(app: WorldOps) {
       for (const o of [...w.props.values()]) if (!isLandmark(o.type) && pts.some(([x, z]) => Math.hypot(x - o.x, z - o.z) < 0.7)) w.props.delete(o.id);
     }
     w.pruneNodes();
-    seedShops(app, 0);
+    // A single market on a spur off the east pier, leaving the inner harbour open.
+    app.addEdge(pierEast, app.addNode(pierEast.x, 33, DECK_Y));
+    app.addProp("market", pierEast.x + SHOP_DIMS.market.d / 2 + 0.6, 33, Math.PI / 2, 1 / 16);
     w.version++;
   }
 
 /**
  * Seeds a freshly generated cove with a small village: a straight pier from a beach with stilt houses
- * off square branches, a boardwalk along the shore with a house or two behind it, boats, clutter, and
+ * off square branches, a short boardwalk along the shore, a boat, a lantern, and
  * a scatter of greenery. Every walkway runs along an axis; every house gets a door onto one.
  */
 export function seedCove(app: WorldOps, seed: number) {
@@ -139,86 +124,6 @@ export function seedCove(app: WorldOps, seed: number) {
   }
   w.pruneNodes();
   if (grotto) seedLookout(app, grotto);
-  seedShops(app, seed);
-}
-
-/** Two distinct markets, close to the village where space permits; never cut off its boat routes. */
-export function seedShops(app: WorldOps, seed: number) {
-  const w = app.world, r = rng(seed * 11.37 + 0.91);
-  const nodes = [...w.nodes.values()].filter(n => w.edgesOf(n.id).length);
-  const cells: { x: number; z: number; near: number }[] = [];
-  for (let z = 4; z < N - 3; z += 3) for (let x = 4; x < N - 3; x += 3) {
-    if (!w.isWater(x, z)) continue;
-    const near = Math.min(...nodes.map(n => Math.hypot(n.x - x, n.z - z)));
-    cells.push({ x, z, near: near + r() * 1.1 });
-  }
-  cells.sort((a, b) => a.near - b.near);
-  const markets: Prop[] = [], hadSloop = !!planSloop(w);
-  const grotto = [...w.props.values()].find(p => p.type === "grotto");
-  const place = (x: number, z: number, heading?: number, tie?: WalkNode) => {
-    const variant = markets.length === 0 ? 1 / 16 : 2 / 16;
-    const fit = fitLandmark(w, "market", x, z, variant, {}, false, "ghost", heading);
-    if (!fit.ok || markets.some(p => Math.hypot(p.x - fit.x, p.z - fit.z) < 7)) return false;
-    if (tie) {
-      const door = shopEntrance({ type: "market", ...fit });
-      if (Math.hypot(door.x - tie.x, door.z - tie.z) > 0.28 || Math.abs(tie.y - DECK_Y) > 0.35) return false;
-    }
-    const p = app.addProp("market", fit.x, fit.z, fit.rot, variant);
-    if (hadSloop && !planSloop(w) || grotto && !seaReach(w, grotto)) { w.props.delete(p.id); return false; }
-    markets.push(p);
-    return true;
-  };
-  const center = nodes.reduce((a, n) => [a[0] + n.x / (nodes.length || 1), a[1] + n.z / (nodes.length || 1)], [0, 0]);
-  const ends = nodes.filter(n => w.isWater(n.x, n.z) && w.edgesOf(n.id).length === 1)
-    .sort((a, b) => Math.hypot(a.x - center[0], a.z - center[1]) - Math.hypot(b.x - center[0], b.z - center[1]));
-  for (const n of ends) {
-    if (markets.length === 2) break;
-    const e = w.edgesOf(n.id)[0], other = w.nodes.get(e.a === n.id ? e.b : e.a)!;
-    const rot = Math.atan2(n.x - other.x, other.z - n.z);
-    for (let i = 0; i < 4; i++) {
-      const heading = rot + i * Math.PI / 2, offset = SHOP_DIMS.market.d / 2 + 0.6;
-      if (place(n.x + Math.sin(heading) * offset, n.z - Math.cos(heading) * offset, heading, n)) break;
-    }
-  }
-  if (!markets.length) {
-    const wetNodes = nodes.filter(n => w.isWater(n.x, n.z) && Math.abs(n.y - DECK_Y) < 0.1 && w.edgesOf(n.id).length <= 2 && !w.houseAt(n.x, n.z, 1.2))
-      .sort((a, b) => Math.hypot(a.x - center[0], a.z - center[1]) - Math.hypot(b.x - center[0], b.z - center[1]));
-    let attempts = 0, connected = false;
-    for (const n of wetNodes) {
-      if (connected || attempts >= 90) break;
-      for (const [dx, dz] of DIRS) {
-        if (connected || attempts >= 90) break;
-        for (const dist of [3, 4, 5]) {
-          if (connected || attempts >= 90) break;
-          const door = { x: n.x + dx * dist, z: n.z + dz * dist };
-          if (door.x < 3 || door.z < 3 || door.x > N - 3 || door.z > N - 3) continue;
-          if (![0.25, 0.5, 0.75, 1].every(t => w.isWater(n.x + dx * dist * t, n.z + dz * dist * t))) continue;
-          for (let i = 0; i < 4 && attempts++ < 90; i++) {
-            const heading = i * Math.PI / 2, offset = SHOP_DIMS.market.d / 2 + 0.6;
-            const x = door.x + Math.sin(heading) * offset, z = door.z - Math.cos(heading) * offset;
-            if (!place(x, z, heading)) continue;
-            const p = markets[markets.length - 1], entrance = shopEntrance(p);
-            if (Math.hypot(entrance.x - door.x, entrance.z - door.z) > 0.2 || Math.abs(n.y - DECK_Y) > 0.1) { w.props.delete(p.id); markets.pop(); continue; }
-            // The fit search may nudge a market a few centimetres off the pier's axis.
-            // Align its entrance before connecting it, so the new walkway stays square.
-            if (dx) p.z += n.z - entrance.z;
-            else p.x += n.x - entrance.x;
-            const aligned = shopEntrance(p);
-            const target = app.addNode(aligned.x, aligned.z, DECK_Y);
-            app.addEdge(n, target);
-            if (landmarkClash(w, p) || hadSloop && !planSloop(w) || grotto && !seaReach(w, grotto)) {
-              w.removeNode(target.id); w.props.delete(p.id); markets.pop(); continue;
-            }
-            connected = true; break;
-          }
-        }
-      }
-    }
-  }
-  for (const cell of cells) {
-    if (markets.length === 2) break;
-    place(cell.x, cell.z);
-  }
 }
 
 /** A door the ground forced a too-steep flight onto: that house doesn't make the cut. Returns how many went. */
@@ -235,6 +140,7 @@ function dropSteepDoors(w: World) {
 }
 
 const DIRS: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const HOMES = 3;
 const ROOFS: RoofType[] = ["gable", "hip", "gable", "flat", "shed"];
 
 interface Site { i: number; j: number; d: number; run: number; s: number }
@@ -271,11 +177,11 @@ function seedVillage(app: WorldOps, r: () => number, gap = 0) {
   sites.sort((a, b) => b.s - a.s);
   // try the most promising few and keep the one that fits the most houses
   const tried = new Set<string>();
-  let best: Site | null = null, most = 0;
+  let best: Site | null = null, most = 0, fullSites = 0;
   // each site lays out from its own stream, so the village kept is the one that was counted
   const base = r(), from = (site: Site) => rng(base * 977 + site.i * 7.13 + site.j * 13.7 + site.d * 0.31);
   for (const site of sites) {
-    if (tried.size >= 10) break;
+    if (tried.size >= 20) break;
     const key = `${site.d}:${Math.round(site.i / 3)}:${Math.round(site.j / 3)}`;
     if (tried.has(key)) continue;
     tried.add(key);
@@ -283,18 +189,20 @@ function seedVillage(app: WorldOps, r: () => number, gap = 0) {
     // count what survives the walkways settling onto the ground
     let n = buildVillage(app, site, from(site), false);
     app.settleWalks(); app.easeStairs();
-    n -= dropSteepDoors(w); n += site.s * 0.01;
+    n -= dropSteepDoors(w);
+    // Prefer a navigable berth to a longer pier. Bound the extra route searches.
+    const berth = n === HOMES && !!planSloop(w);
     for (const id of [...w.houses.keys()]) if (!before.h.has(id)) w.houses.delete(id);
     for (const id of [...w.edges.keys()]) if (!before.e.has(id)) w.edges.delete(id);
     for (const id of [...w.nodes.keys()]) if (!before.n.has(id)) w.nodes.delete(id);
     for (const id of [...w.props.keys()]) if (!before.p.has(id)) w.props.delete(id);
-    if (n > most) { most = n; best = site; }
-    if (n >= 5) break;
+    if (n > most || berth) { most = n; best = site; }
+    if (berth || (n === HOMES && ++fullSites >= 3)) break;
   }
   if (best && most >= 1) buildVillage(app, best, from(best), true);
 }
 
-/** Lay a village out from a pier site; returns how many houses it fitted. `dress` adds boats, clutter and paths. */
+/** Lay a village out from a pier site; returns how many houses it fitted. `dress` adds a boat, lantern and paths. */
 function buildVillage(app: WorldOps, site: Site, r: () => number, dress: boolean): number {
   const w = app.world;
   const lv = (i: number, j: number) => (i < 0 || j < 0 || i >= N || j >= N ? 0 : w.level(i, j));
@@ -319,6 +227,13 @@ function buildVillage(app: WorldOps, site: Site, r: () => number, dress: boolean
     const v = newVolume(x0, z0, x1, z1, floors, ROOFS[Math.floor(r() * ROOFS.length)]);
     v.ridgeX = tx > 0;
     const h = makeHouse(uid("h"), r(), [v]);
+    // Fan stilt homes around their own thresholds, leaving the pier and its path intact.
+    if (over) {
+      const rot = (h.seed < 0.5 ? -1 : 1) * (0.12 + Math.abs(h.seed - 0.5) * 0.2);
+      const angled = { ...h, frame: { x: cx, z: cz, rot } };
+      if (w.footprintFree(x0 - 0.3, z0 - 0.3, x1 + 0.3, z1 + 0.3, undefined, 1, 0.55, angled) && houseLayout(w, angled).base - DECK_Y < 0.6)
+        h.frame = angled.frame;
+    }
     w.houses.set(h.id, h); lastHouse = h.id;
     const L = houseLayout(w, h);
     // stilt houses must meet the deck; shore houses must stand on land and not tower over their steps
@@ -334,16 +249,15 @@ function buildVillage(app: WorldOps, site: Site, r: () => number, dress: boolean
   };
 
   let count = 0;
-  const L = Math.min(site.run - 1, 11);
+  const L = Math.min(site.run - 1, 8);
   const root = node(0, 0);
   // --- the pier: hubs every few cells, a branch to a stilt house on alternate sides ---
   let prev: WalkNode = root, side = r() < 0.5 ? 1 : -1, stilts = 0;
-  for (const k of [2.5, 5.5, 8.5]) {
+  for (const k of [2.5, 5.5]) {
     if (k > L - 1.5) break;
     const hub = node(k, 0, DECK_Y);
     app.addEdge(prev, hub); prev = hub;
     for (const s of [side, -side]) {
-      if (stilts >= 3) break;
       const [ex, ez] = at(k, s * 2);
       const base = fit(ex, ez, px * s, pz * s, true);
       if (base == null) continue;
@@ -365,7 +279,8 @@ function buildVillage(app: WorldOps, site: Site, r: () => number, dress: boolean
   for (const s of [1, -1]) {
     let last: WalkNode = root, lastReach = 0, here = 0;
     for (const reach of [2.75, 3.5, 4.5, 5.5, 7, 8, 9.5]) {
-      if (here >= 2 || reach - lastReach < 2.5 && here) continue;
+      if (count >= HOMES || here >= 2) break;
+      if (here && reach - lastReach < 2.5) continue;
       const [bx, bz] = at(0, s * reach), bi = Math.floor(bx), bj = Math.floor(bz);
       if (wet(bi, bj) || lv(bi, bj) > 10 || bi < 2 || bj < 2 || bi > N - 3 || bj > N - 3) break;
       // set the house further back until its steps are no steeper than MAX_STAIR
@@ -387,14 +302,12 @@ function buildVillage(app: WorldOps, site: Site, r: () => number, dress: boolean
   }
   if (!dress) return count;
 
-  // --- the working end: a rowboat along the pier (the village sloop berths itself), clutter on the head, a lantern at the root ---
+  // --- the working end: a rowboat along the pier (the village sloop berths itself), a lantern at the root ---
   const prop = (type: PropType, k: number, s: number, rot: number) => { const [x, z] = at(k, s); return app.addProp(type, x, z, rot, r()); };
   const along = Math.atan2(dx, dz);
   const free = (k: number, s: number, rad: number) => { const [x, z] = at(k, s); return wet(Math.floor(x), Math.floor(z)) && !w.houseAt(x, z, rad); };
   if (free(L - 0.3, 1.9, 1.2)) prop("rowboat", L - 0.3, 1.9, along + 0.15);
   else if (free(L - 0.3, -1.9, 1.2)) prop("rowboat", L - 0.3, -1.9, along - 0.15);
-  prop("crates", L + 0.4, 0.5, r());
-  prop("barrels", L - 0.3, -0.6, 0);
   // the lantern stands on dry ground at the root, beside the walkway
   for (const [k, sd] of [[-0.5, 0.85], [-0.5, -0.85], [-1.2, 0.85], [-1.2, -0.85]]) {
     const [x, z] = at(k, sd);
@@ -664,7 +577,10 @@ export function seedLookout(app: WorldOps, p: Prop) {
   const w = app.world;
   if ([...w.houses.values()].some(h => h.volumes.some(v => v.kind === "lookout"))) return;
   const homes = villagerHomes(w).map(hm => w.houses.get(hm.house)!).filter(Boolean);
-  const dist = (h: (typeof homes)[number]) => Math.min(...h.volumes.map(v => Math.hypot((v.x0 + v.x1) / 2 - p.x, (v.z0 + v.z1) / 2 - p.z)));
+  const dist = (h: (typeof homes)[number]) => Math.min(...h.volumes.map(v => {
+    const q = housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2);
+    return Math.hypot(q.x - p.x, q.z - p.z);
+  }));
   // the nearest house that still meets its walkway once it has grown a lookout storey
   for (const h of homes.sort((a, b) => dist(a) - dist(b))) {
     const v = h.volumes[0], was = { kind: v.kind, floors: v.floors };
@@ -674,7 +590,7 @@ export function seedLookout(app: WorldOps, p: Prop) {
   }
 }
 
-/** A handful of palms, scrub, rocks, a rowboat and (where it fits) a lighthouse, clear of the village. */
+/** A handful of palms, scrub, rocks and (where it fits) a lighthouse, clear of the village. */
 function seedProps(app: WorldOps, r: () => number) {
   const w = app.world;
   const cells: [number, number, number][] = [];
@@ -706,9 +622,8 @@ function seedProps(app: WorldOps, r: () => number) {
     const s = 0.2 + r() * 0.6, f = fitLandmark(w, "lighthouse", i + 0.5, j + 0.5, s, {}, false);
     if (f.ok && clear(f.x, f.z, 3)) { app.addProp("lighthouse", f.x, f.z, f.rot, s); placed.push([f.x, f.z]); break; }
   }
-  take("palm", 7, (i, j, l) => l >= 6 && l <= 8 && flat(i, j), 2.2, 1.2);
+  take("palm", 5, (i, j, l) => l >= 6 && l <= 8 && flat(i, j), 2.2, 1.2);
   take("scrub", 5, (i, j, l) => l >= 8 && flat(i, j), 2.5);
-  take("rock", 3, (i, j, l) => l === 6 && nearWater(i, j, 1), 3);
+  take("rock", 2, (i, j, l) => l >= 9 && flat(i, j), 3);
   take("bougainvillea", 3, (i, j, l) => l >= 7 && l <= 11 && flat(i, j), 4);
-  take("rowboat", 1, (i, j, l) => l === 4 && nearWater(i, j, 0) && [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => w.level(i + a, j + b) === 6) && w.height(i + 0.5, j + 0.5) < WATER_Y - 0.2, 4, 1.5);
 }

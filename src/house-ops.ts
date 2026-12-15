@@ -1,4 +1,4 @@
-import { newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
+import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
 import { houseLayout, nearWalls, nodeWall, sideLine, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 
 /** Player-facing edits create new records. The world is changed only after a valid candidate exists. */
@@ -53,7 +53,7 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
       const r = alongX
         ? { x0: snap(c - len / 2), x1: snap(c - len / 2) + len, z0: nz > 0 ? main.z1 : main.z0 - dep, z1: nz > 0 ? main.z1 + dep : main.z0 }
         : { z0: snap(c - len / 2), z1: snap(c - len / 2) + len, x0: nx > 0 ? main.x1 : main.x0 - dep, x1: nx > 0 ? main.x1 + dep : main.x0 };
-      if (!world.footprintFree(r.x0, r.z0, r.x1, r.z1)) continue;
+      if (!world.footprintFree(r.x0, r.z0, r.x1, r.z1, h)) continue;
       if (h.volumes.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) continue;
       const floors = kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : Math.min(MAX_FLOORS, main.floors + 1);
       const v = newVolume(r.x0, r.z0, r.x1, r.z1, floors, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
@@ -114,13 +114,14 @@ export function followedDoors(world: World, h: House, orig: House, doors: DoorEn
     const lo = alongX ? v.x0 : v.z0, hi = alongX ? v.x1 : v.z1;
     const olo = alongX ? ov.x0 : ov.z0, ohi = alongX ? ov.x1 : ov.z1;
     const shift = Math.abs((lo - olo) - (hi - ohi)) < 1e-6 ? lo - olo : 0;
-    const L0 = sideLine(ov, dr.side), L0t = [L0.b[0] - L0.a[0], L0.b[1] - L0.a[1]], L0len = Math.hypot(L0t[0], L0t[1]);
-    const at = (alongX ? L0.a[0] + L0t[0] / L0len * dr.t : L0.a[1] + L0t[1] / L0len * dr.t) + shift;
+    // Keep the door's along-wall position in local coordinates while resizing.
+    const { a, n: [nx, nz] } = sideLine(ov, dr.side);
+    const at = (alongX ? a[0] + nz * dr.t : a[1] - nx * dr.t) + shift;
     const c = Math.min(hi - 0.5, Math.max(lo + 0.5, at));
-    const L = sideLine(v, dr.side);
-    updated.push(alongX
-      ? { ...n, x: c, z: L.a[1] + L.n[1] * dr.d, y: base + Math.min(v.floors - 1, dr.floor) * FLOOR_H }
-      : { ...n, z: c, x: L.a[0] + L.n[0] * dr.d, y: base + Math.min(v.floors - 1, dr.floor) * FLOOR_H });
+    const wall = sideLine(v, dr.side).a;
+    const point = housePoint(h, alongX ? c : wall[0], alongX ? wall[1] : c);
+    const offset = houseVector(h, nx * dr.d, nz * dr.d);
+    updated.push({ ...n, x: point.x + offset.x, z: point.z + offset.z, y: base + Math.min(v.floors - 1, dr.floor) * FLOOR_H });
   }
   return updated;
 }
