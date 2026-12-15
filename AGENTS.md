@@ -2,6 +2,8 @@
 
 Keep the saved world and the player-facing editor stable while changing the game. Read `README.md` for run instructions and the save/edit behavior before touching those areas.
 
+Backward compatibility is not a concern for now. Prefer the simplest current design and change formats, records or APIs directly instead of preserving old ones.
+
 ## Follow the change through
 
 - `src/world.ts` owns persisted records, terrain queries, save validation and migration. Treat version 2 saves as a compatibility contract. New saved fields need validation and round-trip tests; derived state stays out of saves.
