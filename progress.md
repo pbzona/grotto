@@ -32,3 +32,5 @@ Open shores: generated coves now start with three connected homes and no shops. 
 Rope bridges: bank approaches carry slats to the cliff edge; only the clear gap hangs. No terrain mutations. Checked real mouse placement, undo/redo, diagonal and unequal banks, and 45 generated crossings including raised rims on Islets 2 and 10. pnpm run check: 186 tests. pnpm run test:browser: 938 PASS lines across WebGL/WebGPU.
 
 Cliff walkways: over 20% clear grade, sandstone paths get treads instead of a long ramp. Mixed junctions carry timber through the intersection. Walkways now offers None / Rope rail for paths and decks. Verified both construction orders, diagonal joins, mobile controls, and inspector undo/redo; pnpm run check (191 tests), pnpm run test:browser (946 passes on WebGL and WebGPU).
+
+Bearing slider: homes and shops preview rotation while dragging; the compass follows Auto, arrow keys fine-tune, and a placed building drag is a single undo. Checked real mouse drags at 390 and 1200px, cancelled input and a pier-blocked market. pnpm run check passed 191 model tests; pnpm run test:browser passed 972 checks across WebGL and WebGPU.

@@ -162,6 +162,9 @@ export function injectStyles() {
   .row b { width: 34px; text-align: right; font-weight: 500; color: var(--dim); }
   /* sliders: an inked rule with a terracotta bead */
   input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; height: 18px; margin: 0; cursor: pointer; }
+  .pc.bearing { flex-wrap: nowrap; gap: 9px; }
+  .bearing input[type=range] { min-width: 0; min-height: 30px; touch-action: none; }
+  .bearing svg { width: 23px; height: 23px; flex-shrink: 0; color: var(--sea); }
   .pc input[type=range], .row input[type=range] { width: 100%; flex: 1; }
   input[type=range]::-webkit-slider-runnable-track { height: 2px; background: var(--ink); border-radius: 1px; }
   input[type=range]::-moz-range-track { height: 2px; background: var(--ink); }
@@ -559,6 +562,7 @@ export class UI {
   }
   private renderPanel() {
     const p = this.panel, t = this.tools, app = this.app;
+    t.onAutoBearing = undefined;
     p.innerHTML = "";
     const s = t.sel;
     const show = !(t.tool === "erase" || (t.tool === "select" && !s));
@@ -608,6 +612,34 @@ export class UI {
       i.onpointercancel = () => { if (editing) { app.cancel(); this.refresh(); } };
       i.onkeydown = e => { if (editing && e.key === "Escape") { e.stopPropagation(); app.cancel(); this.refresh(); } };
       host.appendChild(i);
+      return i;
+    };
+    const bearing = (angle: number | null, placing = false) => {
+      const host = row("Bearing"); host.classList.add("bearing");
+      host.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3" stroke="currentColor"/><g><path d="M12 3l4 10-4-1-4 1z" fill="var(--acc)"/><path d="M12 21l4-8-4-1-4 1z" fill="currentColor"/></g></svg>';
+      const needle = host.querySelector("g")!;
+      const degrees = (rad: number) => Math.round(Math.atan2(Math.sin(rad), Math.cos(rad)) * 180 / Math.PI);
+      const show = (value: number) => {
+        needle.setAttribute("transform", `rotate(${value} 12 12)`);
+        input.setAttribute("aria-valuetext", `${(value + 360) % 360} degrees`);
+      };
+      const input = slider(host, -180, 180, 1, degrees(angle ?? 0), value => {
+        show(value);
+        const rad = value * Math.PI / 180;
+        if (placing) { markAuto(false); t.previewHeading(rad); }
+        else t.setBearing(rad);
+      });
+      show(+input.value);
+      if (!placing) return;
+      const auto = chip(host, "Auto", false, () => { original = null; t.previewHeading(null); markAuto(true); }, "Follow the shore or dock");
+      const markAuto = (on: boolean) => { auto.classList.toggle("on", on); auto.setAttribute("aria-pressed", String(on)); };
+      markAuto(angle === null);
+      t.onAutoBearing = rot => { input.value = String(degrees(rot)); show(+input.value); };
+      let original = angle;
+      input.onchange = () => { original = t.placingSpecial ? t.shopHeading : t.houseHeading; };
+      const cancel = () => { input.value = String(degrees(original ?? 0)); show(+input.value); markAuto(original === null); t.previewHeading(original); };
+      input.onpointercancel = cancel;
+      input.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } };
     };
     const stepper = (host: HTMLElement, val: string, dec: () => void, inc: () => void) => {
       chip(host, "−", false, dec, "", "sq"); const v = document.createElement("span"); v.className = "val"; v.textContent = val; host.appendChild(v); chip(host, "+", false, inc, "", "sq");
@@ -682,7 +714,7 @@ export class UI {
           }
         }
         heading("Structure");
-        stepper(row("Bearing"), `${Math.round((h.frame?.rot ?? 0) * 180 / Math.PI)}°`, () => t.rotate(-1), () => t.rotate());
+        bearing(h.frame?.rot ?? 0);
         stepper(row(part ? `Part ${s.vi + 1} floors` : "Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
         const fr = row(part ? "House base" : "Base"); fr.classList.add("samples", "foundation");
         if (h.benchY !== undefined) {
@@ -724,6 +756,7 @@ export class UI {
           app.recordChange(result.change); t.refreshHandles(); t.refreshHighlight(); this.refresh();
         };
         variantRows(pr, (k, v) => regrow({ opts: { ...pr.opts, [k]: v } }));
+        if (isShop(pr.type)) bearing(pr.rot);
         if (isGreenery(pr.type)) {
           // live sliders: one undo step per gesture
           const live = (patch: Partial<Pick<Prop, "rot" | "scale" | "opts">>) => {
@@ -739,7 +772,7 @@ export class UI {
           }
         }
         const acts: [string, () => void, string?][] = [["Reroll", () => regrow({ seed: Math.random(), opts: undefined })], ["Remove", () => t.deleteSelection(), "warn"]];
-        if (pr.type !== "grotto") acts.unshift([pr.type === "hull" ? "Flip" : "Turn", () => t.rotate()]);
+        if (pr.type !== "grotto" && !isShop(pr.type)) acts.unshift([pr.type === "hull" ? "Flip" : "Turn", () => t.rotate()]);
         actions(acts);
       }
       return;
@@ -749,10 +782,7 @@ export class UI {
         const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.houseHeading = t.shopHeading = null; t.ghostOpts = {}; this.refresh(); t.updateGhost(); };
         this.buildCatalog("Buildings", BUILDINGS, t.buildingChoice, choose);
         if (!t.placingSpecial || isShop(t.placingType)) {
-          const angle = t.placingSpecial ? t.shopHeading : t.houseHeading;
-          const host = row("Bearing");
-          stepper(host, angle === null ? "Auto" : `${Math.round(angle * 180 / Math.PI) % 360}°`, () => t.rotate(-1), () => t.rotate());
-          if (angle !== null) chip(host, "Auto", false, () => { t.houseHeading = t.shopHeading = null; t.updateGhost(); this.refresh(); }, "Follow the shore or dock");
+          bearing(t.placingSpecial ? t.shopHeading : t.houseHeading, true);
         }
         if (t.placingSpecial) {
           const gp = { type: t.placingType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
