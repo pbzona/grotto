@@ -17,10 +17,17 @@ export const PROP_INFO: Record<string, { label: string; water?: boolean; big?: b
   market: { label: "Covered market", big: true, r: 2.7 }, boatyard: { label: "Boatyard", big: true, r: 3.3 }, bakery: { label: "Bakery", big: true, r: 2.4 },
 };
 
-export const ROCK_SIZES = { Pebble: 0.6, Rock: 1, Boulder: 2.5 } as const;
+export const ROCK_SIZES = { Small: 1, Large: 2.5 } as const;
+const DECOR_SIZES = { Small: 1, Large: 1.5 } as const;
+export function propSizes(type: Prop["type"]) {
+  const info = PROP_INFO[type];
+  if (type === "palm" || info.water || info.big) return null;
+  return type === "rock" ? ROCK_SIZES : DECOR_SIZES;
+}
+
 export function propRadius(p: Pick<Prop, "type" | "scale">) {
-  if (p.type !== "rock") return PROP_INFO[p.type].r;
   const size = p.scale ?? 1;
+  if (p.type !== "rock") return PROP_INFO[p.type].r * size;
   // Keep the familiar footprint at standard size; include the new shoulder on large stones.
   return PROP_INFO.rock.r * size + Math.max(0, size - 1) * 0.30;
 }
@@ -182,6 +189,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
     if (world.houseAt(x, z, 0.2) || onDeck(world, x, z) || nearWalk(world, x, z, 0.15)) return "Won't grow through a walkway or house";
     const e = 0.35, sl = Math.max(Math.abs(world.visibleHeight(x + e, z) - world.visibleHeight(x - e, z)), Math.abs(world.visibleHeight(x, z + e) - world.visibleHeight(x, z - e))) / (2 * e);
     if (sl > 1.4) return "Too steep to take root";
+    if (prop.type !== "palm" && greeneryHidden(world, { ...prop, id: prop.id ?? "ghost" })) return "Leave room around buildings and walks";
     if (prop.type === "palm") {
       const palm: Prop = { id: prop.id ?? "ghost", type: prop.type, x, z, rot: prop.rot, seed: prop.seed, ...(prop.opts !== undefined ? { opts: prop.opts } : {}), ...(prop.scale !== undefined ? { scale: prop.scale } : {}) };
       if (palmPierces(world, palm)) return "It would lean through the walkway — turn it (R)";
@@ -191,16 +199,4 @@ export function propProblem(world: World, prop: PropLike): string | null {
   if (surfaceAt(world, x, z) < WATER_Y - 0.25) return "That would sink — put it on land or a deck";
   if (world.houseAt(x, z, 0.05)) return "A house is in the way";
   return null;
-}
-
-/** The largest free slider step at this spot. Keep a previously placed stone
- * editable if a neighbour was added later and reduced the available space. */
-export function rockScaleLimit(world: World, rock: Prop) {
-  let lo = 10, hi = 60; // 0.5–3 in twentieths
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (propProblem(world, { ...rock, scale: mid / 20 })) hi = mid - 1;
-    else lo = mid;
-  }
-  return Math.max(rock.scale ?? 1, lo / 20);
 }

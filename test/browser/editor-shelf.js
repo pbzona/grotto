@@ -157,7 +157,7 @@
       setAngle(92); setAngle(94); setAngle(88); bearing().dispatchEvent(new Event('change'));
       assert('a shop drag is one undo step', Math.abs(world.props.get(prop.id).rot - 94 * Math.PI / 180) < 1e-6 && app.undo() && world.props.get(prop.id).rot === original);
     }
-    assert(`${type} illustrated and tailored`, card.querySelector('.ph svg') && (type === 'market' ? card.textContent.includes('Vendor') : type === 'palm' ? range('Lean') && range('Size') : !card.querySelector('.pr')));
+    assert(`${type} illustrated and tailored`, card.querySelector('.ph svg') && (type === 'market' ? card.textContent.includes('Vendor') : type === 'palm' ? range('Lean') && range('Size') : !card.querySelector('input[type=range]') && card.textContent.includes('Small') && card.textContent.includes('Large')));
   }
   const edge = [...world.edges.values()].find(e => e.style === 'deck' && e.width > .8);
   tools.select({ kind: 'edge', id: edge.id });

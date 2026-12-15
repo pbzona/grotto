@@ -32,13 +32,15 @@
   const point = g.camera.position.clone().set(19, 1.5, 19);
   t.hover = point; t.propSeed = 0.18;
   const span = () => { const geo = t.ghost.geometry; geo.computeBoundingBox(); return geo.boundingBox.max.x - geo.boundingBox.min.x; };
-  size('Pebble'); const small = span();
-  size('Rock'); const normal = span();
-  size('Boulder'); const large = span();
-  ok('three distinct rock previews', small < normal * .7 && large > normal * 2);
+  const variantsOnly = () => !document.querySelector('#panel input[type=range]') &&
+    [...document.querySelectorAll('#panel .pr button')].map(b => b.textContent).join(',') === 'Small,Large';
+  ok('rock shelf offers just two sizes', variantsOnly());
+  size('Small'); const small = span();
+  size('Large'); const large = span();
+  ok('two distinct rock previews', large > small * 2);
   t.placeProp(); a.update(0);
   const [rock] = w.props.values();
-  ok('boulder stays armed and pickable', rock.scale === 2.5 && t.rockScale === rock.scale && drawn(rock.id));
+  ok('boulder stays armed and pickable', rock.scale === 2.5 && t.propScales.get('rock') === rock.scale && drawn(rock.id));
   const { geometry, userData } = a.structures;
   const xs = [];
   userData.triOwner.forEach((owner, i) => {
@@ -48,23 +50,28 @@
   ok('boulder matches preview width', Math.abs(Math.max(...xs) - Math.min(...xs) - large) < 1e-5);
   t.hover = point.clone(); t.hover.x += 1.2; t.placeProp(); a.update(0);
   ok('repeat placement allows close clusters', w.props.size === 2 && [...w.props.values()].every(p => p.scale === 2.5));
-  t.setTool('select'); t.select({ kind: 'prop', id: rock.id }); size('Pebble'); a.update(0);
-  ok('inspector resizes one stone', w.props.get(rock.id).scale === 0.6 && [...w.props.values()].at(-1).scale === 2.5);
+  t.setTool('select'); t.select({ kind: 'prop', id: rock.id }); size('Small'); a.update(0);
+  ok('inspector resizes one stone', w.props.get(rock.id).scale === 1 && [...w.props.values()].at(-1).scale === 2.5);
   a.undo(); a.update(0); ok('undo restores boulder', w.props.get(rock.id).scale === 2.5);
-  a.redo(); a.update(0); ok('redo restores pebble', w.props.get(rock.id).scale === 0.6);
-  // Drag past the available room alongside a path. The stone must remain selectable.
+  a.redo(); a.update(0); ok('redo restores small rock', w.props.get(rock.id).scale === 1);
+  ok('rock inspector has two sizes and no sliders', variantsOnly());
+  // A rejected enlargement beside a path leaves the small stone visible.
   const n1 = a.addNode(16, 20.2, 1.62), n2 = a.addNode(23, 20.2, 1.62);
   a.ops.addEdge(n1, n2, 'path', 1.1); w.rebuildCarving(); a.markAll(); a.update(0);
   t.select(null); t.select({ kind: 'prop', id: rock.id });
-  const fine = () => document.querySelector('#panel input[aria-label="Fine tune"]');
-  const resize = () => { const input = fine(); input.value = '3'; input.dispatchEvent(new Event('input')); return input; };
-  const first = resize(); a.update(0);
-  ok('path limits rock slider without hiding the preview', +first.value === 1.5 && w.props.get(rock.id).scale === 1.5 && drawn(rock.id));
-  first.dispatchEvent(new Event('pointercancel')); a.update(0);
-  ok('cancel restores adjacent rock', w.props.get(rock.id).scale === 0.6 && drawn(rock.id));
-  resize().dispatchEvent(new Event('change')); a.update(0);
-  a.undo(); a.update(0); ok('undo restores nested pebble', w.props.get(rock.id).scale === 0.6 && drawn(rock.id));
-  a.redo(); a.update(0); ok('redo keeps the enlarged stone visible', w.props.get(rock.id).scale === 1.5 && drawn(rock.id));
+  size('Large'); a.update(0);
+  ok('blocked size change keeps the small rock visible', w.props.get(rock.id).scale === 1 && drawn(rock.id));
+  t.setTool('prop');
+  for (const type of ['scrub', 'bougainvillea', 'crates', 'barrels', 'lantern', 'nets', 'laundry', 'crane', 'pennant', 'fruitGarland']) {
+    t.propType = type; t.hover = point.clone().set(12, 1.5, 12); g.ui.refresh();
+    size('Small'); const width = span(); size('Large');
+    ok(type + ' has two distinct size previews', variantsOnly() && span() > width * 1.4);
+  }
+  t.placeProp(); a.update(0);
+  const garland = [...w.props.values()].at(-1);
+  ok('large decoration matches preview', garland.type === 'fruitGarland' && garland.scale === 1.5 && drawn(garland.id));
+  t.setTool('select'); t.select({ kind: 'prop', id: garland.id }); size('Small'); a.update(0);
+  ok('decoration inspector switches sizes without sliders', variantsOnly() && w.props.get(garland.id).scale === 1);
   // A grass-topped cliff above the flooded channel supports a visible, editable palm.
   w.clear(); w.heights.fill(18);
   a.addProp('grotto', 20, 20, 0, 0.2); w.rebuildCarving(); a.markAll(); a.update(0);

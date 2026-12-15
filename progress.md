@@ -46,3 +46,5 @@ Grotto cliff props: land placement, previews and meshes share the visible terrai
 Automatic cliff path grade: removed the Grade toggle. Clicks, drags and extensions compare the uncut hillside across and along the run. Real mouse input built a level shelf then connected stairs. pnpm run check (207 tests) and pnpm run test:browser (WebGL and WebGPU) passed.
 
 Procedural placement: deck heights, compact pier ends, palm clearance, neighbour and shore bearings, grotto docks and tavern approaches are automatic. Manual adjustments are still available. Rock clearance now allows shoulder contact, with the fine-tune slider limited to room at the site. Verified real mouse pier placement and adjacent rock resize/undo/redo; pnpm run check passed 224 tests and production build, pnpm run test:browser passed 1,138 checks on WebGL and WebGPU.
+
+Decorative props now have only Small/Large buttons on the shelf and inspector. Palms retain detailed controls. Verified repeat placement, blocked rock enlargement, undo/redo and all 11 preview pairs. pnpm run check (224 tests) and pnpm run test:browser both passed.

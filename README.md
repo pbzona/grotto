@@ -33,7 +33,7 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 
 **Three more places in Buildings → Shops:** The Net-Menders’ Yard fits gentle banks and sheltered shallows. The Cliff Bathhouse needs a rising bank behind its steaming pools. The Smugglers’ Storehouse sits across the waterline, with the loading doors inland and a hidden hatch facing the sea. Aim near the right terrain and the preview finds a site; `R` turns the entrance. Connect a walk to the front landing for visitors. Select a building and choose Reroll to change its details. These are player-placed, not added to generated villages.
 
-**Rock clusters:** In Props → Green → Rock, choose Pebble, Rock, or Boulder. The size stays selected for repeat placement. Nest smaller stones around a boulder, or select one later to fine-tune its size.
+**Prop sizes:** Choose Small or Large for rocks, shrubs, dock props and market decorations. Each item remembers its size for repeat placement. Select a placed prop to switch sizes. Palms keep individual turn, size, height and lean controls.
 
 **Building angles:** Homes line up with walkways that can take a door, then neighbouring buildings or the shoreline. Open **Adjust rotation** for a manual angle. Select a house and open **Foundation options** to override its base. Shops try 24 bearings and can face straight down a pier at its exact angle. Drag the **Rotation** slider to rotate a home or shop before or after placing it. Arrow keys fine-tune by 1°; `R` and `Shift+R` turn by 15°. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
 

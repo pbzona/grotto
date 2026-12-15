@@ -2,11 +2,11 @@ import { catalogArt } from "./catalog-art.ts";
 import type { App } from "../app.ts";
 import { HOUSE_PRESETS, type Tools } from "../tools/tools.ts";
 import { PALETTES } from "../../model/house-model.ts";
-import { PROP_INFO, ROCK_SIZES, rockScaleLimit } from "../../model/prop-rules.ts";
+import { PROP_INFO, propSizes } from "../../model/prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../../geometry/shops/shops.ts";
 import { propOpt, type Prop, type PropType, type WalkStyle } from "../../model/world.ts";
 import { GROTTO_OPTS } from "../../model/grotto.ts";
-import { HULL_OPTS, isGreenery, isShop } from "../../model/shop-rules.ts";
+import { HULL_OPTS, isShop } from "../../model/shop-rules.ts";
 import { BUILDINGS, PROPS, type CatalogGroup } from "./catalog.ts";
 
 export interface PanelHost {
@@ -88,9 +88,11 @@ export function renderPanel(host: PanelHost) {
     container.appendChild(b); return b;
   };
   const seg = (container: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(container, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
-  const rockSizes = (scale: number, change: (size: number) => void) => {
+  const sizeChoices = (type: PropType, scale: number, change: (size: number) => void) => {
+    const sizes = propSizes(type);
+    if (!sizes) return;
     const container = row("Size");
-    for (const [label, size] of Object.entries(ROCK_SIZES))
+    for (const [label, size] of Object.entries(sizes))
       chip(container, label, size === scale, () => change(size)).setAttribute("aria-pressed", String(size === scale));
   };
   const walkStyles = (style: WalkStyle, choose: (v: WalkStyle) => void) => {
@@ -271,7 +273,8 @@ export function renderPanel(host: PanelHost) {
       };
       variantRows(pr, (k, v) => regrow({ opts: { ...pr.opts, [k]: v } }));
       if (isShop(pr.type)) bearing(pr.rot);
-      if (isGreenery(pr.type)) {
+      sizeChoices(pr.type, pr.scale ?? 1, scale => regrow({ scale }));
+      if (pr.type === "palm") {
         // live sliders: one undo step per gesture
         const live = (patch: Partial<Pick<Prop, "rot" | "scale" | "opts">>) => {
           const result = app.ops.reviseProp(pr.id, patch);
@@ -279,16 +282,9 @@ export function renderPanel(host: PanelHost) {
         };
         const option = (key: string, value: number) => live({ opts: { ...app.world.props.get(pr.id)?.opts, [key]: value } });
         slider(row("Turn"), 0, 360, 5, ((pr.rot * 180 / Math.PI) % 360 + 360) % 360, v => live({ rot: v * Math.PI / 180 }));
-        if (pr.type === "rock") {
-          rockSizes(pr.scale ?? 1, scale => regrow({ scale }));
-          slider(row("Fine tune"), 0.5, rockScaleLimit(app.world, pr), 0.05, pr.scale ?? 1, scale => {
-            live({ scale }); t.refreshHandles(); t.refreshHighlight();
-          });
-        } else slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));
-        if (pr.type === "palm") {
-          slider(row("Height"), 0.6, 1.6, 0.05, +(pr.opts?.height ?? 1), v => option("height", v));
-          slider(row("Lean"), 0, 1.4, 0.05, pr.opts?.lean !== undefined ? +pr.opts.lean : 0.6, v => option("lean", v));
-        }
+        slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));
+        slider(row("Height"), 0.6, 1.6, 0.05, +(pr.opts?.height ?? 1), v => option("height", v));
+        slider(row("Lean"), 0, 1.4, 0.05, pr.opts?.lean !== undefined ? +pr.opts.lean : 0.6, v => option("lean", v));
       }
       const acts: [string, () => void, string?][] = [["Reroll", () => regrow({ seed: Math.random(), opts: undefined })], ["Remove", () => t.deleteSelection(), "warn"]];
       if (pr.type !== "grotto" && !isShop(pr.type)) acts.unshift([pr.type === "hull" ? "Flip" : "Turn", () => t.rotate()]);
@@ -331,7 +327,7 @@ export function renderPanel(host: PanelHost) {
     }
     case "prop": {
       buildCatalog(host, "Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; host.refresh(); t.updateGhost(); });
-      if (t.propType === "rock") rockSizes(t.rockScale, size => { t.rockScale = size; t.updateGhost(); host.refresh(); });
+      sizeChoices(t.propType, t.propScales.get(t.propType) ?? 1, size => { t.propScales.set(t.propType, size); t.updateGhost(); host.refresh(); });
       if (t.propType === "hull" || t.propType === "grotto") {
         placementVariants(t.propType);
         actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);

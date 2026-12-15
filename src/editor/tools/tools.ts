@@ -15,7 +15,7 @@ import { landingRadius, deckHit } from "../../model/walk-profile.ts";
 import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
 import { buildOneProp } from "../../geometry/props.ts";
 import { buildBoat, boatFreeboard } from "../../geometry/boats.ts";
-import { PROP_INFO, surfaceAt, fitPalm, propProblem, propRadius, ROCK_SIZES } from "../../model/prop-rules.ts";
+import { PROP_INFO, surfaceAt, fitPalm, propProblem, propRadius } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
 import type { WalkTarget } from "../../model/world-ops.ts";
 import { doorEnds, liftVolumes, type HouseEdit } from "../../model/house-ops.ts";
@@ -38,7 +38,7 @@ export class Tools {
   paintType: PaintType | "erase" = "path";
   propType: PropType = "palm";
   propRot = 0;
-  rockScale: number = ROCK_SIZES.Rock;
+  propScales = new Map<PropType, number>();
   shopHeading: number | null = null;
   buildingChoice = "cottage";
   get placingSpecial() { return this.tool === "house" && !(this.buildingChoice in HOUSE_PRESETS); }
@@ -1134,7 +1134,7 @@ export class Tools {
   private toastSoft(msg: string) { const now = performance.now(); if (now - this.softT > 1800) { this.softT = now; this.toast(msg); } }
   /** Can this prop go here? The ghost turns coral when not, and placing is refused with the same reason. */
   propCheck(type: PropType, x: number, z: number) {
-    const candidate = { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed, scale: type === "rock" ? this.rockScale : 1 };
+    const candidate = { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed, scale: this.propScales.get(type) ?? 1 };
     const prop = type === "palm" ? fitPalm(this.world, candidate) : candidate;
     const why = propProblem(this.world, prop);
     return { prop, ok: !why, why: why ?? undefined };
