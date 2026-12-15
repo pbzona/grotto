@@ -44,3 +44,5 @@ Rock clusters: Props → Green → Rock now offers Pebble, Rock and Boulder. Rea
 Grotto cliff props: land placement, previews and meshes share the visible terrain surface; boats retain the flooded channel. Verified palm and crates by mouse, model save/load, and browser undo/redo. pnpm run check (206 tests) and pnpm run test:browser passed.
 
 Automatic cliff path grade: removed the Grade toggle. Clicks, drags and extensions compare the uncut hillside across and along the run. Real mouse input built a level shelf then connected stairs. pnpm run check (207 tests) and pnpm run test:browser (WebGL and WebGPU) passed.
+
+Procedural placement: deck heights, compact pier ends, palm clearance, neighbour and shore bearings, grotto docks and tavern approaches are automatic. Manual adjustments are still available. Rock clearance now allows shoulder contact, with the fine-tune slider limited to room at the site. Verified real mouse pier placement and adjacent rock resize/undo/redo; pnpm run check passed 224 tests and production build, pnpm run test:browser passed 1,138 checks on WebGL and WebGPU.
