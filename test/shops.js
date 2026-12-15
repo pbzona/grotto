@@ -30,6 +30,33 @@
   const offers = (...keys) => keys.every(key => document.querySelector(`#panel button[data-item="${key}"]`));
   ok('Homes offers cottages', offers('cottage'));
   browse('Shops'); ok('Shops offers the market, boatyard and bakery', offers('market', 'boatyard', 'bakery'));
+  ok('Shops illustrates all three harbour trades', ['netYard', 'bathhouse', 'storehouse'].every(type =>
+    document.querySelector(`#panel button[data-item="${type}"] svg g path`)));
+  for (const [type, x, z] of [['netYard', 14, 31], ['bathhouse', 8, 36], ['storehouse', 13, 26]]) {
+    document.querySelector(`#panel button[data-item="${type}"]`).click();
+    t.propSeed = .34; t.hover = { x, z }; t.updateGhost();
+    const fit = t.fitAt(type, x, z), before = w.props.size;
+    ok(`${type} has a valid ghost`, fit.ok && t.ghost.visible && t.ghost.geometry.attributes.position.count > 100);
+    t.placeProp(); a.update(0);
+    const p = [...w.props.values()].at(-1);
+    ok(`${type} matches preview and has a picking owner`, w.props.size === before + 1 && p.type === type &&
+      p.x === fit.x && p.z === fit.z && p.rot === fit.rot && a.structures.userData.owners.includes(`p:${p.id}`));
+    const mesh = new MeshBuilder(), lights = [];
+    buildShop(mesh, w, p, lights);
+    ok(`${type} has finite geometry and warm lights`, mesh.pos.every(Number.isFinite) && mesh.nrm.every(Number.isFinite) && lights.length > 0);
+    const variant = new MeshBuilder(); buildShop(variant, w, { ...p, seed: .71 }, []);
+    ok(`${type} reroll changes the drawing`, mesh.pos.length !== variant.pos.length || mesh.pos.some((v, i) => v !== variant.pos[i]) || mesh.col.some((v, i) => v !== variant.col[i]));
+    if (type === 'bathhouse') {
+      g.updateVillagers(0.4);
+      ok('both baths give off steam', g.harbour.vents.filter(v => v.steam).length === 2);
+    }
+    a.undo(); a.update(0); g.updateVillagers(0.4);
+    ok(`${type} undo removes owner and steam`, !w.props.has(p.id) && !g.harbour.vents.some(v => v.steam));
+    a.redo(); a.update(0); ok(`${type} redo restores variant`, w.props.get(p.id)?.seed === .34);
+    t.setTool('select'); t.select({ kind: 'prop', id: p.id });
+    ok(`${type} has an illustrated inspector`, document.querySelector('#panel.inspector .ph svg g path'));
+    a.undo(); a.update(0); t.setTool('house'); browse('Shops');
+  }
   browse('Landmarks'); ok('Buildings offers both landmarks', offers('hull', 'lighthouse'));
   t.buildingChoice = 'market'; t.shopHeading = null; t.hover = { x: 10, z: 9 };
   const first = t.fitAt('market', 10, 9); t.rotate(); const turned = t.fitAt('market', 10, 9);
