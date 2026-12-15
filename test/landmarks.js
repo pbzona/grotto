@@ -16,6 +16,22 @@
   click(scr(9.5, 0.2, 38)); a.update(0);
   const gr = [...w.props.values()].at(-1);
   ok('grotto sited', f.ok && w.props.size === n + 1 && gr.type === 'grotto' && gr.carved?.length > 0, f.ok ? `${gr.x},${gr.z} carved ${gr.carved?.length}` : 'no site: ' + f.why);
+  // Inspect rock vertices in local space: relief above the mouth, no shelf across the dock.
+  const { MeshBuilder, M } = await import('/src/mesh.ts');
+  const { buildGrotto } = await import('/src/landmarks.ts');
+  const { ARM_Z0, GROTTO_DECK } = await import('/src/world.ts');
+  for (const [size, arch, seed] of [[0, 'wide', .17], [1, 'round', .34], [2, 'tall', .85]]) {
+    const mesh = new MeshBuilder(); mesh.xf = q => q;
+    buildGrotto(mesh, w, { ...gr, seed, opts: { size, arch, dock: 'both' } }, []);
+    let brow = 0, clear = true;
+    mesh.mat.forEach((mat, i) => {
+      if (mat !== M.rock) return;
+      const y = mesh.pos[3*i+1], z = mesh.pos[3*i+2];
+      brow = Math.max(brow, z);
+      if (z >= ARM_Z0 && y > GROTTO_DECK - .1 && y < GROTTO_DECK + 1.45) clear = false;
+    });
+    ok(`${arch} grotto has a projecting brow clear of the quay`, brow > ARM_Z0 && clear, `depth=${brow}, clear=${clear}`);
+  }
   // refuse a grotto in open water
   const bad = t.fitAt('grotto', 24, 30);
   ok('grotto refused in open water', !bad.ok, bad.why);
