@@ -615,7 +615,7 @@ export class UI {
       return i;
     };
     const bearing = (angle: number | null, placing = false) => {
-      const host = row("Bearing"); host.classList.add("bearing");
+      const host = row("Rotation"); host.classList.add("bearing");
       host.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3" stroke="currentColor"/><g><path d="M12 3l4 10-4-1-4 1z" fill="var(--acc)"/><path d="M12 21l4-8-4-1-4 1z" fill="currentColor"/></g></svg>';
       const needle = host.querySelector("g")!;
       const degrees = (rad: number) => Math.round(Math.atan2(Math.sin(rad), Math.cos(rad)) * 180 / Math.PI);

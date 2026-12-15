@@ -36,3 +36,5 @@ Cliff walkways: over 20% clear grade, sandstone paths get treads instead of a lo
 Bearing slider: homes and shops preview rotation while dragging; the compass follows Auto, arrow keys fine-tune, and a placed building drag is a single undo. Checked real mouse drags at 390 and 1200px, cancelled input and a pier-blocked market. pnpm run check passed 191 model tests; pnpm run test:browser passed 972 checks across WebGL and WebGPU.
 
 Covered passages: pull a room wing across one straight deck or cliff path, or draw the walk through the wing. The derived opening leaves 1.32 units clear, and returns to a solid wall when the span goes away. Checked wing gestures, width changes, side-open and rotated geometry, an actual villager crossing, dusk and street-level captures. pnpm run check passed 200 tests; pnpm run test:browser passed 1,084 checks on WebGL and WebGPU.
+
+Wing handles highlight without a tooltip or intermediate overlap warning. Home and shop sliders now read Rotation. Verified pnpm run check (200 tests) and pnpm run test:browser (1,092 passes).
