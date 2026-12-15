@@ -1,4 +1,4 @@
-import { uid, type Prop, type PropType, type World } from "./world.ts";
+import { DECK_Y, WATER_Y, uid, type Prop, type PropType, type World } from "./world.ts";
 import { grottoTieAt } from "./grotto.ts";
 import { isLandmark, isShop, shopDoorAt } from "./shop-rules.ts";
 import { doorOf } from "./house-model.ts";
@@ -32,8 +32,23 @@ export function planTavern(world: World, x: number, z: number, seed: number, opt
     const why = landmarkClash(world, { ...turned, id, type: "hull", seed, opts });
     if (!original.ok || why) return { ...turned, ok: false, why: why ?? original.why };
     standalone = { ...turned, ok: true }; sites.push(standalone);
-  } else standalone = fitLandmark(world, "hull", x, z, seed, opts, false, id, undefined, false, bypass ? undefined : sites);
-  if (bypass || !world.edges.size) return standalone;
+  } else {
+    standalone = fitLandmark(world, "hull", x, z, seed, opts, false, id, undefined, false, bypass || !world.edges.size ? undefined : sites);
+  }
+  // Without a boarding walk, put the stair on the bank rather than in the
+  // water when the same beach can take the hull facing the other way.
+  function fallback(): Fit {
+    if (flip || !standalone.ok) return standalone;
+    const p: Prop = { x: standalone.x, z: standalone.z, rot: standalone.rot, id, type: "hull", seed, opts };
+    const { landing } = hullAccess(world, p);
+    if (world.height(landing.x, landing.z) >= WATER_Y) return standalone;
+    p.rot += Math.PI;
+    const foot = hullAccess(world, p).landing;
+    const ground = world.height(foot.x, foot.z);
+    if (ground < WATER_Y || ground > DECK_Y + 1 || landmarkClash(world, p)) return standalone;
+    return { ...standalone, rot: p.rot };
+  }
+  if (bypass || !world.edges.size) return fallback();
   let best = standalone, cost = Infinity;
   // Solve backwards from actual pier tips, rather than hoping a half-cell
   // search lands inside the tiny gap between a valid join and a clash.
@@ -61,12 +76,19 @@ export function planTavern(world: World, x: number, z: number, seed: number, opt
     }
   }
   const clear = clearLandmarks(world);
-  for (const [rank, site] of sites.entries()) {
+  for (const site of sites) {
     const p: Prop = { id, type: "hull", seed, opts, x: site.x, z: site.z, rot: site.rot };
+    // Price either end of the same beach equally, regardless of search order.
+    const base = Math.hypot(x - p.x, z - p.z) - 0.16 * siteScore(world, p).s;
+    if (base >= cost) continue;
     for (const { points, target, join, length } of boardingRoutes(world, p)) {
-      const score = length * 0.65 + Math.hypot(x - p.x, z - p.z) + rank * 0.035;
-      if (score >= cost) break;
-      if (!clearApproach(world, points, join, target)) continue;
+      const lowerBound = length * 0.65 + base;
+      if (lowerBound >= cost) break;
+      const start = points[0], next = points[1] ?? join;
+      const approach = Math.atan2(start.z - next.z, start.x - next.x);
+      const turn = Math.acos(Math.cos(approach - p.rot)) / (Math.PI / 12);
+      const score = lowerBound + 0.12 * turn;
+      if (score >= cost || !clearApproach(world, points, join, target)) continue;
       const graph = previewWorld(world);
       const junction = resolveWalkTarget(graph, target);
       if (!junction) continue;
@@ -78,7 +100,7 @@ export function planTavern(world: World, x: number, z: number, seed: number, opt
       best = { ...site, boarding: { graph, join } }; cost = score;
     }
   }
-  return best;
+  return best.boarding ? best : fallback();
 }
 
 /** Fit, validate and add a landmark using the same solver as the placement ghost. */
@@ -92,7 +114,8 @@ export function placeLandmarkOp(world: World, type: PropType, x: number, z: numb
     world.nodes = fit.boarding.graph.nodes;
     world.edges = fit.boarding.graph.edges;
   }
-  const p: Prop = { id, type, x: fit.x, z: fit.z, rot: fit.rot, seed, ...(opts && Object.keys(opts).length ? { opts: { ...opts } } : {}) };
+  const resolved = fit.opts ?? opts;
+  const p: Prop = { id, type, x: fit.x, z: fit.z, rot: fit.rot, seed, ...(resolved && Object.keys(resolved).length ? { opts: { ...resolved } } : {}) };
   world.props.set(p.id, p);
   if (type === "grotto" || fit.boarding) world.rebuildCarving();
   return { ok: true, value: p, change: fit.boarding ? { structures: true, terrain: true } : propChange(type) };

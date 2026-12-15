@@ -170,11 +170,22 @@ export function renderPanel(host: PanelHost) {
     } else if (pr.type === "grotto") {
       pick("Size", "size", GROTTO_OPTS.size, ["S", "M", "L"]);
       pick("Arch", "arch", GROTTO_OPTS.arch, ["Round", "Tall", "Wide"]);
-      pick("Dock", "dock", GROTTO_OPTS.dock, ["Left", "Right", "Both"]);
+      if (t.tool === "select") pick("Dock", "dock", GROTTO_OPTS.dock, ["Left", "Right", "Both"]);
+      else seg(row("Dock"), [["auto", "Auto"], ["left", "Left"], ["right", "Right"], ["both", "Both"]], String(pr.opts?.dock ?? "auto"), v => set("dock", v));
     } else if (pr.type === "market") {
       const current = MARKET_KEYS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)];
       seg(row("Vendor"), MARKET_KEYS.map((key, i) => [key, MARKET_VENDORS[i]]), current, key => set("vendor", key));
     }
+  };
+  const placementVariants = (type: Prop["type"]) => {
+    if (type !== "grotto" && type !== "hull" && type !== "market") return;
+    const options = disclosure("Customise", "variants", !!Object.keys(t.ghostOpts ?? {}).length);
+    variantRows({ type, seed: t.propSeed, opts: t.ghostOpts } as Prop, (key, value) => {
+      t.ghostOpts = { ...t.ghostOpts, [key]: value };
+      if (value === "auto") delete t.ghostOpts[key];
+      host.refresh(); t.updateGhost();
+    });
+    while (options.nextElementSibling) options.append(options.nextElementSibling);
   };
   const actions = (items: [string, () => void, string?][]) => { const d = document.createElement("div"); d.className = "pa"; for (const [l, fn, cls] of items) chip(d, l, false, fn, "", cls ?? ""); p.appendChild(d); };
 
@@ -294,8 +305,7 @@ export function renderPanel(host: PanelHost) {
         bearing(t.placingSpecial ? t.shopHeading : t.houseHeading, true);
       }
       if (t.placingSpecial) {
-        const gp = { type: t.placingType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
-        variantRows(gp, (key, value) => { t.ghostOpts = { ...t.ghostOpts, [key]: value }; host.refresh(); t.updateGhost(); });
+        placementVariants(t.placingType);
         actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
       }
       break;
@@ -323,9 +333,8 @@ export function renderPanel(host: PanelHost) {
       buildCatalog(host, "Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; host.refresh(); t.updateGhost(); });
       if (t.propType === "rock") rockSizes(t.rockScale, size => { t.rockScale = size; t.updateGhost(); host.refresh(); });
       if (t.propType === "hull" || t.propType === "grotto") {
-        const gp = { type: t.propType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
-        variantRows(gp, (k, v) => { t.ghostOpts = { ...t.ghostOpts, [k]: v }; host.refresh(); t.updateGhost(); });
-        actions([["Shuffle", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
+        placementVariants(t.propType);
+        actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
       }
       break;
     }

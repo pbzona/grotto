@@ -50,7 +50,7 @@ export class Tools {
   ghostOpts: Prop["opts"] = {};
   private fitCache: { key: string; fit: Fit } | null = null;
   fitAt(type: PropType, x: number, z: number, selfId = "ghost", seed = this.propSeed, opts = this.ghostOpts, flip = this.landFlip): Fit {
-    const key = [type, this.bypassSnap, type === "hull" || isShop(type) ? x : Math.round(x * 4), type === "hull" || isShop(type) ? z : Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
+    const key = [type, this.bypassSnap, x, z, selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
     if (this.fitCache?.key === key) return this.fitCache.fit;
     const fit = type === "hull" ? this.app.ops.planTavern(x, z, seed, opts, flip, this.bypassSnap, selfId)
       : fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
@@ -515,7 +515,12 @@ export class Tools {
     const turn = (a: number) => (a + dir * Math.PI / 12 + 2 * Math.PI) % (2 * Math.PI);
     if (this.tool === "prop" || this.placingSpecial) {
       if (this.placingType === "hull") this.landFlip = !this.landFlip;
-      else if (this.placingType === "grotto") { const d = GROTTO_OPTS.dock; const cur = propOpt({ seed: this.propSeed, opts: this.ghostOpts }, "dock", d); this.ghostOpts = { ...this.ghostOpts, dock: d[(d.indexOf(cur) + 1) % d.length] }; }
+      else if (this.placingType === "grotto") {
+        const dock = GROTTO_OPTS.dock;
+        const opts = this.hover ? this.fitAt("grotto", this.hover.x, this.hover.z).opts : this.ghostOpts;
+        const cur = propOpt({ seed: this.propSeed, opts }, "dock", dock);
+        this.ghostOpts = { ...this.ghostOpts, dock: dock[(dock.indexOf(cur) + 1) % dock.length] };
+      }
       else if (isShop(this.placingType)) {
         const h = this.hover;
         const rot = this.shopHeading ?? (h ? this.fitAt(this.placingType, h.x, h.z).rot : 0);
@@ -1042,7 +1047,7 @@ export class Tools {
       if (isLandmark(type)) {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
         if (isShop(type) && this.shopHeading === null && f.ok) this.onAutoBearing?.(f.rot);
-        const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: this.ghostOpts };
+        const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: f.opts ?? this.ghostOpts };
         const mb = new MeshBuilder();
         buildOneProp(f.boarding?.graph ?? w, mb, gp, { lights: [], foam: [] });
         if (f.boarding) {

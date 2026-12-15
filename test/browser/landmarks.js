@@ -13,6 +13,11 @@
   // grotto into a cliff wall: aim at the western cliff face over water
   t.propType = 'grotto'; t.propSeed = 0.3; t.ghostOpts = { size: 1 }; n = w.props.size;   // pinned: a random size may not fit this cliff
   const f = t.fitAt('grotto', 9.5, 38);
+  t.hover = g.camera.position.clone().set(9.5, 0.2, 38); t.updateGhost();
+  ok('automatic preview resolves a dock without pinning it', ['left', 'right'].includes(f.opts?.dock) && !t.ghostOpts.dock);
+  t.rotate();
+  ok('manual dock cycles from the preview', t.ghostOpts.dock === (f.opts.dock === 'left' ? 'right' : 'both'));
+  t.ghostOpts = { size: 1 };
   click(scr(9.5, 0.2, 38)); a.update(0);
   const gr = [...w.props.values()].at(-1);
   ok('grotto sited', f.ok && w.props.size === n + 1 && gr.type === 'grotto' && gr.carved?.length > 0, f.ok ? `${gr.x},${gr.z} carved ${gr.carved?.length}` : 'no site: ' + f.why);

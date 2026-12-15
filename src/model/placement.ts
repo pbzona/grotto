@@ -6,7 +6,36 @@ import { hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOve
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
 
-export interface Fit { boarding?: { graph: World; join: { x: number; y: number; z: number } }; x: number; z: number; rot: number; ok: boolean; why?: string }
+export interface Fit {
+  boarding?: { graph: World; join: { x: number; y: number; z: number } };
+  /** Resolved grotto dock and the rest of the supplied variant options. */
+  opts?: Prop["opts"];
+  x: number; z: number; rot: number; ok: boolean; why?: string;
+}
+
+/** Prefer a nearby walk (including the middle of a span), then a low bank
+ * beyond the quay. Keep this choice local to a site: don't move the mouth. */
+function preferredDock(w: World, p: Prop) {
+  const [left, right] = grottoTies({ ...p, opts: { ...p.opts, dock: "both" } });
+  function distance(q: { x: number; z: number }, side: number) {
+    let nearest = 8;
+    for (const e of w.edges.values()) {
+      const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      nearest = Math.min(nearest, Math.hypot(a.x + t * dx - q.x, a.z + t * dz - q.z));
+    }
+    if (nearest < 8) return nearest;
+    for (let d = 0; d <= 4; d++) {
+      const x = q.x + side * d * Math.cos(p.rot), z = q.z + side * d * Math.sin(p.rot);
+      if (x < 0 || z < 0 || x >= N || z >= N) break;
+      const y = w.height(x, z, true);
+      if (y >= WATER_Y && y <= WATER_Y + 1.5) return 8 + d;
+    }
+    return Infinity;
+  }
+  return distance(right, 1) < distance(left, -1) ? "right" : "left";
+}
 
 /** Does this landmark (at its current x/z/rot) collide with houses, walkways or other props? */
 export function landmarkClash(w: World, p: Prop): string | null {
@@ -188,6 +217,8 @@ export function siteScore(w: World, p: Prop): { s: number; why?: string } {
 export function fitLandmark(w: World, type: PropType, hx: number, hz: number, seed: number, opts: Prop["opts"], flip: boolean, selfId = "ghost", heading?: number, exact = false, sites?: Fit[]): Fit {
   const ranked: { fit: Fit; score: number }[] = [];
   const probe: Prop = { id: selfId, type, x: hx, z: hz, rot: 0, seed, opts };
+  // An existing grotto may still have a seed-derived dock; don't move it on a cosmetic edit.
+  const autoDock = type === "grotto" && opts?.dock === undefined && !w.props.has(selfId);
   let best: Fit | null = null, bestS = -Infinity, why = "Won't fit here";
   const count = isShop(type) ? 24 : 16;
   const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: count }, (_, i) => (i / count) * Math.PI * 2);
@@ -202,9 +233,15 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
     if (dockY !== undefined && Math.abs(shopBase(w, probe) - dockY) > 0.25) return;
     const score = sc.s - d * 0.35 + (dockY === undefined ? 0 : 1.2);
     if (score <= bestS && (!sites || ranked.length >= 24 && score <= ranked[23].score)) return;
-    const clash = landmarkClash(w, probe);
+    if (autoDock) probe.opts = { ...opts, dock: preferredDock(w, probe) };
+    let clash = landmarkClash(w, probe);
+    if (autoDock && clash) {
+      probe.opts = { ...opts, dock: probe.opts?.dock === "left" ? "right" : "left" };
+      clash = landmarkClash(w, probe);
+    }
     if (clash) { if (d < 0.36) why = clash; return; }
-    const fit = { x: px, z: pz, rot: probe.rot, ok: true };
+    const fit: Fit = { x: px, z: pz, rot: probe.rot, ok: true };
+    if (type === "grotto") fit.opts = probe.opts;
     if (sites) {
       ranked.push({ fit, score }); ranked.sort((a, b) => b.score - a.score);
       if (ranked.length > 24) ranked.pop();
