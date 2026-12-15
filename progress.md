@@ -28,3 +28,5 @@ Harbour trades: player-placed Net-Menders’ Yard, Cliff Bathhouse and Smugglers
 Dock repairs: aim the tavern from a pier tip or click a short pier then its stair ring; external rope corners now follow the platform. The lighthouse turn at (3,48) connects to (5,51) in both directions without manual height changes. Verified 162 model tests and both browser backends, including real mouse checks for the near-miss tie and lighthouse climb.
 
 Open shores: generated coves now start with three connected homes and no shops. Home frames keep the local wing grid while doors, supports, walks and picking follow the building. Tested 192 generated layouts, a real click at a 21.8° pier, the side-entry doorstep, and a 390px shelf. pnpm run check passed (181 tests); pnpm run test:browser passed (936 assertions on WebGL and WebGPU).
+
+Rope bridges: bank approaches carry slats to the cliff edge; only the clear gap hangs. No terrain mutations. Checked real mouse placement, undo/redo, diagonal and unequal banks, and 45 generated crossings including raised rims on Islets 2 and 10. pnpm run check: 186 tests. pnpm run test:browser: 938 PASS lines across WebGL/WebGPU.
