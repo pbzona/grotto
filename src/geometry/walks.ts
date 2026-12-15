@@ -81,8 +81,8 @@ function platformReach(world: World, n: WalkNode) {
   if (joint === "bend") return Math.max(...bendKite(world, n).pts.map(([x, z]) => Math.hypot(x - n.x, z - n.z)));
   if (joint === "square") return jointHalf(world, n) * Math.SQRT2;
   if (joint === "landing") return landingRadius(world, n);
-  const door = doorOf(world, n);
-  return door ? Math.hypot(Math.max(0.05, door.hit.d), jointHalf(world, n)) : 0;
+  const outline = platformOutline(world, n);
+  return outline ? Math.max(...outline.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) : 0;
 }
 
 
