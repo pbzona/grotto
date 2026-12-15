@@ -18,3 +18,5 @@ Expanded the grid to 54×54, retaining the hand-built harbour and shaping a buil
 Added three homes on the east lane with a railed stair to the grotto walk. Eight homes have routes to the pier. Inspected the harbour and lane in WebGL. pnpm run check passed (129 tests and build); pnpm run test:browser passed WebGL and WebGPU. Synthetic events logged pointer-capture errors; a real mouse paint at (51.5, 24.5), undo and redo passed without browser errors. No map work outstanding.
 
 Lighthouse hillside: preserve straight flights across stone/timber seams and check tread clearance before adding a terrace post. Tested conversions in both orders, undo/redo and angled runs on the 54×54 starter. Final pnpm run check (132 tests) and pnpm run test:browser passed.
+
+Sea grotto: compared seeds 17, 34 and 85 at two distances. A projecting sandstone lip now clears both quay arms. All 132 tests and WebGL/WebGPU browser suites passed. Design-only sketches are attached on the board.

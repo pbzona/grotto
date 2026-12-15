@@ -45,9 +45,22 @@ export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
     face(inn, [-cI[0], -cI[1] - GROTTO_SINK, 0]);
     face(outr, [cO[0], cO[1] + GROTTO_SINK, 0]);
   }
+  // A broken lip rather than a flat cut. One shoulder projects further; the other
+  // wears back into the bank. Keep the inner wall and the dock return untouched.
+  const stone = rng(p.seed + 51.3);
+  const shoulder = stone() < 0.5 ? 0.26 : 0.74;
+  const lip = (u: number): V3 => {
+    const q = shell(0.42 + 0.24 * noise(u, 0, 6), u, 0);
+    const rise = Math.exp(-Math.pow((u - shoulder) / 0.19, 2));
+    q[2] = Math.min(ARM_Z0 - 0.06, 0.18 + 0.3 * noise(u * 3, 0, 7)) +
+      Math.min(1, Math.max(0, (q[1] - deckY - 1.65) * 2)) * (0.18 + 0.48 * rise);
+    return q;
+  };
   for (let i = 0; i < NU; i++) {
     const a = shell(0, i / NU, 0), b = shell(0, (i + 1) / NU, 0), c = shell(1, (i + 1) / NU, 0), d = shell(1, i / NU, 0);
-    face([a, b, c, d], [0, 0, 1]);
+    const m = lip(i / NU), n = lip((i + 1) / NU);
+    face([a, b, n, m], [0, 0, 1]);
+    face([m, n, c, d], [0, 0, 1]);
     const e = shell(0, i / NU, 1), f = shell(0, (i + 1) / NU, 1);
     mb.tri([[0, -GROTTO_SINK, -D * 0.95], e, f], [0, 0, 1]);
     const gg = shell(1, i / NU, 1), hh = shell(1, (i + 1) / NU, 1);
@@ -82,18 +95,32 @@ export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
     if (t0 <= q0[1] && t1 <= q1[1]) continue;
     face([[q0[0], q0[1], BZ], [q1[0], q1[1], BZ], [q1[0], Math.max(q1[1], t1), BZ], [q0[0], Math.max(q0[1], t0), BZ]], [0, 0, 1]);
   }
-  // rubble at the feet
-  for (let i = 0; i < 6; i++) { const sg = i % 2 ? 1 : -1; mb.blob([sg * (g.W + 0.3 + r() * 0.8), -0.6, -r() * D * 0.8 + 0.3], [0.6, 0.5, 0.6], r() * 99, 1); }
+  // Interlock low shelves with the sides of the vault. Bury the lowest one in
+  // the seabed, then taper the stack back into the cliff, behind the quay.
+  for (const sd of [-1, 1]) {
+    const count = (sd > 0) === (shoulder < 0.5) ? 5 : 3;
+    for (let i = 0; i < count; i++) {
+      const u = (i + 0.5) * 0.052;
+      const [x, y] = shell(0.78, sd > 0 ? u : 1 - u, 0);
+      const depth = 0.48 + stone() * 0.42;
+      const z = 0.26 - depth * 1.15 - stone() * 0.15;
+      const bottom = i ? y - 0.53 : Math.min(-GROTTO_SINK, ground(x, z)) - 0.3;
+      const top = y + 0.36 + stone() * 0.35;
+      mb.blob([x, (top + bottom) / 2, z], [0.48 + stone() * 0.27, (top - bottom) / 2, depth], stone() * 99);
+    }
+  }
   // greenery trailing from the face of the arch and a few stalactites, all kept clear of heads and masts
   const vines = 3 + Math.floor(r() * 5);
   for (let i = 0; i < vines; i++) {
-    const u = 0.15 + r() * 0.7; const q = shell(0.35 + r() * 0.4, u, 0); const len = Math.min(0.3 + r() * 0.8, q[1] - floorAt(q[0]));
+    const u = (0.15 + r() * 0.7) * NU, i0 = Math.floor(u);
+    const q = lerp3(lip(i0 / NU), lip((i0 + 1) / NU), u - i0);
+    const len = Math.min(0.3 + r() * 0.8, q[1] - floorAt(q[0]));
     if (len < 0.2) continue;
-    const pts: V3[] = []; for (let k = 0; k <= 5; k++) pts.push([q[0] + Math.sin(k * 1.7 + i) * 0.04, q[1] + 0.05 - (k / 5) * len, 0.04 + k * 0.012]);
+    const pts: V3[] = []; for (let k = 0; k <= 5; k++) pts.push([q[0] + Math.sin(k * 1.7 + i) * 0.04, q[1] + 0.05 - (k / 5) * len, q[2] + k * 0.012]);
     mb.paint(hexRGB("#5d7a3c"), M.leaf); mb.tube(pts, 0.02, 3);
-    mb.paint(hexRGB("#6f8a45"), M.leaf); mb.blob([q[0], q[1] + 0.02, 0.05], [0.14, 0.09, 0.07], r() * 99, 0);
+    mb.paint(hexRGB("#6f8a45"), M.leaf); mb.blob([q[0], q[1] + 0.02, q[2]], [0.14, 0.09, 0.07], r() * 99, 0);
     mb.paint(hexRGB(r() < 0.3 ? "#c9577a" : "#6f8a45"), M.leaf);
-    for (let k = 1; k < 5; k++) { const t = k / 4; mb.blob([pts[0][0] + (r() - 0.5) * 0.12, q[1] - t * len, 0.06 + t * 0.06], [0.08, 0.07, 0.05], r() * 99, 0); }
+    for (let k = 1; k < 5; k++) { const t = k / 4; mb.blob([pts[0][0] + (r() - 0.5) * 0.12, q[1] - t * len, q[2] + t * 0.06], [0.08, 0.07, 0.05], r() * 99, 0); }
   }
   mb.paint(hexRGB("#c99561"), M.rock);
   for (let i = 0; i < 8; i++) {
