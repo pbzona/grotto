@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "board": {
+      "commit": "9c24f6b2a49b30a40c6a8a4ed2c581fb6edd017c",
+      "computedHash": "1af6e8e6a42f821de6236d2726f19f783b12561485ab74363285196976b66695",
+      "skillPath": "skills/board/SKILL.md",
+      "source": "vercel/board",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

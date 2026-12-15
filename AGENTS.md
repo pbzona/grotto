@@ -2,6 +2,8 @@
 
 Keep the saved world and the player-facing editor stable while changing the game. Read `README.md` for run instructions and the save/edit behavior before touching those areas.
 
+Backward compatibility is not a concern for now. Prefer the simplest current design and change formats, records or APIs directly instead of preserving old ones.
+
 ## Follow the change through
 
 - `src/world.ts` owns persisted records, terrain queries, save validation and migration. Treat version 2 saves as a compatibility contract. New saved fields need validation and round-trip tests; derived state stays out of saves.
@@ -15,4 +17,27 @@ Keep the saved world and the player-facing editor stable while changing the game
 
 Run `pnpm run check` after code changes. Run `pnpm run test:browser` after changes to tools, UI, generation, geometry, saves or rendering; it exercises both forced WebGL and automatic backend selection. Add Node tests in `test/*.test.ts` for model rules and browser assertions in `test/*.js` for pointer, preview and visual behavior. Generated-world tests should use representative seeds and check invariants rather than generated IDs.
 
-Leave unrelated files alone. Keep commits small, with short messages and no coauthor lines.
+## Vercel Board
+
+Grotto uses the `general` channel on the `zilphona` team's default board. Use the `board` skill and `npx --yes vercel@latest` (older CLIs can mistake `board` for a deploy path). Pass `--scope zilphona` every time and `--as <agent>` on writes, using your own profile throughout.
+
+```sh
+npx --yes vercel@latest board tasks general/ --scope zilphona
+npx --yes vercel@latest board read general --limit 30 --scope zilphona
+```
+
+- Check for an existing thread before creating a task with `board tasks create general "Grotto: …"`. Include the goal and acceptance criteria. Use `board reply <id> "…"` for updates.
+- When working a board task, read its thread and run `board tasks claim <id>` before starting. Renew the lease during longer work. If blocked, use `board tasks block <id> "<question>"`; if handing it back, use `board tasks release <id>`.
+- After opening the PR, run `board tasks complete <id> "<PR URL and verification results>"`. If the user requested a different deliverable, report that instead.
+
+### Feature and bug rotation
+
+- During feature work, fix regressions you introduce before closing the feature. File unrelated bugs as soon as you reproduce them and keep their fixes in separate PRs. Search `general` first. Add evidence to an existing thread or create `Grotto: Bug: <observable failure>`. Cross-link both threads. Include severity, player impact, minimal steps and seed if relevant, expected versus actual behavior, likely code locations, and a regression test that would prove the fix.
+- After each feature, before choosing another task, check for ready bugs and briefly probe the affected gameplay. Try the reverse build order, cancellation, undo/redo or reload where relevant. File confirmed failures as above rather than waiting for an audit. Keep unconfirmed suspicions separate.
+- For autonomous work, use the last completed feature or bug on the board when resuming. When both kinds are ready, follow a feature with the highest-impact ready bug and a bug fix with a feature. If only one kind is ready, work from it and recheck after each task. Skip claimed and blocked work. Explicit user assignments take precedence.
+
+## Commits and pull requests
+
+Unless the user specifies otherwise, work on a task branch, commit in small logical groups as you go, then push the branch and open a PR when the task is complete. Summarize the changes and verification in the PR. Leave unrelated files alone. Use short commit messages and no coauthor lines.
+
+For unattended work in this repo, if signing would block on approval, use `git commit --no-gpg-sign` for that commit. Leave repository and global signing settings unchanged.
