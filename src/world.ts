@@ -67,6 +67,7 @@ export interface WalkNode {
   pad: number;
 }
 export type WalkStyle = "deck" | "rope" | "path";
+export const WALK_W = 1.1;
 export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean; tavern?: string }
 
 // ---------- props ----------
@@ -404,6 +405,23 @@ export function throughPath(w: World, n: WalkNode, edges = w.edgesOf(n.id)) {
   return true;
 }
 
+/** Use the dock bearing for both the plank mesh and its picking outline, even
+ * if the stone branch was built first. */
+export function landingAngle(w: World, n: WalkNode, edges: WalkEdge[]) {
+  const e = edges.find(e => e.style === "deck") ?? edges[0];
+  const o = e && w.nodes.get(e.a === n.id ? e.b : e.a);
+  return o ? Math.atan2(o.z - n.z, o.x - n.x) : 0;
+}
+
+export function squareDock(w: World, n: WalkNode, edges: WalkEdge[]) {
+  const bearing = landingAngle(w, n, edges), quarter = Math.PI / 2;
+  return edges.every(e => {
+    const o = w.nodes.get(e.a === n.id ? e.b : e.a)!;
+    const angle = Math.atan2(o.z - n.z, o.x - n.x) - bearing;
+    return Math.abs(angle - Math.round(angle / quarter) * quarter) <= 8 * Math.PI / 180;
+  });
+}
+
 export function pathFade(radius: number, distance: number) {
   return sstep(radius, radius + PATH_FEATHER, distance);
 }
@@ -413,7 +431,10 @@ export function pathInset(n: Pick<WalkNode, "pad">, width: number, length: numbe
 }
 /** Level approach shared by the walking surface and the cut beneath it. */
 export function pathTrim(w: World, n: WalkNode, width: number, length: number, edges = w.edgesOf(n.id)) {
-  return pathInset(n, width, length, edges.length > 1 && !throughPath(w, n, edges));
+  const junction = edges.length > 1 && !throughPath(w, n, edges);
+  if (junction && !n.pad && edges.some(e => e.style === "deck") && !edges.some(e => e.style === "rope") && squareDock(w, n, edges))
+    return Math.min(length * 0.25, Math.max(WALK_W, ...edges.map(e => e.width)) / 2 - 0.01);
+  return pathInset(n, width, length, junction);
 }
 
 export class World {

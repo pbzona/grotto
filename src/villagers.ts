@@ -328,7 +328,7 @@ export function walkingHeight(paths: Paths, e: WalkEdge, a: WalkNode, b: WalkNod
   }
   // The profile already accounts for both landing trims. Measure progress from the low end
   // so a tread has the same height in either direction, regardless of edge orientation.
-  const steps = profile ? profile.steps : isStairs(a, b) ? Math.max(2, Math.ceil(Math.abs(b.y - a.y) / 0.21)) : 0;
+  const steps = profile ? profile.steps : isStairs(a, b, e.style) ? Math.max(2, Math.ceil(Math.abs(b.y - a.y) / 0.21)) : 0;
   if (!steps || a.y === b.y) return y;
   const low = Math.min(a.y, b.y), high = Math.max(a.y, b.y);
   return stairHeight(low, high, (y - low) / (high - low), steps);

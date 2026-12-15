@@ -122,7 +122,7 @@
   const tee = rails();
   if (!near(tee, 0, -0.53) || near(tee, 0, 0.53)) throw new Error('T junction must rail only the exposed side');
   west.style = 'path';
-  if (rails().length) throw new Error('dock ropes block a path junction');
+  if (!near(rails(), 0, -0.53) || near(rails(), 0, 0.53)) throw new Error('mixed rails must leave the branch open');
 
   const { hullAccess } = await import('/src/hull-access.ts');
   const hull = { id: 'hull', type: 'hull', x: 24, z: 24, rot: 0, seed: 7 };

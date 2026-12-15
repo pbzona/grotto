@@ -73,7 +73,7 @@ test("a joining deck trims the path and its low landing stays level", () => {
   w.edges.set("ac", { ...edge, id: "ac", b: "c", style: "deck" }); w.rebuildCarving();
   near(w.height(10.8, 12), 1 - 0.14);
   const trim = pathTrim(w, w.nodes.get("a")!, edge.width, 10);
-  near(trim, edge.width * 0.42);
+  near(trim, edge.width / 2 - 0.01);
   near(w.height(15, 12), 1 + 4 * (5 - trim) / (10 - trim) - 0.14);
   assert.equal(w.height(10, 8), levelY(19));
 });

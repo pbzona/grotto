@@ -1,4 +1,4 @@
-import { WATER_Y, N, grottoTieAt, shopDoorAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { landingAngle, WATER_Y, N, grottoTieAt, shopDoorAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { tavernTie } from "./hull-access.ts";
 import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3 } from "./mesh.ts";
 import { doorOf, type Light } from "./houses.ts";
@@ -281,7 +281,7 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   if (path && !rail) return;
   const np = Math.max(1, Math.round((s1 - s0) / 1.3));
   const postAt = (i: number) => rail ? start + (end - start) * i / np : s0 + (s1 - s0) * i / np;
-  const railOffset = hw - (path ? 0.075 : 0.02);
+  const railOffset = railInset(e);
   for (let i = 0; i <= np; i++) {
     const d = postAt(i);
     // at a junction end the landing carries the deck, but a rope rail still needs a post to tie off to
@@ -324,6 +324,8 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
   }
 }
 
+const railInset = (e: WalkEdge) => e.width / 2 - (e.style === "path" ? 0.075 : 0.02);
+
 /** Follow the exposed rim between neighbouring deck rails. Keep every branch in
  * angular order, even an unrailed one: its mouth must never be roped across. */
 function landingRails(world: World, mb: MeshBuilder, n: WalkNode, es: WalkEdge[]) {
@@ -333,11 +335,11 @@ function landingRails(world: World, mb: MeshBuilder, n: WalkNode, es: WalkEdge[]
   const legs = es.map(e => {
     const o = world.nodes.get(e.a === n.id ? e.b : e.a)!;
     const angle = Math.atan2(o.z - n.z, o.x - n.x);
-    if (e.style !== "deck" || !e.rail) return { angle };
+    if (e.style === "rope" || !e.rail) return { angle };
     // Measure outwards from this node, regardless of which way the edge was drawn.
     const { s0, s1 } = walkProfile(world, e, n, o);
     if (s1 - s0 <= 0.1) return { angle };
-    const c = Math.cos(angle), s = Math.sin(angle), offset = e.width / 2 - 0.02;
+    const c = Math.cos(angle), s = Math.sin(angle), offset = railInset(e);
     const tie = (side: number): V3 => [n.x + c * s0 - s * side * offset, n.y + 0.62, n.z + s * s0 + c * side * offset];
     return { angle, tie, half: Math.atan2(offset, s0) };
   }).sort((a, b) => a.angle - b.angle);
@@ -366,8 +368,8 @@ function landingRails(world: World, mb: MeshBuilder, n: WalkNode, es: WalkEdge[]
   }
 }
 
-/** Continue the approach's plank direction right up to the sill, including angled cuts. */
-function doorBoards(world: World, mb: MeshBuilder, n: WalkNode, pts: [number, number][], ux: number, uz: number, top: number, out: WalkBuild) {
+/** Continue the timber boards across an irregular landing or doorstep. */
+function fittedBoards(world: World, mb: MeshBuilder, n: WalkNode, pts: [number, number][], ux: number, uz: number, top: number, out: WalkBuild) {
   const along = ([x, z]: [number, number]) => (x - n.x) * ux + (z - n.z) * uz;
   const lo = Math.min(...pts.map(along)), hi = Math.max(...pts.map(along));
   const count = Math.max(1, Math.round((hi - lo) / 0.21)), bw = (hi - lo) / count;
@@ -412,8 +414,8 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
   if (!es.length && n.pad <= 0) return;
   // The landmark already supplies a landing and supports at the tie.
   if (grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return;
-  if (es.filter(e => e.style === "deck" && e.rail).length >= 2) landingRails(world, mb, n, es);
-  if (es.some(e => e.style === "path")) {
+  if (es.filter(e => e.style !== "rope" && e.rail).length >= 2) landingRails(world, mb, n, es);
+  if (es.some(e => e.style === "path") && !es.some(e => e.style === "deck")) {
     // Reuse the standing outline, including explicit pads and thresholds at house doors.
     const pts = platformOutline(world, n);
     if (!pts) return;
@@ -430,8 +432,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
   }
   const w = es.reduce((m, e) => Math.max(m, e.width), WALK_W);
   const deg = es.length;
-  const other = es.map(e => world.nodes.get(e.a === n.id ? e.b : e.a)).filter(Boolean) as WalkNode[];
-  const ang = other.length ? Math.atan2(other[0].z - n.z, other[0].x - n.x) : 0;
+  const ang = landingAngle(world, n, es);
   if (n.pad > 0) {
     // a square platform
     const c = Math.cos(ang), s = Math.sin(ang), P = n.pad;
@@ -473,6 +474,11 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     return;
   }
   if (joint === "landing") {
+    if (es.some(e => e.style === "path")) {
+      const pts = platformOutline(world, n);
+      if (pts) fittedBoards(world, mb, n, pts, Math.cos(ang), Math.sin(ang), top, out);
+      return;
+    }
     // an octagonal landing, big enough that the decks coming in at sharp angles all reach it
     const R = landingRadius(world, n);
     mb.paint(hexRGB(DECK, 0.95), M.plank);
@@ -493,7 +499,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     const sx = -uz, sz = ux;
     if (doorOf(world, n)) {
       const pts = platformOutline(world, n);
-      if (pts) doorBoards(world, mb, n, pts, ux, uz, top, out);
+      if (pts) fittedBoards(world, mb, n, pts, ux, uz, top, out);
       return;
     }
     // end posts
