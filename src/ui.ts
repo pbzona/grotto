@@ -3,6 +3,7 @@ import type { Ambience } from "./sound.ts";
 import { QUALITY_KEY, SHADING_KEY, type App } from "./app.ts";
 import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
 import { PALETTES } from "./houses.ts";
+import { ROCK_SIZES } from "./prop-rules.ts";
 import { PROP_INFO, isGreenery } from "./props.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "./shops.ts";
 import { formatHour } from "./lighting.ts";
@@ -591,6 +592,11 @@ export class UI {
       host.appendChild(b); return b;
     };
     const seg = (host: HTMLElement, opts: [string, string, string?][], cur: string, fn: (v: string) => void) => { for (const [v, l, tip] of opts) chip(host, l, v === cur, () => fn(v), tip).setAttribute("aria-pressed", String(v === cur)); };
+    const rockSizes = (scale: number, change: (size: number) => void) => {
+      const host = row("Size");
+      for (const [label, size] of Object.entries(ROCK_SIZES))
+        chip(host, label, size === scale, () => change(size)).setAttribute("aria-pressed", String(size === scale));
+    };
     const walkStyles = (style: WalkStyle, choose: (v: WalkStyle) => void) => {
       const styles = row("Style"); styles.classList.add("walk-styles");
       seg(styles, [["deck", "Deck"], ["rope", "Rope"], ["path", "Cliff path", "Cut a sandstone shelf into the cliff"]], style, v => choose(v as WalkStyle));
@@ -749,7 +755,7 @@ export class UI {
         const pr = app.world.props.get(s.id); if (!pr) return;
         title(pr.type === "market" ? `${MARKET_VENDORS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)]}'s market` : PROP_INFO[pr.type].label);
         illustration(pr.type);
-        const regrow = (patch: Partial<Pick<Prop, "seed" | "opts">>) => {
+        const regrow = (patch: Partial<Pick<Prop, "seed" | "opts" | "scale">>) => {
           app.begin();
           const result = app.ops.reviseProp(pr.id, patch);
           if (!result.ok) { app.cancel(); this.toast(result.why); this.refresh(); return; }
@@ -765,7 +771,12 @@ export class UI {
           };
           const option = (key: string, value: number) => live({ opts: { ...app.world.props.get(pr.id)?.opts, [key]: value } });
           slider(row("Turn"), 0, 360, 5, ((pr.rot * 180 / Math.PI) % 360 + 360) % 360, v => live({ rot: v * Math.PI / 180 }));
-          slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));
+          if (pr.type === "rock") {
+            rockSizes(pr.scale ?? 1, scale => regrow({ scale }));
+            slider(row("Fine tune"), 0.5, 3, 0.05, pr.scale ?? 1, scale => {
+              live({ scale }); t.refreshHandles(); t.refreshHighlight();
+            });
+          } else slider(row("Size"), 0.6, 1.6, 0.05, pr.scale ?? 1, v => live({ scale: v }));
           if (pr.type === "palm") {
             slider(row("Height"), 0.6, 1.6, 0.05, +(pr.opts?.height ?? 1), v => option("height", v));
             slider(row("Lean"), 0, 1.4, 0.05, pr.opts?.lean !== undefined ? +pr.opts.lean : 0.6, v => option("lean", v));
@@ -818,6 +829,7 @@ export class UI {
       }
       case "prop": {
         this.buildCatalog("Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; this.refresh(); t.updateGhost(); });
+        if (t.propType === "rock") rockSizes(t.rockScale, size => { t.rockScale = size; t.updateGhost(); this.refresh(); });
         if (t.propType === "hull" || t.propType === "grotto") {
           const gp = { type: t.propType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
           variantRows(gp, (k, v) => { t.ghostOpts = { ...t.ghostOpts, [k]: v }; this.refresh(); t.updateGhost(); });

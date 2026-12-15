@@ -1,6 +1,6 @@
 // Pure placement rules for free props and boats, shared by ghost previews and WorldOps moves.
 // Kept free of Three.js and DOM imports so model tests and WorldOps can use it directly.
-import { WATER_Y, N, type World, type Prop } from "./world.ts";
+import { isLandmark, landmarkSamples, WATER_Y, N, type World, type Prop } from "./world.ts";
 import { rng } from "./random.ts";
 import { deckAt, landingRadius } from "./walk-profile.ts";
 
@@ -15,6 +15,14 @@ export const PROP_INFO: Record<string, { label: string; water?: boolean; big?: b
   storehouse: { label: "Smugglers’ Storehouse", big: true, r: 2.65 },
   market: { label: "Covered market", big: true, r: 2.7 }, boatyard: { label: "Boatyard", big: true, r: 3.3 }, bakery: { label: "Bakery", big: true, r: 2.4 },
 };
+
+export const ROCK_SIZES = { Pebble: 0.6, Rock: 1, Boulder: 2.5 } as const;
+export function propRadius(p: Pick<Prop, "type" | "scale">) {
+  if (p.type !== "rock") return PROP_INFO[p.type].r;
+  const size = p.scale ?? 1;
+  // Keep the familiar footprint at standard size; include the new shoulder on large stones.
+  return PROP_INFO.rock.r * size + Math.max(0, size - 1) * 0.30;
+}
 
 /** Where a prop stands: the ground, or the deck of a walkway it sits on. */
 export function surfaceAt(world: World, x: number, z: number) {
@@ -65,6 +73,17 @@ function nearWalk(world: World, x: number, z: number, r: number) {
   return false;
 }
 
+/** Rocks can nest together but must not disappear into structures on placement. */
+export function rockCovered(world: World, p: Pick<Prop, "x" | "z" | "type" | "scale">) {
+  // Retain the original clearance for existing stones. Allow for the wider
+  // shoulder and satellite stone on boulders without spacing rocks apart.
+  const scale = p.scale ?? 1;
+  const r = scale <= 1 ? 0.35 * scale + 0.1 : propRadius(p);
+  if (world.houseAt(p.x, p.z, r) || nearWalk(world, p.x, p.z, r)) return true;
+  for (const o of world.props.values()) if (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 0.45 + r)) return true;
+  return false;
+}
+
 function onDeck(world: World, x: number, z: number) {
   for (const n of world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < landingRadius(world, n)) return true;
   for (const e of world.edges.values()) {
@@ -101,7 +120,13 @@ export function propProblem(world: World, prop: PropLike): string | null {
       if (p.id !== prop.id && PROP_INFO[p.type]?.big && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return "Too close to another landmark";
     return null;
   }
-  if (prop.type === "palm" || prop.type === "bougainvillea" || prop.type === "scrub" || prop.type === "rock") {
+  if (prop.type === "rock") {
+    if (water) return "Rocks need a patch of land";
+    if (Math.min(x, z, N - x, N - z) < propRadius(prop)) return "Too close to the edge";
+    if (rockCovered(world, prop)) return "Leave room around buildings and walks";
+    return null;
+  }
+  if (prop.type === "palm" || prop.type === "bougainvillea" || prop.type === "scrub") {
     if (water) return "Needs land to grow on";
     if (world.houseAt(x, z, 0.2) || onDeck(world, x, z) || nearWalk(world, x, z, 0.15)) return "Won't grow through a walkway or house";
     const e = 0.35, sl = Math.max(Math.abs(world.height(x + e, z) - world.height(x - e, z)), Math.abs(world.height(x, z + e) - world.height(x, z - e))) / (2 * e);

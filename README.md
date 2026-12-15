@@ -33,6 +33,8 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 
 **Three more places in Buildings → Shops:** The Net-Menders’ Yard fits gentle banks and sheltered shallows. The Cliff Bathhouse needs a rising bank behind its steaming pools. The Smugglers’ Storehouse sits across the waterline, with the loading doors inland and a hidden hatch facing the sea. Aim near the right terrain and the preview finds a site; `R` turns the entrance. Connect a walk to the front landing for visitors. Select a building and choose Reroll to change its details. These are player-placed, not added to generated villages.
 
+**Rock clusters:** In Props → Green → Rock, choose Pebble, Rock, or Boulder. The size stays selected for repeat placement. Nest smaller stones around a boulder, or select one later to fine-tune its size.
+
 **Building angles:** On Auto, homes follow nearby walks when they can make a door. Shops try 24 bearings and can face straight down a pier at its exact angle. Drag the **Rotation** slider to rotate a home or shop before or after placing it. Arrow keys fine-tune by 1°; `R` and `Shift+R` turn by 15°. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
 
 **Covered passages:** Pull a room wing across a straight deck or cliff path, or draw the walk from outside one wall to beyond the opposite wall. Turquoise outlines mark both openings in the walkway preview. The wing frames the route automatically, keeping the boards or stone underfoot. A single storey makes a roofed arcade; taller wings keep the rooms above. Leave space for supports on at least one side and keep turns, landings and rope bridges outside. Remove the walk to restore the walls. A walk ending at the wall still opens an ordinary door.

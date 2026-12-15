@@ -38,3 +38,5 @@ Bearing slider: homes and shops preview rotation while dragging; the compass fol
 Covered passages: pull a room wing across one straight deck or cliff path, or draw the walk through the wing. The derived opening leaves 1.32 units clear, and returns to a solid wall when the span goes away. Checked wing gestures, width changes, side-open and rotated geometry, an actual villager crossing, dusk and street-level captures. pnpm run check passed 200 tests; pnpm run test:browser passed 1,084 checks on WebGL and WebGPU.
 
 Wing handles highlight without a tooltip or intermediate overlap warning. Home and shop sliders now read Rotation. Verified pnpm run check (200 tests) and pnpm run test:browser (1,092 passes).
+
+Rock clusters: Props → Green → Rock now offers Pebble, Rock and Boulder. Real clicks placed a five-stone group on the shore, with repeat placement and individual resizing. pnpm run check passed 201 tests and pnpm run test:browser passed 1,106 checks on WebGL/WebGPU.

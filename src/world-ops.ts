@@ -223,8 +223,8 @@ export class WorldOps {
     return { ok: true, value: this.world.nodes.get(next.id) ?? next, change: this.structureChange(path) };
   }
 
-  addProp(type: PropType, x: number, z: number, rot = 0, seed = Math.random()): Prop {
-    const p: Prop = { id: uid("p"), type, x, z, rot, seed };
+  addProp(type: PropType, x: number, z: number, rot = 0, seed = Math.random(), scale = 1): Prop {
+    const p: Prop = { id: uid("p"), type, x, z, rot, seed, ...(scale === 1 ? {} : { scale }) };
     this.world.props.set(p.id, p);
     if (type === "grotto") this.carveGrotto(p);
     return p;

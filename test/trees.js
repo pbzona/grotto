@@ -25,6 +25,33 @@
   const before = g.app.structures.geometry.attributes.position.count;
   p.opts = { height: 1.5, lean: 1.2 }; p.scale = 1.4; p.rot = 1; a.changed({ structures: true }); a.update(0);
   ok('tree edits rebuild', g.app.structures.geometry.attributes.position.count > 0 && drawn(p.id));
+  // Size presets stay armed for repeat placement; the inspector can resize a single rock.
+  w.clear(); w.heights.fill(8); a.markAll(); a.update(0);
+  t.setTool('prop'); document.querySelector('#panel [data-item="rock"]').click();
+  const size = label => [...document.querySelectorAll('#panel .pr button')].find(b => b.textContent === label).click();
+  const point = g.camera.position.clone().set(19, 1.5, 19);
+  t.hover = point; t.propSeed = 0.18;
+  const span = () => { const geo = t.ghost.geometry; geo.computeBoundingBox(); return geo.boundingBox.max.x - geo.boundingBox.min.x; };
+  size('Pebble'); const small = span();
+  size('Rock'); const normal = span();
+  size('Boulder'); const large = span();
+  ok('three distinct rock previews', small < normal * .7 && large > normal * 2);
+  t.placeProp(); a.update(0);
+  const [rock] = w.props.values();
+  ok('boulder stays armed and pickable', rock.scale === 2.5 && t.rockScale === rock.scale && drawn(rock.id));
+  const { geometry, userData } = a.structures;
+  const xs = [];
+  userData.triOwner.forEach((owner, i) => {
+    if (userData.owners[owner] !== 'p:' + rock.id) return;
+    for (let j = 0; j < 3; j++) xs.push(geometry.attributes.position.getX(geometry.index.getX(i * 3 + j)));
+  });
+  ok('boulder matches preview width', Math.abs(Math.max(...xs) - Math.min(...xs) - large) < 1e-5);
+  t.hover = point.clone(); t.hover.x += 1.2; t.placeProp(); a.update(0);
+  ok('repeat placement allows close clusters', w.props.size === 2 && [...w.props.values()].every(p => p.scale === 2.5));
+  t.setTool('select'); t.select({ kind: 'prop', id: rock.id }); size('Pebble'); a.update(0);
+  ok('inspector resizes one stone', w.props.get(rock.id).scale === 0.6 && [...w.props.values()].at(-1).scale === 2.5);
+  a.undo(); a.update(0); ok('undo restores boulder', w.props.get(rock.id).scale === 2.5);
+  a.redo(); a.update(0); ok('redo restores pebble', w.props.get(rock.id).scale === 0.6);
   void before;
   return R.join('\n');
 })()
