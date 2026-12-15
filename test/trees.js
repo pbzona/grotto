@@ -1,7 +1,7 @@
 (async () => {
   const g = window.__grotto, t = g.tools, w = g.world, a = g.app, R = [];
   const ok = (n, c, x = '') => R.push((c ? 'PASS ' : 'FAIL ') + n + ' ' + x);
-  const { greeneryHidden, groundBase } = await import('/src/props.ts');
+  const { greeneryHidden, groundBase } = await import('/src/prop-rules.ts');
   const drawn = id => g.app.structures.userData.owners.includes('p:' + id);
   // a palm on open ground west of the pier
   const p = a.addProp('palm', 12, 26, 0, 0.5); a.changed({ structures: true }); a.update(0);

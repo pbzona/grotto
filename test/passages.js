@@ -2,7 +2,7 @@
   const { app, tools, world: w, camera, controls, renderer } = window.__grotto;
   const { newVolume } = await import('/src/world.ts');
   const { makeHouse } = await import('/src/house-model.ts');
-  const { deckAt } = await import('/src/walks.ts');
+  const { deckAt } = await import('/src/walk-profile.ts');
   const { passages } = await import('/src/passages.ts');
   const results = [], canvas = renderer.domElement;
   const ok = (name, pass) => { if (!pass) throw new Error(name); results.push('PASS ' + name); };

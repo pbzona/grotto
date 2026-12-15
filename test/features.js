@@ -70,7 +70,8 @@
   const lifted = w.houses.get(L.id), fl = lifted.volumes.map(v => v.floors + v.roof[0]).join(',');
   ok('lift split the volume', lifted.volumes.length > before && lifted.volumes.some(v => v.roof === 'flat'), fl);
   {
-    const { houseLayout, makeHouse, buildHouse } = await import('/src/houses.ts');
+    const { houseLayout, makeHouse } = await import('/src/house-model.ts');
+    const { buildHouse } = await import('/src/houses.ts');
     const { newVolume, FLOOR_H } = await import('/src/world.ts');
     const { MeshBuilder, M } = await import('/src/mesh.ts');
     const terrace = lifted.volumes.find(v => v.roof === 'flat');
@@ -96,7 +97,8 @@
   }
   // Compare actual corner post caps to the interpolated tile edge, before house lean.
   {
-    const { makeHouse, buildHouse } = await import('/src/houses.ts');
+    const { makeHouse } = await import('/src/house-model.ts');
+    const { buildHouse } = await import('/src/houses.ts');
     const { newVolume } = await import('/src/world.ts');
     const { MeshBuilder, M } = await import('/src/mesh.ts');
     for (const roof of ['gable', 'hip', 'shed']) for (const ridgeX of [true, false]) {
@@ -214,8 +216,8 @@
   }
   // --- a prop lands where the pointer is: on the boards of a dock under it, not on the sea behind them
   {
-    const { propBase } = await import('/src/props.ts');
-    const { deckAt } = await import('/src/walks.ts');
+    const { propBase } = await import('/src/prop-rules.ts');
+    const { deckAt } = await import('/src/walk-profile.ts');
     let spot = null;
     for (const e of w.edges.values()) {
       const p = w.nodes.get(e.a), q = w.nodes.get(e.b), L = Math.hypot(q.x - p.x, q.z - p.z);

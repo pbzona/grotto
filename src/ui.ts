@@ -2,12 +2,11 @@ import { catalogArt } from "./catalog-art.ts";
 import type { Ambience } from "./sound.ts";
 import { QUALITY_KEY, SHADING_KEY, type App } from "./app.ts";
 import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
-import { PALETTES } from "./houses.ts";
-import { ROCK_SIZES } from "./prop-rules.ts";
-import { PROP_INFO, isGreenery } from "./props.ts";
+import { PALETTES } from "./house-model.ts";
+import { PROP_INFO, ROCK_SIZES } from "./prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "./shops.ts";
 import { formatHour } from "./lighting.ts";
-import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, isShop, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
+import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, isShop, isGreenery, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
 import { CROWDS, CROWD_KEY } from "./villagers.ts";
 
 // Hand-inked chart glyphs: slightly uneven strokes, drawn to sit on paper.

@@ -2,8 +2,7 @@ import { bathhouse } from "./bathhouse.ts";
 import { storehouse } from "./storehouse.ts";
 import { netYard } from "./net-yard.ts";
 import { type Prop, type World, SHOP_DIMS, BOATYARD_SLIP, WATER_Y, shopBase, type ShopType } from "./world.ts";
-import { MeshBuilder, M, hexRGB, hsh, rng } from "./mesh.ts";
-import type { Light } from "./houses.ts";
+import { MeshBuilder, M, hexRGB, hsh, rng, type Light } from "./mesh.ts";
 
 const color = (m: MeshBuilder, hex: string, pattern: number) => m.paint(hexRGB(hex), pattern);
 const plank = "#76553e", dark = "#513b2f", stone = "#b99c75", cream = "#e3d2ae";

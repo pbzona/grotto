@@ -154,7 +154,7 @@
     // a walkway built under one post of a laundry line lifts it onto the deck, and follows the deck's height
     reset();
     for (let i = 8; i < 16; i++) for (let j = 29; j < 38; j++) w.setLevel(i, j, 8);
-    const { propBase, greeneryHidden } = await import('/src/props.ts');
+    const { propBase, greeneryHidden } = await import('/src/prop-rules.ts');
     const gy = w.height(11, 33), L = a.addProp('laundry', 11, 33, 0, 0.3);
     const D1 = a.addNode(11.9, 31.5, gy + 1), D2 = a.addNode(11.9, 34.5, gy + 1); a.addEdge(D1, D2);
     ok('laundry steps up onto a deck under one post', Math.abs(propBase(w, L) - (gy + 1)) < 0.05);
@@ -179,7 +179,7 @@
   }
   {
     // stairs: a flight steeper than MAX_STAIR is refused; a dragged post stops at the limit
-    const { MAX_STAIR, slopeOf } = await import('/src/walks.ts');
+    const { MAX_STAIR, slopeOf } = await import('/src/walkway-rules.ts');
     for (let j = 29; j <= 37; j++) for (let i = 8; i <= 15; i++) w.setLevel(i, j, 8);
     a.changed({ terrain: true }); a.update(0);
     const gy = w.height(11, 33), V = g.camera.position.constructor;

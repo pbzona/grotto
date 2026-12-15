@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, type WalkEdge, type WalkNode } from "../src/world.ts";
 import { M, MeshBuilder } from "../src/mesh.ts";
-import { buildWalks, jointOf, deckAt, deckHit, landingRadius, walkProfile } from "../src/walks.ts";
+import { buildWalks } from "../src/walks.ts";
+import { jointOf, deckAt, deckHit, landingRadius, walkProfile } from "../src/walk-profile.ts";
 
 /** A short flight between a right angle and a tight switchback, like a stair climbing a cliff. */
 function switchback(style: "path" | "deck", rise: number, rail = false) {

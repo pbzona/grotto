@@ -1,6 +1,5 @@
 import type { Prop } from "./world.ts";
-import type { Light } from "./houses.ts";
-import { type MeshBuilder, M, hexRGB, rng } from "./mesh.ts";
+import { type MeshBuilder, type Light, M, hexRGB, rng } from "./mesh.ts";
 
 const timber = "#543d33", iron = "#393837", brass = "#d99c49";
 

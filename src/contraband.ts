@@ -1,8 +1,8 @@
 import * as THREE from "three/webgpu";
 import { World, WATER_Y } from "./world.ts";
 import { People } from "./life.ts";
-import { buildBoat, updateBoat, boatFreeboard, type Boat } from "./props.ts";
-import { rng } from "./mesh.ts";
+import { buildBoat, updateBoat, boatFreeboard, type Boat } from "./boats.ts";
+import { rng } from "./random.ts";
 import { CRATES, planRun, runAt, type RunPlan, type RunState, type Lookout } from "./smuggling.ts";
 import type { Home, Paths } from "./villagers.ts";
 

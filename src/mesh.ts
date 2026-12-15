@@ -1,6 +1,10 @@
 import * as THREE from "three/webgpu";
 
 export type V3 = [number, number, number];
+export interface Light { x: number; y: number; z: number; r: number; i: number }
+export interface Anchor { x: number; y: number; z: number; house: string }
+/** One outside wall of a volume: where neighbours can string things across a gap. */
+export interface Face { house: string; a: [number, number]; b: [number, number]; n: [number, number]; base: number; floors: number }
 /** Pattern ids read by the building shader. */
 export const M = { plain: 0, plaster: 1, plank: 2, tile: 4, stone: 5, glass: 6, lamp: 7, cloth: 8, metal: 9, leaf: 10, rock: 11, unlit: 12 } as const;
 
@@ -206,6 +210,13 @@ function icoCache(detail: number) {
   c = { pos, vid, unique: ids.size };
   _ico.set(detail, c);
   return c;
+}
+
+export function barrel(mb: MeshBuilder, x: number, z: number, y0: number, r: () => number) {
+  mb.paint(hexRGB(r() < 0.5 ? "#8a5f3c" : "#9c6e45"), M.plank);
+  mb.cyl(x, z, y0, y0 + 0.24, 0.17, 0.2, 9, false); mb.cyl(x, z, y0 + 0.24, y0 + 0.48, 0.2, 0.17, 9, true);
+  mb.paint(hexRGB("#3b332c"), M.metal);
+  for (const hy of [0.07, 0.41]) mb.cyl(x, z, y0 + hy, y0 + hy + 0.03, 0.185 + (hy < 0.2 ? 0 : 0), 0.19, 9, false);
 }
 
 export interface Part { pos: Float32Array; nrm: Float32Array; col: Float32Array; mat: Float32Array; uv: Float32Array; idx: Uint32Array; triOwner: Int32Array; owners: string[] }

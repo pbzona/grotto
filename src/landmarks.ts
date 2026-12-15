@@ -1,9 +1,8 @@
 import { hullAccess } from "./hull-access.ts";
 import { WATER_Y, N, propOpt, HULL_OPTS, GROTTO_OPTS, GROTTO_SINK, GROTTO_DECK, ARM_Z0, ARM_Z1, grottoQuays, grottoProfile, grottoWall, grottoDims, fbm, type World, type Prop } from "./world.ts";
-import { MeshBuilder, M, hexRGB, rng, lerp3, add, type V3 } from "./mesh.ts";
-import type { Light } from "./houses.ts";
-import { PALETTES } from "./houses.ts";
-import { hull, hullDeck, hullFloor, barrel } from "./props.ts";
+import { MeshBuilder, M, barrel, hexRGB, rng, lerp3, add, type V3, type Light } from "./mesh.ts";
+import { PALETTES } from "./house-model.ts";
+import { hull, hullDeck, hullFloor } from "./boats.ts";
 
 /**
  * Landmarks (hull tavern, sea grotto, lighthouse) are big enough that they have to be sited, not dropped:
@@ -13,9 +12,6 @@ import { hull, hullDeck, hullFloor, barrel } from "./props.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
-
-export { fitLandmark, grottoSites, landmarkClash, type Fit } from "./placement.ts";
-export { grottoCells } from "./world.ts";
 
 export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
   const r = rng(p.seed);

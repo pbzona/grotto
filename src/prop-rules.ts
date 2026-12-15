@@ -1,6 +1,6 @@
 // Pure placement rules for free props and boats, shared by ghost previews and WorldOps moves.
 // Kept free of Three.js and DOM imports so model tests and WorldOps can use it directly.
-import { isLandmark, landmarkSamples, WATER_Y, N, type World, type Prop } from "./world.ts";
+import { isGreenery, isLandmark, landmarkSamples, WATER_Y, N, type World, type Prop } from "./world.ts";
 import { rng } from "./random.ts";
 import { deckAt, landingRadius } from "./walk-profile.ts";
 
@@ -22,6 +22,40 @@ export function propRadius(p: Pick<Prop, "type" | "scale">) {
   const size = p.scale ?? 1;
   // Keep the familiar footprint at standard size; include the new shoulder on large stones.
   return PROP_INFO.rock.r * size + Math.max(0, size - 1) * 0.30;
+}
+
+/** Local points a prop stands on: posts for the lines, a small ring for heaps, the centre for the rest. */
+function footSamples(type: string): [number, number][] {
+  if (type === "laundry") return [[0, 0], [-0.9, 0], [0.9, 0]];
+  if (type === "fruitGarland") return [[0, 0], [-0.85, 0], [0.85, 0]];
+  if (type === "nets") return [[0, 0], [-0.85, 0], [0.85, 0]];
+  if (type === "crates" || type === "barrels") return [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]];
+  return [[0, 0]];
+}
+/** A placed prop's base: the highest deck or ground under any of its feet, so a walkway built beneath lifts it. */
+export function propBase(world: World, p: Prop) {
+  const c = Math.cos(p.rot), s = Math.sin(p.rot), sc = p.scale ?? 1;
+  let y = -Infinity;
+  for (const [lx, lz] of footSamples(p.type)) y = Math.max(y, surfaceAt(world, p.x + (lx * c - lz * s) * sc, p.z + (lx * s + lz * c) * sc));
+  return y;
+}
+
+/** Is this greenery covered by a walkway, a house or a landmark? Then it isn't drawn (it comes back if that goes). */
+export function greeneryHidden(world: World, p: Prop) {
+  if (!isGreenery(p.type)) return false;
+  if (p.type === "rock") return rockCovered(world, p);
+  const r = (p.type === "palm" ? 0.2 : 0.35) * (p.scale ?? 1);
+  if (world.houseAt(p.x, p.z, r + 0.1)) return true;
+  for (const n of world.nodes.values()) if (world.edgesOf(n.id).length && Math.hypot(n.x - p.x, n.z - p.z) < landingRadius(world, n) + r) return true;
+  for (const e of world.edges.values()) {
+    const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2));
+    if (Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z) < e.width / 2 + r + 0.1) return true;
+  }
+  for (const o of world.props.values()) if (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 0.55 + r)) return true;
+  if (p.type === "palm" && palmPierces(world, p)) return true;
+  return false;
 }
 
 /** Where a prop stands: the ground, or the deck of a walkway it sits on. */

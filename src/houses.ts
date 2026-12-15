@@ -1,9 +1,8 @@
 import { arcade, arcadeWalls } from "./arcade.ts";
 import { passageLift } from "./passages.ts";
 import { housePoint, World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "./world.ts";
-import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3 } from "./mesh.ts";
+import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3, type Light, type Anchor, type Face } from "./mesh.ts";
 import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Bay } from "./house-model.ts";
-export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf, nodeWall, villagerHomes, lookoutLanterns, houseLayout, makeHouse, SIDES, MAX_SITE_DROP, DOOR_REACH, type Palette, type Bay, type Layout } from "./house-model.ts";
 
 /**
  * Parametric houses. A house is a few rectangular volumes plus parameters; everything visible —
@@ -14,10 +13,6 @@ export { PALETTES, sideLine, houseGround, siteDrop, walkDoors, nearWalls, doorOf
 
 const WOOD = "#7a5438", TAR = "#4c3b2e", STONE = "#b9a78b";
 
-export interface Light { x: number; y: number; z: number; r: number; i: number }
-export interface Anchor { x: number; y: number; z: number; house: string }
-/** One outside wall of a volume: where neighbours can string things across a gap. */
-export interface Face { house: string; a: [number, number]; b: [number, number]; n: [number, number]; base: number; floors: number }
 export interface HouseBuild { chimney?: V3; mb: MeshBuilder; lights: Light[]; anchors: Anchor[]; foam: { x: number; z: number; r: number }[]; faces?: Face[] }
 
 export function buildHouses(world: World): HouseBuild {

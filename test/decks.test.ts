@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, DECK_Y, WATER_Y, type WalkNode } from "../src/world.ts";
-import { deckAt, deckHit } from "../src/walks.ts";
+import { deckAt, deckHit } from "../src/walk-profile.ts";
 
 /** Open water with a pier from (10,20) to (16,20) that ends in a square platform, and a ramp climbing east from it. */
 function harbour() {

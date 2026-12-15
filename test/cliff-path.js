@@ -75,7 +75,7 @@
   const a = app.ops.addNode(3, 44.5, 6.7), mid = app.ops.addNode(3, 45.5, 6.2), b = app.ops.addNode(3, 48, 4.4);
   const upper = app.ops.addEdge(a, mid, 'deck', 1.1, true), lower = app.ops.addEdge(mid, b, 'deck', 1.1, true);
   app.markAll(); app.update(0);
-  const { platformOutline } = await import('/src/walks.ts');
+  const { platformOutline } = await import('/src/walk-profile.ts');
   for (const e of [lower, upper]) {
     tools.select({ kind: 'edge', id: e.id }); press('Cliff path'); app.update(0);
     ok('converting the ' + (e === lower ? 'lower' : 'upper') + ' flight keeps rails and skips the inline platform',

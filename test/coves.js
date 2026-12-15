@@ -1,6 +1,6 @@
 (async () => {
   const g = window.__grotto, a = g.app, w = g.world, results = [];
-  const { villagerHomes } = await import('/src/houses.ts');
+  const { villagerHomes } = await import('/src/house-model.ts');
   const { villagerVisits } = await import('/src/villagers.ts');
   const { isShop } = await import('/src/world.ts');
   const ok = (name, condition) => { if (!condition) throw new Error(name); results.push('PASS ' + name); };
@@ -10,8 +10,8 @@
     const p = w.nodes.get(e.a), q = w.nodes.get(e.b);
     return Math.abs(p.x - q.x) < 1e-6 || Math.abs(p.z - q.z) < 1e-6;
   });
-  const { MAX_STAIR, slopeOf } = await import('/src/walks.ts');
-  const { propBase } = await import('/src/props.ts');
+  const { MAX_STAIR, slopeOf } = await import('/src/walkway-rules.ts');
+  const { propBase } = await import('/src/prop-rules.ts');
   const { planSloop } = await import('/src/voyages.ts');
   const DECK_PROPS = ['crates', 'barrels', 'crane', 'lantern', 'nets', 'laundry'];
   const shops = () => [...w.props.values()].filter(p => isShop(p.type));
@@ -41,7 +41,7 @@
   ok('the starter pier has a berth for the village sloop', !!planSloop(w));
   ok('starter walkways run at right angles', square());
   {
-    const { jointOf } = await import('/src/walks.ts');
+    const { jointOf } = await import('/src/walk-profile.ts');
     const joints = [...w.nodes.values()].filter(n => n.pad <= 0).map(n => jointOf(w, n));
     ok('starter walkways join without octagon landings', joints.includes('square') && !joints.includes('landing'));
   }
@@ -108,12 +108,12 @@
   ok('crates wait by the door at dawn and are gone by afternoon', at(5).stack?.scales.every(s => s > 0.9) && !at(14).boat && !at(14).stack);
   // little discoveries: dark empty houses, washing lines, climbing flowers, seagrass and fish
   {
-    const H = await import('/src/houses.ts'), P = await import('/src/props.ts');
+    const H = await import('/src/houses.ts'), HM = await import('/src/house-model.ts'), P = await import('/src/props.ts'), S = await import('/src/scatter.ts');
     const homes = new Set(villagerHomes(w).map(h => h.house));
-    const lived = [...w.houses.values()].map(h => [homes.has(h.id), H.houseLayout(w, h).lived]);
+    const lived = [...w.houses.values()].map(h => [homes.has(h.id), HM.houseLayout(w, h).lived]);
     ok('houses with no walkway stay dark', lived.some(([c]) => !c) && lived.every(([c, l]) => c === l));
     const faces = H.buildHouses(w).faces ?? [];
-    ok('washing hangs between close neighbours', P.linePairs(w, faces).length >= 1);
+    ok('washing hangs between close neighbours', S.linePairs(w, faces).length >= 1);
     const climber = [...w.props.values()].find(p => p.type === 'bougainvillea' && P.climbWall(w, p));
     ok('bougainvillea climbs a wall it grows beside', !!climber);
     {
@@ -126,11 +126,11 @@
       ok('climbing stems rise straight in front of the shrub', Math.abs(close.t - cw.t) < 1e-6);
     }
     a.update(0); g.updateVillagers(1); g.fish.update(1, 0);
-    ok('seagrass grows in the shallows and fish circle it', P.seagrassCells(w).length > 10 && g.fish.state.schools > 0 && g.fish.state.fish > 0);
+    ok('seagrass grows in the shallows and fish circle it', S.seagrassCells(w).length > 10 && g.fish.state.schools > 0 && g.fish.state.fish > 0);
   }
   {
     // a walkway only opens a door when it reaches the wall, and the door stays with the house as it moves
-    const H = await import('/src/houses.ts');
+    const H = await import('/src/house-model.ts');
     const { doorEnds } = await import('/src/house-ops.ts');
     const home = villagerHomes(w)[0], h = w.houses.get(home.house), n = w.nodes.get(home.node);
     const door = H.doorOf(w, n);

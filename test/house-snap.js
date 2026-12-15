@@ -2,7 +2,7 @@
   const { N } = await import('/src/world.ts');
   const { app, tools, ui, world, camera, controls, renderer } = window.__grotto;
   const { houseLayout, villagerHomes } = await import('/src/house-model.ts');
-  const { jointOf, deckAt } = await import('/src/walks.ts');
+  const { jointOf, deckAt } = await import('/src/walk-profile.ts');
   const canvas = renderer.domElement, results = [];
   const ok = (name, pass) => { if (!pass) throw new Error(name); results.push('PASS ' + name); };
   const aim = (x, z) => {
@@ -53,7 +53,8 @@
   const { WorldOps } = await import('/src/world-ops.ts');
   const { makeHouse } = await import('/src/house-model.ts');
   const { MeshBuilder } = await import('/src/mesh.ts');
-  const { buildWalkPreview, buildWalks, walkProfile } = await import('/src/walks.ts');
+  const { buildWalkPreview, buildWalks } = await import('/src/walks.ts');
+  const { walkProfile } = await import('/src/walk-profile.ts');
   for (const rise of [0, 3]) {
     const w = new World(), ops = new WorldOps(w);
     const end = ops.addNode(12, 14.6, DECK_Y), start = ops.addNode(17, 14.6 + rise, DECK_Y + 1);

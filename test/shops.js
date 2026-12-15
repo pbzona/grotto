@@ -125,7 +125,7 @@
       }
     }
   }
-  const { fitLandmark } = await import('/src/landmarks.ts');
+  const { fitLandmark } = await import('/src/placement.ts');
   const coast = new w.constructor(); coast.heights.fill(2);
   for (let j = 0; j < 24; j++) for (let i = 0; i < N; i++) coast.setLevel(i, j, 8);
   ok('boatyard needs shallow water in front', !fitLandmark(coast, 'boatyard', 24, 8, 0.3, {}, false).ok);

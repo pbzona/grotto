@@ -1,7 +1,7 @@
 import { landingAngle, WATER_Y, N, grottoTieAt, shopDoorAt, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { tavernTie } from "./hull-access.ts";
-import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3 } from "./mesh.ts";
-import { doorOf, type Light } from "./houses.ts";
+import { MeshBuilder, M, hexRGB, hsh, scl, lerp3, type V3, type Light } from "./mesh.ts";
+import { doorOf } from "./house-model.ts";
 
 /**
  * The walkway network: nodes joined by edges. One system covers docks and piers on posts, beach
@@ -11,10 +11,7 @@ import { doorOf, type Light } from "./houses.ts";
  */
 
 import { bendKite, clipOutline, groundRopeJoint, jointHalf, jointOf, landingRadius, platformOutline, walkProfile } from "./walk-profile.ts";
-export { decks, deckAt, deckHit, platformOutline, type Deck } from "./walk-profile.ts";
-export { junctionAngle, junctionTrim, jointOf, landingRadius, walkProfile, type Joint } from "./walk-profile.ts";
 import { WALK_W } from "./walkway-rules.ts";
-export { WALK_W, defaultDeckY, slopeOf, isStairs, MAX_STAIR, clampStair } from "./walkway-rules.ts";
 const DECK = "#a58461", TAR = "#4c3b2e";
 export interface WalkBuild { lights: Light[]; foam: { x: number; z: number; r: number }[] }
 

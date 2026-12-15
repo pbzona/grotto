@@ -1,6 +1,5 @@
-import { type MeshBuilder, type V3, M, hexRGB, rng } from "./mesh.ts";
+import { type MeshBuilder, type V3, type Light, M, hexRGB, rng } from "./mesh.ts";
 import type { Prop } from "./world.ts";
-import type { Light } from "./houses.ts";
 
 // A low barrel vault disappears into the hillside. The flanking spring pools
 // sit forward of the facade, clear of the central path to the changing rooms.

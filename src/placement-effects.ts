@@ -1,7 +1,7 @@
 import * as THREE from "three/webgpu";
 import { WATER_Y, type House, type Prop, type WalkNode, type World } from "./world.ts";
-import { PROP_INFO, surfaceAt } from "./props.ts";
-import { deckAt } from "./walks.ts";
+import { PROP_INFO, surfaceAt } from "./prop-rules.ts";
+import { deckAt } from "./walk-profile.ts";
 
 const puff = new THREE.IcosahedronGeometry(1);
 const ripple = new THREE.RingGeometry(0.955, 1, 48).rotateX(-Math.PI / 2);

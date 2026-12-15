@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { attribute, length, smoothstep, uv } from "three/tsl";
 import { WATER_Y, shopBase, type World } from "./world.ts";
 import type { V3 } from "./mesh.ts";
-import { propBase } from "./props.ts";
+import { propBase } from "./prop-rules.ts";
 import { hsh } from "./random.ts";
 import { MAX_VILLAGERS, type Villager } from "./villagers.ts";
 import type { School } from "./life.ts";

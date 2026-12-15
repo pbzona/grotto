@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { World, newVolume } from "../src/world.ts";
 import { WorldOps } from "../src/world-ops.ts";
 import { makeHouse } from "../src/house-model.ts";
-import { propProblem, ROCK_SIZES } from "../src/prop-rules.ts";
-import { greeneryHidden } from "../src/props.ts";
+import { propProblem, ROCK_SIZES, greeneryHidden } from "../src/prop-rules.ts";
 
 test("rocks nest together, retain their sizes, and never silently vanish on enlargement", () => {
   const w = new World(), ops = new WorldOps(w);
