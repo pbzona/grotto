@@ -252,7 +252,7 @@ test("lighthouse: allow a shallow shoulder and an uphill-supported lip, not a cu
 test("small terrace lips beneath the treads leave one editable flight in either direction", () => {
   const world = new World(), ops = new WorldOps(world); seedStarter(ops);
   const point = (x: number, z: number) => ({ kind: "new" as const, x, z, y: defaultDeckY(world, x, z), pad: 0 });
-  for (const top of [point(3, 44.5), point(2, 44)]) {
+  for (const top of [point(3, 45), point(2, 44)]) {
     const low = point(3, 48);
     for (const [a, b] of [[top, low], [low, top]]) {
       const plan = ops.previewWalk(a, b, "deck", 1.1, true);

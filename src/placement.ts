@@ -1,13 +1,37 @@
+import { hullAccess } from "./hull-access.ts";
 import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, bakeryDock, type World, type Prop, type PropType } from "./world.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
 
-export interface Fit { x: number; z: number; rot: number; ok: boolean; why?: string }
+export interface Fit { boarding?: { graph: World; join: { x: number; y: number; z: number } }; x: number; z: number; rot: number; ok: boolean; why?: string }
 
 /** Does this landmark (at its current x/z/rot) collide with houses, walkways or other props? */
 export function landmarkClash(w: World, p: Prop): string | null {
   const pts = landmarkSamples(p);
+  if (p.type === "hull") {
+    const { landing, footLx, dz, at } = hullAccess(w, p);
+    const stair = at(footLx + 0.84, dz);
+    pts.push([stair.x, stair.z]);
+    if (w.houseAt(landing.x, landing.z, 0.5) || Math.min(landing.x, landing.z, N - landing.x, N - landing.z) < 0.55) return "The boarding deck needs room";
+    for (const o of w.props.values()) {
+      if (o.id === p.id || isGreenery(o.type)) continue;
+      const clearance = o.type === "sloop" ? 1.9 : 0.95;
+      if (Math.hypot(o.x - landing.x, o.z - landing.z) < clearance || (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - landing.x, z - landing.z) < 0.75))) return "The boarding deck is blocked";
+    }
+    for (const n of w.nodes.values()) {
+      const d = Math.hypot(n.x - landing.x, n.z - landing.z);
+      if (d < 0.06 && Math.abs(n.y - landing.y) < 0.1 && n.pad <= 1) continue;
+      if (d < 0.42 + n.pad / 2) return "A post blocks the boarding deck";
+    }
+    for (const e of w.edges.values()) {
+      const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      if (Math.min(Math.hypot(a.x - landing.x, a.z - landing.z), Math.hypot(b.x - landing.x, b.z - landing.z)) < 0.06) continue;
+      const t = Math.min(1, Math.max(0, ((landing.x - a.x) * dx + (landing.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(a.x + dx * t - landing.x, a.z + dz * t - landing.z) < 0.4 + e.width / 2) return "A walk blocks the boarding deck";
+    }
+  }
   if (isShop(p.type)) for (const h of w.houses.values()) for (const v of h.volumes)
     if (shopHouseOverlap(p, v, houseRoofReach(v))) return "Too close to a house roof";
   for (const [x, z] of pts) {
@@ -30,16 +54,20 @@ export function landmarkClash(w: World, p: Prop): string | null {
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + 0.1) return "A walkway is in the way of the quay";
     }
     const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
+    const tieEdge = p.type === "grotto" && (tied(a) || tied(b));
+    const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const [x, z] of pts) {
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + 0.25) {
         if (isShop(p.type)) {
           const { d } = SHOP_DIMS[p.type];
-          const c = Math.cos(p.rot), s = Math.sin(p.rot);
           const lx = (x - p.x) * c + (z - p.z) * s, lz = -(x - p.x) * s + (z - p.z) * c;
           // Split approach edges may no longer touch the door node. Keep their central corridor open.
           if ((p.type === "boatyard" ? lz < -d / 2 + 0.32 : lz > d / 2 - 0.32) && Math.abs(lx) < Math.max(0.9, e.width / 2 + 0.35)) continue;
         }
+        // A walkway tied to a grotto quay may approach across the mouth front and graze the rock beside the tie,
+        // but it must not cut through the vault.
+        if (tieEdge && (ties.some(q => Math.hypot(q.x - x, q.z - z) < 1.1) || -(x - p.x) * s + (z - p.z) * c > 0.8 + 1e-6)) continue;
         return "A walkway is in the way";
       }
     }
@@ -125,7 +153,8 @@ function siteScore(w: World, p: Prop): { s: number; why?: string } {
  * Search around (hx, hz) for the best site. `flip` turns the hull end-for-end.
  * Headings are free: the grotto faces out of its cliff, the hull lies along the shore.
  */
-export function fitLandmark(w: World, type: PropType, hx: number, hz: number, seed: number, opts: Prop["opts"], flip: boolean, selfId = "ghost", heading?: number, exact = false): Fit {
+export function fitLandmark(w: World, type: PropType, hx: number, hz: number, seed: number, opts: Prop["opts"], flip: boolean, selfId = "ghost", heading?: number, exact = false, sites?: Fit[]): Fit {
+  const ranked: { fit: Fit; score: number }[] = [];
   const probe: Prop = { id: selfId, type, x: hx, z: hz, rot: 0, seed, opts };
   let best: Fit | null = null, bestS = -Infinity, why = "Won't fit here";
   const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: isShop(type) ? 4 : 16 }, (_, i) => (i / (isShop(type) ? 4 : 16)) * Math.PI * 2);
@@ -133,14 +162,19 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
   const consider = (x: number, z: number, rot: number) => {
     const d = Math.hypot(x - hx, z - hz); if (d > R + 1e-6) return;
     const px = Math.round(x * 10) / 10, pz = Math.round(z * 10) / 10;
-    probe.x = px; probe.z = pz; probe.rot = rot;
+    probe.x = px; probe.z = pz; probe.rot = rot + (flip && type === "hull" ? Math.PI : 0);
     const sc = siteScore(w, probe);
     if (sc.s === -Infinity) { if (d < 1e-6 && rot === rots[0]) why = sc.why ?? why; return; }
     const score = sc.s - d * 0.35;
-    if (score <= bestS) return;
+    if (score <= bestS && (!sites || ranked.length >= 24 && score <= ranked[23].score)) return;
     const clash = landmarkClash(w, probe);
     if (clash) { if (d < 1e-6) why = clash; return; }
-    bestS = score; best = { x: px, z: pz, rot, ok: true };
+    const fit = { x: px, z: pz, rot: probe.rot, ok: true };
+    if (sites) {
+      ranked.push({ fit, score }); ranked.sort((a, b) => b.score - a.score);
+      if (ranked.length > 24) ranked.pop();
+    }
+    if (score > bestS) { bestS = score; best = fit; }
   };
   for (let dz = -R; dz <= R + 1e-6; dz += 0.5) for (let dx = -R; dx <= R + 1e-6; dx += 0.5)
     for (const rot of rots) consider(hx + dx, hz + dz, rot);
@@ -153,7 +187,7 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
   }
   const selected = best as Fit | null;
   if (!selected) return { x: hx, z: hz, rot: 0, ok: false, why };
-  if (flip && type === "hull") selected.rot += Math.PI;
+  if (sites) sites.push(...ranked.map(r => r.fit));
   return selected;
 }
 

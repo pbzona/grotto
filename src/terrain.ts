@@ -230,7 +230,7 @@ export class Terrain {
         stamp(p.x, p.z, p.rot, w, d, new THREE.Color(p.type === "boatyard" ? "#ac7455" : "#edac72"), 210);
       } else if (p.type === "hull") {
         const { len, wid } = hullDims(p);
-        stamp(p.x, p.z, p.rot, len, wid, wood, 235);
+        stamp(p.x, p.z, p.rot, wid, len, wood, 235);
       } else if (p.type === "sloop" || p.type === "rowboat") {
         stamp(p.x, p.z, p.rot, 0.9, p.type === "sloop" ? 3.8 : 1.9, wood, 175);
       }

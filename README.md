@@ -29,7 +29,7 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 | **Docks & walkways** (3) | Click to lay posts or drag a segment. With Select, drag any post (including the far end of a pier) to move it, use the vertical arrows for height, or pull a dead end's arrow to extend it. Over water it's a dock on posts, on land a boardwalk, and steep runs become stairs. Start or end on an existing walkway to branch (junctions get landings); end against a house wall and a door opens there, on whichever floor matches. `[` `]` raise or lower the next post. Rope style sags between tall posts for bridges. **Cliff path** cuts a sandstone shelf into dry land. Choose **Terrain** to climb to the height you click, or **Level** to continue at your starting height. Use `[` to cut deeper or `]` to raise the next point. **Add rails** works on decks and cliff paths. |
 | **Terrain** (4) | Raise, lower, flatten and smooth, in terraces. Cliffs form on their own. |
 | **Paint** (5) | Sandy paths, cobbles, greenery (with bougainvillea blooms) and sand. |
-| **Props & boats** (6) | Palms, bougainvillea, barrels, crates, lanterns, drying nets, laundry, a crane, hanging fruit garlands, vendor pennants, rowboats and sloops that bob at their moorings, and the sea grotto. Buildings and the grotto are sited rather than dropped: the ghost searches around the cursor for ground that fits and clears existing structures. The hull tavern beds into a beach along the shore (R flips it); the grotto cuts into a cliff with water in front (R swaps the dock side). The hull has size, cabin, roof, masts and annex variants; the grotto has size, arch and dock variants. Moving or removing a grotto restores the cliff it cut. |
+| **Props & boats** (6) | Palms, bougainvillea, barrels, crates, lanterns, drying nets, laundry, a crane, hanging fruit garlands, vendor pennants, rowboats and sloops that bob at their moorings, and the sea grotto. Buildings and the grotto are sited rather than dropped: the ghost searches around the cursor for ground that fits and clears existing structures. The hull tavern beds into a beach along the shore (R flips it). A turquoise marker previews a boarding walk to a nearby dock or path. Hold Cmd/Ctrl to place it separately, or draw a walk to its landing later. Moving or removing the tavern releases its automatic approach. The grotto cuts into a cliff with water in front (R swaps the dock side). The hull has size, cabin, roof, masts and annex variants; the grotto has size, arch and dock variants. Moving or removing a grotto restores the cliff it cut. |
 
 **Connecting houses and walks:** A turquoise marker shows when a new house will connect to a nearby
 walkway end or split a span at its door. Walkways also snap to nearby exposed walls. Hold Cmd or
@@ -93,8 +93,9 @@ atomic loading, edit history, edge splitting, grotto modifiers, legacy migration
 edits through undo/redo.
 
 For browser checks, install [agent-browser](https://github.com/vercel-labs/agent-browser) and
-its browser, then run `pnpm run test:browser`. The runner starts Vite on port 5175, runs the
-interaction suites on fresh worlds with forced WebGL and automatic backend selection, and
+its browser, then run `pnpm run test:browser`. The runner starts its own Vite server on an
+ephemeral port with a per-process browser session, so simultaneous runs don't collide. It runs
+the interaction suites on fresh worlds with forced WebGL and automatic backend selection, and
 renders an on-demand frame after each suite. Any failed assertion exits nonzero. The output
 names the actual backend (automatic selection can fall back to WebGL) and reports warmed
 structure-rebuild timings. These timings are diagnostics, not a hardware-independent budget.

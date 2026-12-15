@@ -92,6 +92,28 @@ test("a landing with no way home: the boat waits and leaves still loaded", () =>
   for (let h = 0; h < 24; h += 0.1) { const s = runAt(plan, h); assert.equal(s.carriers.length, 0); assert.equal(s.stack, null); }
 });
 
+test("a stilt-house door post with a landing over water never crashes the night run", () => {
+  const w = coast();
+  // A stilt house's door post sits over water and has a landing of its own.
+  node(w, "door", 20, 32, DECK_Y, 1.5);
+  node(w, "back", 20, 28, DECK_Y + 0.3);
+  edge(w, "e1", "door", "back");
+  const homes = [{ house: "h1", node: "door", seed: 0.4, size: 1 }];
+  const plan = planRun(w, LOOK, homes);
+  assert.equal(plan.signal, "run");
+  assert.ok(plan.walk.length > 0 || plan.home === null, "either a real walk or an unloaded wait");
+  for (let h = 0; h < 24; h += 0.25) assert.doesNotThrow(() => runAt(plan, h));
+  // With no route to another door the boat still comes in, waits and leaves loaded.
+  assert.equal(plan.home, null);
+  assert.equal(runAt(plan, (plan.leave + 0.1) % 24).boat?.cargo, CRATES);
+  // A second home connected along the walkway still gets a valid run.
+  const withHome = planRun(w, LOOK, [...homes, { house: "h2", node: "back", seed: 0.7, size: 1 }]);
+  assert.equal(withHome.home, "h2");
+  assert.ok(withHome.walk.length > 0);
+  assert.ok(runAt(withHome, 24).stack || withHome.stack, "a crate stack is planned beside the door");
+  for (let h = 20; h < 28; h += 0.05) assert.doesNotThrow(() => runAt(withHome, h % 24));
+});
+
 test("a connected pier beats an unconnected cave; a connected cave beats both", () => {
   const w = coast(), homes = pier(w);
   w.props.set("g", { id: "g", type: "grotto", x: 32, z: 30.4, rot: 0, seed: 0.3, opts: { size: 1, dock: "left" } });

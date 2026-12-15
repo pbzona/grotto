@@ -99,7 +99,7 @@ function walkHome(world: Paths, from: string, homes: Home[]) {
   let best: { home: Home; nodes: string[]; L: number } | null = null;
   for (const h of homes) {
     const r = route(world, from, h.node);
-    if (!r) continue;
+    if (!r || !r.length) continue; // a landing at the door itself has no walkway to carry crates along
     const ids = [from, ...r];
     let L = 0;
     for (let i = 1; i < ids.length; i++) { const a = world.nodes.get(ids[i - 1])!, b = world.nodes.get(ids[i])!; L += Math.hypot(b.x - a.x, b.z - a.z); }
@@ -167,6 +167,11 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
       L: Math.hypot(b.x - a.x, b.z - a.z), rope: edge.style === "rope",
       height: (d, x, z) => walkingHeight(paths, edge, a, b, d, x, z) });
   }
+  if (!plan.walk.length) {
+    // Degenerate connection (for example a landing chosen at the door post itself): wait unloaded.
+    plan.home = null; plan.leave = plan.arrive + 1.5;
+    return plan;
+  }
   const L = plan.walkLength = walk.L, trips = Math.ceil(CRATES / CARRIERS);
   const schedule = (v: number) => Math.max(SIGNAL + 0.6, plan.arrive - L / v);
   let v = WALK_SPEED, s0 = schedule(v);
@@ -205,7 +210,9 @@ const turn = (a: number, b: number, t: number) => { let d = (b - a) % (Math.PI *
 function walkAt(plan: RunPlan, s: number, lane: number) {
   let i = 0;
   while (i < plan.walk.length - 1 && s > plan.walk[i].L) { s -= plan.walk[i].L; i++; }
-  const g = plan.walk[i], t = Math.max(0, Math.min(1, s / (g.L || 1)));
+  const g = plan.walk[i];
+  if (!g) return { x: 0, y: 0, z: 0, ux: 1, uz: 0 };
+  const t = Math.max(0, Math.min(1, s / (g.L || 1)));
   const ux = (g.bx - g.ax) / (g.L || 1), uz = (g.bz - g.az) / (g.L || 1), off = lane * Math.min(1, Math.sin(Math.PI * t) * 3);
   const x = g.ax + (g.bx - g.ax) * t - uz * off, z = g.az + (g.bz - g.az) * t + ux * off;
   const y = g.height(t * g.L, x, z);

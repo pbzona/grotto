@@ -1,3 +1,4 @@
+import { tavernAt } from "./hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
@@ -7,10 +8,11 @@ import { nearestWallDock } from "./house-snap.ts";
 import { roofTop, walledFloors } from "./house-model.ts";
 import { defaultDeckY, landingRadius, WALK_W, clampStair, deckHit, buildWalkPreview } from "./walks.ts";
 import { defaultPathY } from "./walkway-rules.ts";
-import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, palmPierces, surfaceAt } from "./props.ts";
+import { buildOneProp, buildBoat, PROP_INFO, boatFreeboard, isGreenery, surfaceAt } from "./props.ts";
+import { propProblem } from "./prop-rules.ts";
 import { fitLandmark, type Fit } from "./placement.ts";
 import type { TerrainOp, WalkTarget } from "./world-ops.ts";
-import { doorEnds, type DoorEnd, type HouseEdit } from "./house-ops.ts";
+import { doorEnds, liftVolumes, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { U } from "./materials.ts";
 import { HandleLayer } from "./handles.ts";
 
@@ -96,9 +98,10 @@ export class Tools {
   ghostOpts: Prop["opts"] = {};
   private fitCache: { key: string; fit: Fit } | null = null;
   fitAt(type: PropType, x: number, z: number, selfId = "ghost", seed = this.propSeed, opts = this.ghostOpts, flip = this.landFlip): Fit {
-    const key = [type, Math.round(x * 4), Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
+    const key = [type, this.bypassSnap, type === "hull" ? x : Math.round(x * 4), type === "hull" ? z : Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
     if (this.fitCache?.key === key) return this.fitCache.fit;
-    const fit = fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
+    const fit = type === "hull" ? this.app.ops.planTavern(x, z, seed, opts, flip, this.bypassSnap, selfId)
+      : fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
     this.fitCache = { key, fit };
     return fit;
   }
@@ -419,7 +422,7 @@ export class Tools {
         } else {
           const p = this.world.props.get(d.id); if (!p) break;
           const result = this.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 });
-          if (!result.ok) break;
+          if (!result.ok) { this.toastSoft(result.why); break; }
           d.changed = true; this.app.recordChange(result.change);
           this.refreshHandles(); this.refreshHighlight();
           break;
@@ -923,29 +926,11 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const ov = d.orig.volumes[d.vi];
-    const df = Math.max(1 - ov.floors, Math.min(3, Math.round((d.y0 - e.clientY) / 45)));
-    if (df === d.df) return;
-    d.df = df;
-    const vols = d.orig.volumes.map(v => ({ ...v }));
-    if (df !== 0) {
-      const lo = d.alongX ? ov.x0 : ov.z0, hi = d.alongX ? ov.x1 : ov.z1;
-      const piece = (p0: number, p1: number) => d.alongX ? { ...ov, x0: p0, x1: p1, openings: undefined } : { ...ov, z0: p0, z1: p1, openings: undefined };
-      const parts: Volume[] = [];
-      if (d.a - lo > 1e-3) parts.push(piece(lo, d.a));
-      const mid = piece(d.a, d.b);
-      mid.floors = ov.floors + df;
-      parts.push(mid);
-      if (hi - d.b > 1e-3) parts.push(piece(d.b, hi));
-      for (const p of parts) {
-        if (p === mid) { if (df < 0) p.roof = "flat"; continue; }
-        if (df > 0) p.roof = "flat"; // the lower parts become a terrace to step out onto
-        p.ridgeX = ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0);
-      }
-      mid.ridgeX = df > 0 ? !(ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0)) : mid.ridgeX;
-      vols.splice(d.vi, 1, ...parts);
-      this.sel = { kind: "house", id: h.id, vi: d.vi + parts.indexOf(mid) };
-    } else this.sel = { kind: "house", id: h.id, vi: d.vi };
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols });
+    const lifted = liftVolumes(d.orig, d.vi, d.alongX, d.a, d.b, (d.y0 - e.clientY) / 45);
+    if (!lifted || lifted.df === d.df) return;
+    d.df = lifted.df;
+    this.sel = { kind: "house", id: h.id, vi: lifted.vi };
+    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: lifted.volumes });
     if (!result.ok) return;
     this.housesChanged = true;
     this.app.recordChange(result.change);
@@ -1083,7 +1068,7 @@ export class Tools {
     if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
     const q = this.bypassSnap ? null : this.quayAt(p);
     if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
-    const shop = this.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
+    const shop = this.bypassSnap ? null : tavernAt(w, p.x, p.z) ?? shopDoorAt(w, p.x, p.z);
     if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
     if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
     // Level runs start at the chosen cut depth. During the first drag, that offset
@@ -1167,7 +1152,7 @@ export class Tools {
       const f = this.fitAt(type, p.x, p.z);
       if (!f.ok) { this.toast(f.why ?? "Won't fit here"); return; }
       this.app.begin();
-      const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined);
+      const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined, this.bypassSnap);
       if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
       this.propSeed = Math.random(); // keep any explicitly chosen variants for the next site
       this.app.recordChange(result.change);
@@ -1183,28 +1168,6 @@ export class Tools {
     this.propSeed = Math.random();
     this.app.changed({ structures: true });
     this.updateGhost();
-  }
-  /** Is a walkway within r of this point (edges as capsules, landings as discs)? */
-  private nearWalk(x: number, z: number, r: number) {
-    const w = this.world;
-    for (const n of w.nodes.values()) if (w.edgesOf(n.id).length && Math.hypot(n.x - x, n.z - z) < landingRadius(w, n) + r) return true;
-    for (const e of w.edges.values()) {
-      const a = w.nodes.get(e.a), b = w.nodes.get(e.b); if (!a || !b) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
-      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + r) return true;
-    }
-    return false;
-  }
-  private onDeck(x: number, z: number) {
-    for (const n of this.world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < landingRadius(this.world, n)) return true;
-    for (const e of this.world.edges.values()) {
-      const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b); if (!a || !b) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
-      if (t >= 0 && t <= 1 && Math.abs((x - a.x) * dz - (z - a.z) * dx) / Math.sqrt(L2) < e.width / 2) return true;
-    }
-    return false;
   }
   /** What the remove tool is pointing at: the same pick a click uses. */
   private aimErase(): Selection | null { const p = this.pick(); return p ? this.ownerToSel(p.owner) : null; }
@@ -1317,7 +1280,11 @@ export class Tools {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
         const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: this.ghostOpts };
         const mb = new MeshBuilder();
-        buildOneProp(w, mb, gp, { lights: [], foam: [] });
+        buildOneProp(f.boarding?.graph ?? w, mb, gp, { lights: [], foam: [] });
+        if (f.boarding) {
+          buildWalkPreview(w, f.boarding.graph, mb);
+          this.snapMarker(mb, f.boarding.join, 0.52);
+        }
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
         return setG(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
       }
@@ -1416,33 +1383,8 @@ export class Tools {
   private toastSoft(msg: string) { const now = performance.now(); if (now - this.softT > 1800) { this.softT = now; this.toast(msg); } }
   /** Can this prop go here? The ghost turns coral when not, and placing is refused with the same reason. */
   propCheck(type: PropType, x: number, z: number): { ok: boolean; why?: string } {
-    const w = this.world, info = PROP_INFO[type];
-    if (x < 0.3 || z < 0.3 || x > N - 0.3 || z > N - 0.3) return { ok: false, why: "Too close to the edge" };
-    const water = w.height(x, z) < WATER_Y - 0.25;
-    if (info.water) {
-      if (!water) return { ok: false, why: "Boats need water" };
-      if (w.houseAt(x, z, info.r * 0.5)) return { ok: false, why: "A house is in the way" };
-      if (this.nearWalk(x, z, info.r * 0.55)) return { ok: false, why: "A dock is in the way" };
-      for (const p of w.props.values()) if (PROP_INFO[p.type]?.water && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return { ok: false, why: "Another boat is moored there" };
-      return { ok: true };
-    }
-    if (info.big) {
-      if (w.houseAt(x, z, info.r * 0.6)) return { ok: false, why: "A house is in the way" };
-      if (this.nearWalk(x, z, info.r * 0.5)) return { ok: false, why: "A walkway is in the way" };
-      for (const p of w.props.values()) if (PROP_INFO[p.type]?.big && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return { ok: false, why: "Too close to another landmark" };
-      return { ok: true };
-    }
-    if (isGreenery(type)) {
-      if (water) return { ok: false, why: "Needs land to grow on" };
-      if (w.houseAt(x, z, 0.2) || this.onDeck(x, z) || this.nearWalk(x, z, 0.15)) return { ok: false, why: "Won't grow through a walkway or house" };
-      const e = 0.35, sl = Math.max(Math.abs(w.height(x + e, z) - w.height(x - e, z)), Math.abs(w.height(x, z + e) - w.height(x, z - e))) / (2 * e);
-      if (sl > 1.4) return { ok: false, why: "Too steep to take root" };
-      if (type === "palm" && palmPierces(w, { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed })) return { ok: false, why: "It would lean through the walkway — turn it (R)" };
-      return { ok: true };
-    }
-    if (surfaceAt(w, x, z) < WATER_Y - 0.25) return { ok: false, why: "That would sink — put it on land or a deck" };
-    if (w.houseAt(x, z, 0.05)) return { ok: false, why: "A house is in the way" };
-    return { ok: true };
+    const why = propProblem(this.world, { type, x, z, rot: this.propRot, seed: this.propSeed });
+    return why ? { ok: false, why } : { ok: true };
   }
 
   /** WASD / arrow keys pan the camera target; called every frame. */

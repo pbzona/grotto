@@ -1,4 +1,4 @@
-import { newVolume, snap, FLOOR_H, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
+import { newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
 import { houseLayout, nearWalls, nodeWall, sideLine, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 
 /** Player-facing edits create new records. The world is changed only after a valid candidate exists. */
@@ -22,7 +22,7 @@ export function editHouse(world: World, house: House, vi: number, edit: HouseEdi
     case "pitch": if (!Number.isFinite(edit.value) || edit.value < 0.5 || edit.value > 1.6) return null; v.pitch = edit.value; break;
     case "curve": if (!Number.isFinite(edit.value) || edit.value < -1 || edit.value > 1) return null; v.curve = edit.value; break;
     case "overhang": if (!Number.isFinite(edit.value) || edit.value < 0.05 || edit.value > 0.45) return null; v.overhang = edit.value; break;
-    case "floors": if (!Number.isInteger(edit.value)) return null; v.floors = Math.max(1, Math.min(4, v.floors + edit.value)); break;
+    case "floors": if (!Number.isInteger(edit.value)) return null; v.floors = Math.max(1, Math.min(MAX_FLOORS, v.floors + edit.value)); break;
     case "palette": if (!Number.isInteger(edit.value) || edit.value < 0 || edit.value > 7) return null; next.palette = edit.value; break;
     case "style": if (!["plaster", "plank", "stone"].includes(edit.value)) return null; next.style = edit.value; break;
     case "foundation": if (!["auto", "stilts", "keyed", "rock"].includes(edit.value)) return null; next.foundation = edit.value; break;
@@ -55,7 +55,8 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
         : { z0: snap(c - len / 2), z1: snap(c - len / 2) + len, x0: nx > 0 ? main.x1 : main.x0 - dep, x1: nx > 0 ? main.x1 + dep : main.x0 };
       if (!world.footprintFree(r.x0, r.z0, r.x1, r.z1)) continue;
       if (h.volumes.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) continue;
-      const v = newVolume(r.x0, r.z0, r.x1, r.z1, kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : main.floors + 1, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
+      const floors = kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : Math.min(MAX_FLOORS, main.floors + 1);
+      const v = newVolume(r.x0, r.z0, r.x1, r.z1, floors, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
       if (siteDrop(world, { ...h, volumes: [...h.volumes, v] }) > Math.max(MAX_SITE_DROP, siteDrop(world, h)) + 1e-6) continue;
       if (kind === "shed") v.ridgeX = !alongX;
       if (kind === "tower" || kind === "lookout") v.kind = kind;
@@ -63,6 +64,32 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
     }
   }
   return null;
+}
+
+/** Lift or lower one stretch of a volume by whole storeys, splitting it into up to three parts.
+ * Volumes stay within 1..MAX_FLOORS; `df` is the clamped delta actually applied. */
+export function liftVolumes(orig: House, vi: number, alongX: boolean, a: number, b: number, steps: number): { volumes: Volume[]; vi: number; df: number } | null {
+  const ov = orig.volumes[vi];
+  if (!ov || !Number.isFinite(steps)) return null;
+  const df = Math.max(1 - ov.floors, Math.min(MAX_FLOORS - ov.floors, Math.round(steps)));
+  if (df === 0) return { volumes: orig.volumes.map(v => ({ ...v })), vi, df };
+  const lo = alongX ? ov.x0 : ov.z0, hi = alongX ? ov.x1 : ov.z1;
+  const piece = (p0: number, p1: number) => alongX ? { ...ov, x0: p0, x1: p1, openings: undefined } : { ...ov, z0: p0, z1: p1, openings: undefined };
+  const parts: Volume[] = [];
+  if (a - lo > 1e-3) parts.push(piece(lo, a));
+  const mid = piece(a, b);
+  mid.floors = ov.floors + df;
+  parts.push(mid);
+  if (hi - b > 1e-3) parts.push(piece(b, hi));
+  for (const p of parts) {
+    if (p === mid) { if (df < 0) p.roof = "flat"; continue; }
+    if (df > 0) p.roof = "flat"; // the lower parts become terraces to step out onto
+    p.ridgeX = ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0);
+  }
+  mid.ridgeX = df > 0 ? !(ov.ridgeX ?? (ov.x1 - ov.x0 >= ov.z1 - ov.z0)) : mid.ridgeX;
+  const volumes = orig.volumes.map(v => ({ ...v }));
+  volumes.splice(vi, 1, ...parts);
+  return { volumes, vi: vi + parts.indexOf(mid), df };
 }
 
 export interface DoorEnd { id: string; vi: number; side: number; t: number; d: number; floor: number }
