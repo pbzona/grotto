@@ -222,11 +222,15 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
   const rows = cabin === "tall" ? [0.45, 1.55] : [0.42];
   for (const wy of rows) for (let k = 0; k < 3; k++) {
     const z = cz0 + (k + 0.5) * (cz1 - cz0) / 3;
-    mb.paint([0.2, 0.3, 0.33], M.glass);
-    mb.box([-cw - 0.03, base + wy, z - 0.22], [-cw + 0.02, base + wy + 0.42, z + 0.22]); mb.box([cw - 0.02, base + wy, z - 0.22], [cw + 0.03, base + wy + 0.42, z + 0.22]);
-    mb.paint(trimC, M.plank);
-    mb.box([-cw - 0.06, base + wy - 0.05, z - 0.27], [-cw - 0.02, base + wy, z + 0.27]); mb.box([cw + 0.02, base + wy - 0.05, z - 0.27], [cw + 0.06, base + wy, z + 0.27]);
-    Lv([-cw - 0.3, base + wy + 0.2, z], 1.4, 0.22);
+    for (const side of [-1, 1]) {
+      if (side < 0 && wy < 1 && Math.abs(z - dz) < 0.6) continue;
+      const x = side * cw;
+      mb.paint([0.2, 0.3, 0.33], M.glass);
+      mb.box([x - 0.03, base + wy, z - 0.22], [x + 0.03, base + wy + 0.42, z + 0.22]);
+      mb.paint(trimC, M.plank);
+      mb.box([x + side * 0.04 - 0.02, base + wy - 0.05, z - 0.27], [x + side * 0.04 + 0.02, base + wy, z + 0.27]);
+      if (side < 0) Lv([-cw - 0.3, base + wy + 0.2, z], 1.4, 0.22);
+    }
   }
   // roof
   const ov = 0.28;
@@ -332,7 +336,7 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     }
   }
   // sign on a post
-  const sgx = footLx + 0.55, sgz = dz + 0.62, gs = G(sgx, sgz);
+  const sgx = footLx + 0.75, sgz = dz + 0.86, gs = G(sgx, sgz);
   mb.paint(hexRGB("#6b4a33"), M.plank); mb.cyl(sgx, sgz, gs - 0.2, gs + 1.6, 0.04, 0.04, 6);
   mb.paint(hexRGB(["#e6a676", "#86b3a4", "#d9a84e"][Math.floor(r() * 3)]), M.plank); mb.box([sgx - 0.05, gs + 1.1, sgz - 0.4], [sgx + 0.03, gs + 1.5, sgz + 0.4]);
   Lp([footLx, gFoot + 1, dz], 3, 0.9, true);

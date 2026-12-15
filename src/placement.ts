@@ -14,6 +14,11 @@ export function landmarkClash(w: World, p: Prop): string | null {
     const stair = at(footLx + 0.84, dz);
     pts.push([stair.x, stair.z]);
     if (w.houseAt(landing.x, landing.z, 0.5) || Math.min(landing.x, landing.z, N - landing.x, N - landing.z) < 0.55) return "The boarding deck needs room";
+    for (const o of w.props.values()) {
+      if (o.id === p.id || isGreenery(o.type)) continue;
+      const clearance = o.type === "sloop" ? 1.9 : 0.95;
+      if (Math.hypot(o.x - landing.x, o.z - landing.z) < clearance || (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - landing.x, z - landing.z) < 0.75))) return "The boarding deck is blocked";
+    }
     for (const n of w.nodes.values()) {
       const d = Math.hypot(n.x - landing.x, n.z - landing.z);
       if (d < 0.06 && Math.abs(n.y - landing.y) < 0.1 && n.pad <= 1) continue;

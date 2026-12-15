@@ -41,6 +41,8 @@ for (const [style, end, flip, annex] of [['deck', 26, false, 'none'], ['path', 2
     const invalid = structuredClone(saved); invalid.edges.at(-1)!.tavern = 'missing';
     assert.throws(() => w.load(invalid)); assert.deepEqual(w.save(), saved);
     history.begin(); ops.removeProp(p.id); history.cancel(); assert.deepEqual(w.save(), saved);
+    assert.equal(ops.reviseProp(p.id, { x: -50, z: -50 }).ok, false);
+    assert.deepEqual(w.save(), saved);
     assert.ok(ops.reviseProp(p.id, { x: 34, z: 34 }).ok);
     assert.ok([...w.edges.values()].every(e => !e.tavern));
     w.load(saved); ops.removeProp(p.id);

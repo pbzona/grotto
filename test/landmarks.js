@@ -29,5 +29,23 @@
   ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
   // houses can't be dropped into a landmark
   ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
+  const initial = w.save();
+  // A flat sandbank with a parallel railed walk gives a repeatable branch.
+  w.clear(); w.heights.fill(6);
+  a.ops.addEdge(a.ops.addNode(14, 14, 1), a.ops.addNode(14, 26, 1), 'deck', 1.1, true);
+  a.markAll(); a.update(0);
+  t.setTool('house'); t.buildingChoice = 'hull'; t.propSeed = .34;
+  t.ghostOpts = { size: 0, annex: 'shack' }; t.landFlip = true;
+  t.hover = { x: 20, z: 20 }; t.updateGhost();
+  const plan = t.fitAt('hull', 20, 20), count = t.ghost.geometry.attributes.position.count;
+  ok('boarding ghost plans the far-side branch without splitting', plan.boarding && w.edges.size === 1 && t.ghost.visible);
+  t.setBypassSnap(true); t.updateGhost();
+  ok('modifier leaves the walk alone and drops approach geometry', !t.fitAt('hull',20,20).boarding && t.ghost.geometry.attributes.position.count < count);
+  t.setBypassSnap(false); t.placeProp(); a.update(0);
+  const tavern = [...w.props.values()].find(p => p.type === 'hull');
+  ok('single tavern edit matches the boarding preview', tavern.rot === plan.rot && w.edges.size === plan.boarding.graph.edges.size && [...w.edges.values()].some(e => e.tavern === tavern.id));
+  a.undo(); ok('undo restores unsplit walk', w.edges.size === 1 && !w.props.has(tavern.id));
+  a.redo(); ok('redo restores the whole approach', w.edges.size === 4 && w.props.has(tavern.id));
+  t.setTool('select'); w.load(initial); a.markAll(); a.update(0);
   return R.join('\n');
 })()
