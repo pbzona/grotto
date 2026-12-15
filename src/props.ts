@@ -82,7 +82,7 @@ export function climbWall(world: World, p: Prop) {
     for (const v of h.volumes) {
       if ((v.kind ?? "room") !== "room") continue;
       for (let s = 0; s < 4; s++) {
-        const { a, b, n } = sideLine(v, s);
+        const { a, b, n } = sideLine(v, s, h);
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1) continue;
         const ux = (b[0] - a[0]) / len, uz = (b[1] - a[1]) / len;
         const d = (p.x - a[0]) * n[0] + (p.z - a[1]) * n[1];

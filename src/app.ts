@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { World, carveCove, COVES, type CoveKind } from "./world.ts";
+import { nearWalls, World, carveCove, COVES, type CoveKind } from "./world.ts";
 import { Terrain } from "./terrain.ts";
 import type { Materials } from "./materials.ts";
 import { LightMap } from "./lighting.ts";
@@ -188,7 +188,7 @@ export class App {
     const seen = new Set<string>();
     for (const h of w.houses.values()) {
       seen.add(h.id);
-      const near = liveNodes.filter(n => h.volumes.some(v => n.x > v.x0 - 1.2 && n.x < v.x1 + 1.2 && n.z > v.z0 - 1.2 && n.z < v.z1 + 1.2));
+      const near = liveNodes.filter(n => nearWalls(h, n.x, n.z, 1.2));
       const key = JSON.stringify(h) + "|" + this.terrainVersion + "|" + JSON.stringify(near);
       let c = this.houseCache.get(h.id);
       if (!c || c.key !== key) {
@@ -202,7 +202,7 @@ export class App {
     for (const id of [...this.houseCache.keys()]) if (!seen.has(id)) this.houseCache.delete(id);
     // walkways + props
     const walkSig = JSON.stringify([...w.nodes.values()]) + JSON.stringify([...w.edges.values()]);
-    const restKey = walkSig + JSON.stringify([...w.props.values()]) + "|" + this.terrainVersion + "|" + JSON.stringify([...w.houses.values()].map(h => h.volumes.map(v => [v.x0, v.z0, v.x1, v.z1])));
+    const restKey = walkSig + JSON.stringify([...w.props.values()]) + "|" + this.terrainVersion + "|" + JSON.stringify([...w.houses.values()]);
     if (!this.restCache || this.restCache.key !== restKey) {
       const rb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
       buildWalks(w, rb.mb, rb);
@@ -211,7 +211,7 @@ export class App {
     }
     parts.push(this.restCache.part); merge(this.restCache.b);
     // natural scatter keeps clear of everything; it catches up once a drag ends
-    const scKey = restKey + JSON.stringify([...w.houses.values()].map(h => h.volumes.map(v => [v.x0, v.z0, v.x1, v.z1]))) + w.paint.length + hashBytes(w.paint);
+    const scKey = restKey + w.paint.length + hashBytes(w.paint);
     if (!this.scatterCache || (this.scatterCache.key !== scKey && !this.interacting)) {
       const sm = new MeshBuilder(); buildScatter(w, sm);
       this.scatterCache = { key: scKey, part: sm.freeze() };

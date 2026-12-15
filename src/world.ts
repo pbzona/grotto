@@ -35,6 +35,8 @@ export interface Volume {
 }
 export type Foundation = "auto" | "stilts" | "keyed" | "rock";
 export interface House {
+  /** Volumes share one local grid. The pivot stays fixed through wings and resizes. */
+  frame?: { x: number; z: number; rot: number };
   id: string; seed: number; palette: number; style: WallStyle; volumes: Volume[];
   foundation: Foundation;
   /** Floor elevation fixed by snapping beside a cliff path. The underlying bench is derived. */
@@ -260,10 +262,41 @@ function roofBoxesOverlap(a: { x: number; z: number; rot: number }, ax: number, 
   }
   return true;
 }
-export function shopHouseOverlap(p: Prop, v: Pick<Volume, "x0" | "z0" | "x1" | "z1">, roofReach: number) {
+type Framed = Pick<House, "frame">;
+export function houseVector(h: Framed, x: number, z: number) {
+  const rot = h.frame?.rot ?? 0, c = Math.cos(rot), s = Math.sin(rot);
+  return { x: x * c - z * s, z: x * s + z * c };
+}
+export function housePoint(h: Framed, x: number, z: number) {
+  const f = h.frame;
+  if (!f) return { x, z };
+  const v = houseVector(h, x - f.x, z - f.z);
+  return { x: f.x + v.x, z: f.z + v.z };
+}
+export function houseLocal(h: Framed, x: number, z: number) {
+  const f = h.frame;
+  if (!f) return { x, z };
+  const c = Math.cos(f.rot), s = Math.sin(f.rot);
+  return { x: f.x + (x - f.x) * c + (z - f.z) * s, z: f.z + (z - f.z) * c - (x - f.x) * s };
+}
+type Rect = Pick<Volume, "x0" | "z0" | "x1" | "z1">;
+function houseBox(h: Framed, v: Rect) {
+  return { ...housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2), rot: h.frame?.rot ?? 0 };
+}
+function bounds(h: Framed, v: Rect, pad = 0) {
+  const { x, z, rot } = houseBox(h, v), c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
+  const w = (v.x1 - v.x0) / 2 + pad, d = (v.z1 - v.z0) / 2 + pad;
+  const dx = w * c + d * s, dz = w * s + d * c;
+  return { x0: x - dx, x1: x + dx, z0: z - dz, z1: z + dz };
+}
+export function validFrame(h: Framed) {
+  const f = h.frame;
+  return f === undefined || !!f && [f.x, f.z, f.rot].every(Number.isFinite) && Math.abs(f.rot) <= Math.PI * 2 && f.x >= 0 && f.z >= 0 && f.x <= N && f.z <= N;
+}
+export function shopHouseOverlap(p: Prop, v: Rect, roofReach: number, h: Framed = {}) {
   const roof = shopRoofHalf(p), gap = 0.12;
   return roofBoxesOverlap(p, roof.x + gap, roof.z + gap,
-    { x: (v.x0 + v.x1) / 2, z: (v.z0 + v.z1) / 2, rot: 0 }, (v.x1 - v.x0) / 2 + roofReach, (v.z1 - v.z0) / 2 + roofReach);
+    houseBox(h, v), (v.x1 - v.x0) / 2 + roofReach, (v.z1 - v.z0) / 2 + roofReach);
 }
 export function shopShopOverlap(a: Prop, b: Prop) {
   const A = shopRoofHalf(a), B = shopRoofHalf(b), gap = 0.12;
@@ -348,7 +381,7 @@ export const PATH_SHOULDER = 0.27, PATH_FEATHER = 0.4, PATH_CUT_DEPTH = 0.14;
 export const BENCH_MARGIN = 0.22, BENCH_REACH = 0.68;
 const TILE = 2, TILES = Math.ceil(N / TILE);
 const pathTile = (x: number) => Math.max(0, Math.min(TILES - 1, Math.floor(x / TILE)));
-interface BenchCut { x0: number; z0: number; x1: number; z1: number; y: number }
+interface BenchCut extends Framed { x0: number; z0: number; x1: number; z1: number; y: number }
 interface PathCut {
   x: number; z: number; y: number; dx: number; dz: number; dy: number;
   invLengthSq: number; radius: number; start: number; end: number;
@@ -356,8 +389,10 @@ interface PathCut {
 
 export const DOOR_REACH = 0.65;
 /** Whether (x,z) is within door reach of any of the house's walls (a cheap footprint test, no storey check). */
-export const nearWalls = (h: House, x: number, z: number, reach = DOOR_REACH) =>
-  h.volumes.some(v => x >= v.x0 - reach && x <= v.x1 + reach && z >= v.z0 - reach && z <= v.z1 + reach);
+export const nearWalls = (h: House, x: number, z: number, reach = DOOR_REACH) => {
+  if (h.frame) ({ x, z } = houseLocal(h, x, z));
+  return h.volumes.some(v => x >= v.x0 - reach && x <= v.x1 + reach && z >= v.z0 - reach && z <= v.z1 + reach);
+};
 /** Keep the full run across a material seam. Reserve level space at doors and turns. */
 export function throughPath(w: World, n: WalkNode, edges = w.edgesOf(n.id)) {
   if (n.pad || edges.length !== 2 || edges.some(e => e.style === "rope")) return false;
@@ -419,7 +454,7 @@ export class World {
     for (const h of this.houses.values()) {
       if (h.benchY === undefined) continue;
       // Snapshot only footprints and elevation: changing a roof or shutter needs no terrain rebuild.
-      for (const { x0, z0, x1, z1 } of h.volumes) cuts.push({ x0, z0, x1, z1, y: h.benchY - PLINTH });
+      for (const { x0, z0, x1, z1 } of h.volumes) cuts.push({ x0, z0, x1, z1, frame: h.frame, y: h.benchY - PLINTH });
     }
     if (!paths.length && !cuts.length && !this.pathKey) return;
     // Gather incident widths and edges once. The render-time pathTrim uses the same inset rule.
@@ -458,8 +493,9 @@ export class World {
 
   private indexCut(cut: PathCut | BenchCut) {
     if ("x0" in cut) {
-      const i0 = pathTile(cut.x0 - BENCH_REACH), i1 = pathTile(cut.x1 + BENCH_REACH);
-      const j0 = pathTile(cut.z0 - BENCH_REACH), j1 = pathTile(cut.z1 + BENCH_REACH);
+      const b = bounds(cut, cut, BENCH_REACH);
+      const i0 = pathTile(b.x0), i1 = pathTile(b.x1);
+      const j0 = pathTile(b.z0), j1 = pathTile(b.z1);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) (this.pathTiles[j * TILES + i] ??= []).push(cut);
       return;
     }
@@ -515,7 +551,8 @@ export class World {
     for (const c of cuts) {
       if ("x0" in c) {
         if (c.y >= y) continue;
-        const d = Math.max(c.x0 - x, x - c.x1, c.z0 - z, z - c.z1);
+        const q = houseLocal(c, x, z);
+        const d = Math.max(c.x0 - q.x, q.x - c.x1, c.z0 - q.z, q.z - c.z1);
         if (d <= BENCH_MARGIN) y = c.y;
         else if (d < BENCH_REACH) y = Math.min(y, c.y + sstep(BENCH_MARGIN, BENCH_REACH, d) * (surface - c.y));
         continue;
@@ -559,19 +596,27 @@ export class World {
   pruneNodes() { for (const n of [...this.nodes.values()]) if (!this.edgesOf(n.id).length && n.pad <= 0) this.nodes.delete(n.id); }
 
   houseAt(px: number, pz: number, margin = 0): House | undefined {
-    for (const h of this.houses.values()) for (const v of h.volumes)
-      if (px > v.x0 - margin && px < v.x1 + margin && pz > v.z0 - margin && pz < v.z1 + margin) return h;
+    for (const h of this.houses.values()) {
+      const { x, z } = houseLocal(h, px, pz);
+      if (h.volumes.some(v => x > v.x0 - margin && x < v.x1 + margin && z > v.z0 - margin && z < v.z1 + margin)) return h;
+    }
     return undefined;
   }
-  footprintFree(x0: number, z0: number, x1: number, z1: number, except?: House, minSize = 1, roofReach = 0.55) {
-    if (x0 < 0.5 || z0 < 0.5 || x1 > N - 0.5 || z1 > N - 0.5 || x1 - x0 < minSize || z1 - z0 < minSize) return false;
+  footprintFree(x0: number, z0: number, x1: number, z1: number, except?: House, minSize = 1, roofReach = 0.55, candidate: Framed = except ?? {}) {
+    const rect = { x0, z0, x1, z1 }, b = bounds(candidate, rect);
+    if (!validFrame(candidate) || x0 < 0 || z0 < 0 || x1 > N || z1 > N || b.x0 < 0.5 || b.z0 < 0.5 || b.x1 > N - 0.5 || b.z1 > N - 0.5 || x1 - x0 < minSize || z1 - z0 < minSize) return false;
+    const box = houseBox(candidate, rect);
     for (const h of this.houses.values()) {
       if (h === except) continue;
-      for (const v of h.volumes) if (x0 < v.x1 - 0.01 && x1 > v.x0 + 0.01 && z0 < v.z1 - 0.01 && z1 > v.z0 + 0.01) return false;
+      for (const v of h.volumes) if (roofBoxesOverlap(box, (x1 - x0) / 2 - 0.01, (z1 - z0) / 2 - 0.01,
+        houseBox(h, v), (v.x1 - v.x0) / 2, (v.z1 - v.z0) / 2)) return false;
     }
     for (const p of this.props.values()) if (isLandmark(p.type)) {
-      if (isShop(p.type) && shopHouseOverlap(p, { x0, z0, x1, z1 }, roofReach)) return false;
-      for (const [x, z] of landmarkSamples(p)) if (x > x0 - 0.25 && x < x1 + 0.25 && z > z0 - 0.25 && z < z1 + 0.25) return false;
+      if (isShop(p.type) && shopHouseOverlap(p, rect, roofReach, candidate)) return false;
+      for (const [px, pz] of landmarkSamples(p)) {
+        const { x, z } = houseLocal(candidate, px, pz);
+        if (x > x0 - 0.25 && x < x1 + 0.25 && z > z0 - 0.25 && z < z1 + 0.25) return false;
+      }
     }
     return true;
   }
@@ -629,6 +674,7 @@ function decodeWorldData(s: RecordData) {
   const heights = unb64(s.heights), paint = unb64(s.paint);
   requireSave(heights.length === N * N && paint.length === N * N * 4 && heights.every(l => l <= MAX_LEVEL));
   const houses = entries<House>(s.houses, h => {
+    requireSave(validFrame(h as Framed));
     num(h.seed); integer(h.palette, 0, 7); choice(h.style, ["plaster", "plank", "stone"]); choice(h.foundation, ["auto", "stilts", "keyed", "rock"]);
     if (h.benchY !== undefined) num(h.benchY, WATER_Y + 0.05, 12);
     bool(h.shutters); bool(h.boxes); bool(h.awning);

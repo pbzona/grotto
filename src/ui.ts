@@ -6,7 +6,7 @@ import { PALETTES } from "./houses.ts";
 import { PROP_INFO, isGreenery } from "./props.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "./shops.ts";
 import { formatHour } from "./lighting.ts";
-import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
+import { type WalkStyle, type PropType, type Prop, type CoveKind, COVES, isShop, propOpt, HULL_OPTS, GROTTO_OPTS } from "./world.ts";
 import { CROWDS, CROWD_KEY } from "./villagers.ts";
 
 // Hand-inked chart glyphs: slightly uneven strokes, drawn to sit on paper.
@@ -353,7 +353,7 @@ export class UI {
       <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd> or <kbd>Home</kbd></td></tr>
       <tr><td>Tools</td><td><kbd>1</kbd> or <kbd>V</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> or <kbd>X</kbd> remove</td></tr>
       <tr><td>Houses</td><td>Drag out a footprint (or click). A marker shows where a nearby walkway meets a door. Hold <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> to place houses and walkways without snapping. Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
-      <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors. Net yards sit on banks or shallows, baths back into cliffs, and storehouses need a waterside hatch.</td></tr>
+      <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns homes and shops by 15°. Shift reverses the turn. Auto follows the shore or dock. Connect its entrance for visitors. Net yards sit on banks or shallows, baths back into cliffs, and storehouses need a waterside hatch.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
       <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> lower/raise the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
       <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
@@ -434,7 +434,7 @@ export class UI {
       case "x": case "X": t.setTool("erase"); break;
       case "Escape": if (this.help.classList.contains("on")) this.toggleHelp(); else t.escape(); break;
       case "Delete": case "Backspace": e.preventDefault(); t.deleteSelection(); break;
-      case "r": case "R": t.rotate(); break;
+      case "r": case "R": t.rotate(e.shiftKey ? -1 : 1); break;
       case "[": case "]": {
         const dir = k === "]" ? 1 : -1;
         if (t.tool === "walk") t.nudgeLift(dir);
@@ -683,6 +683,7 @@ export class UI {
           }
         }
         heading("Structure");
+        stepper(row("Bearing"), `${Math.round((h.frame?.rot ?? 0) * 180 / Math.PI)}°`, () => t.rotate(-1), () => t.rotate());
         stepper(row(part ? `Part ${s.vi + 1} floors` : "Floors"), String(v.floors), () => t.houseEdit("floors", -1), () => t.houseEdit("floors", 1));
         const fr = row(part ? "House base" : "Base"); fr.classList.add("samples", "foundation");
         if (h.benchY !== undefined) {
@@ -746,8 +747,14 @@ export class UI {
     }
     switch (t.tool) {
       case "house": {
-        const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.shopHeading = null; t.ghostOpts = {}; this.refresh(); t.updateGhost(); };
+        const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.houseHeading = t.shopHeading = null; t.ghostOpts = {}; this.refresh(); t.updateGhost(); };
         this.buildCatalog("Buildings", BUILDINGS, t.buildingChoice, choose);
+        if (!t.placingSpecial || isShop(t.placingType)) {
+          const angle = t.placingSpecial ? t.shopHeading : t.houseHeading;
+          const host = row("Bearing");
+          stepper(host, angle === null ? "Auto" : `${Math.round(angle * 180 / Math.PI) % 360}°`, () => t.rotate(-1), () => t.rotate());
+          if (angle !== null) chip(host, "Auto", false, () => { t.houseHeading = t.shopHeading = null; t.updateGhost(); this.refresh(); }, "Follow the shore or dock");
+        }
         if (t.placingSpecial) {
           const gp = { type: t.placingType, seed: t.propSeed, opts: t.ghostOpts } as Prop;
           variantRows(gp, (key, value) => { t.ghostOpts = { ...t.ghostOpts, [key]: value }; this.refresh(); t.updateGhost(); });

@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, isShop, SHOP_DIMS, type World, type GrottoDims } from "./world.ts";
+import { housePoint, N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, isShop, SHOP_DIMS, type World, type GrottoDims } from "./world.ts";
 import { PALETTES } from "./house-model.ts";
 
 export const RES = 4;              // mesh subdivisions per cell
@@ -238,7 +238,10 @@ export class Terrain {
     for (const h of w.houses.values()) {
       const palette = PALETTES[h.palette % PALETTES.length];
       const tint = new THREE.Color(palette.wall).lerp(new THREE.Color(palette.roof), 0.32);
-      for (const v of h.volumes) stamp((v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2, 0, v.x1 - v.x0, v.z1 - v.z0, tint, 255);
+      for (const v of h.volumes) {
+        const q = housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2);
+        stamp(q.x, q.z, h.frame?.rot ?? 0, v.x1 - v.x0, v.z1 - v.z0, tint, 255);
+      }
     }
     map.needsUpdate = true;
   }

@@ -125,8 +125,8 @@
   t.setTool('house'); t.preset = 'cottage';
   const V = g.camera.position.constructor;
   const r0 = t.rectFrom(new V(24, 0, 20), new V(24, 0, 20), false); t.rotate();
-  const r1 = t.rectFrom(new V(24, 0, 20), new V(24, 0, 20), false); t.rotate();
-  ok('R turns the house being placed', (r0.x1 - r0.x0) === (r1.z1 - r1.z0) && (r0.z1 - r0.z0) === (r1.x1 - r1.x0), JSON.stringify([r0, r1]));
+  ok('R turns the home by 15 degrees', Math.abs(t.previewHouse(r0).frame.rot - Math.PI / 12) < 1e-6);
+  t.rotate(-1); t.houseHeading = null;
   let cliff = null;
   for (let x = 3; x < 45 && !cliff; x += 0.5) for (let z = 3; z < 45 && !cliff; z += 0.5) {
     const r = t.rectFrom(new V(x, 0, z), new V(x, 0, z), false);

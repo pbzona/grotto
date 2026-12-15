@@ -1,4 +1,4 @@
-import { N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
+import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
 
 export const WALK_W = 1.1;
 export const defaultDeckY = (world: World, x: number, z: number) => {
@@ -54,10 +54,12 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
     }
     const radius = i === 0 ? endReach(a) : i === count ? endReach(b) : reach;
     for (const h of world.houses.values()) for (const v of h.volumes) {
-      const px = Math.max(v.x0, Math.min(v.x1, x)), pz = Math.max(v.z0, Math.min(v.z1, z));
-      if (Math.hypot(x - px, z - pz) >= radius) continue;
-      const inside = x > v.x0 + 0.15 && x < v.x1 - 0.15 && z > v.z0 + 0.15 && z < v.z1 - 0.15;
-      const foundation = h.benchY !== undefined ? y < h.benchY - 0.025 : undermines(px, pz, y);
+      const q = houseLocal(h, x, z);
+      const px = Math.max(v.x0, Math.min(v.x1, q.x)), pz = Math.max(v.z0, Math.min(v.z1, q.z));
+      if (Math.hypot(q.x - px, q.z - pz) >= radius) continue;
+      const inside = q.x > v.x0 + 0.15 && q.x < v.x1 - 0.15 && q.z > v.z0 + 0.15 && q.z < v.z1 - 0.15;
+      const foot = housePoint(h, px, pz);
+      const foundation = h.benchY !== undefined ? y < h.benchY - 0.025 : undermines(foot.x, foot.z, y);
       if (inside || foundation) return "That path would cut into a house";
     }
   }
