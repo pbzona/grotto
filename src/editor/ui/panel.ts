@@ -230,7 +230,7 @@ export function renderPanel(host: PanelHost) {
       const n = app.world.nodes.get(s.id); if (!n) return;
       title(app.world.edgesOf(n.id).some(e => e.style === "path") ? "Path point" : "Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
       stepper(row("Height"), n.y.toFixed(2), () => host.nodeEdit(s.id, "y", -0.25), () => host.nodeEdit(s.id, "y", 0.25));
-      seg(row("Landing"), [["0", "None"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
+      seg(row("Landing"), [["0", "Auto"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
       actions([["Remove", () => t.deleteSelection(), "warn"]]);
     } else if (s.kind === "edge") {
       const e = app.world.edges.get(s.id); if (!e) return;
@@ -295,8 +295,6 @@ export function renderPanel(host: PanelHost) {
       title("Walkways");
       walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); host.refresh(); });
       if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); host.refresh(); });
-      stepper(row("Height"), `${t.walkLift >= 0 ? "+" : ""}${t.walkLift.toFixed(2)}`, () => t.nudgeLift(-1), () => t.nudgeLift(1));
-      chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; t.updateGhost(); host.refresh(); });
       if (t.chain) actions([["Finish", () => t.endChain()]]);
       break;
     case "terrain":

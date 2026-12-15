@@ -2,7 +2,7 @@ import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { isGreenery, houseRoofReach } from "./shop-rules.ts";
-import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
+import { deckRunY, defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
 import { houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
 import type { Fit } from "./placement.ts";
@@ -193,8 +193,14 @@ export class WorldOps {
     if (length < 0.6 || length > 14) return { ok: false, why: "Add a post nearer the end" };
     const e = this.world.edgesOf(fromId).find(e => !endId || e.a === endId || e.b === endId);
     const path = e?.style === "path";
-    const want = path ? defaultPathY(this.world, x, z, from) : defaultDeckY(this.world, x, z), most = MAX_STAIR * length;
-    const y = dockY ?? (path ? want : Math.abs(want - from.y) < 0.6 ? from.y : from.y + Math.max(-most, Math.min(most, want - from.y)));
+    let y = dockY;
+    if (y === undefined) {
+      if (path) y = defaultPathY(this.world, x, z, from);
+      else if (e?.style === "rope") {
+        const rise = defaultDeckY(this.world, x, z) - from.y, most = MAX_STAIR * length;
+        y = Math.abs(rise) < 0.6 ? from.y : from.y + Math.max(-most, Math.min(most, rise));
+      } else y = deckRunY(this.world, x, z, from, endId);
+    }
     if (y < -3 || y > 20) return { ok: false, why: "Invalid walkway height" };
     if (endId && path) return this.moveNode(endId, x, z, y);
     const clear = clearLandmarks(this.world);

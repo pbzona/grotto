@@ -496,13 +496,11 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     const g = world.height(n.x, n.z);
     const ux = Math.cos(ang), uz = Math.sin(ang);
     const sx = -uz, sz = ux;
-    if (doorOf(world, n)) {
-      const pts = platformOutline(world, n);
-      if (pts) fittedBoards(world, mb, n, pts, ux, uz, top, out);
-      return;
-    }
-    // end posts
-    for (const side of [-1, 1]) post(world, mb, n.x + sx * side * (w / 2 - 0.02) + ux * 0.1, n.z + sz * side * (w / 2 - 0.02) + uz * 0.1, n.y - 0.06, out);
+    const pts = platformOutline(world, n);
+    if (pts) fittedBoards(world, mb, n, pts, ux, uz, top, out);
+    if (doorOf(world, n)) return;
+    // A fitted landing already has piles at its corners.
+    if (!pts) for (const side of [-1, 1]) post(world, mb, n.x + sx * side * (w / 2 - 0.02) + ux * 0.1, n.z + sz * side * (w / 2 - 0.02) + uz * 0.1, n.y - 0.06, out);
     if (g < WATER_Y - 0.2) {
       // pier end: bollards, a ladder down to the water, often a lantern
       for (const side of [-1, 1]) {

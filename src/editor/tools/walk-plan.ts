@@ -4,7 +4,7 @@ import { shopDoorAt } from "../../model/shop-rules.ts";
 import { tavernAt } from "../../model/hull-access.ts";
 import { nearestWallDock } from "../../model/house-snap.ts";
 import { landingRadius } from "../../model/walk-profile.ts";
-import { defaultDeckY, defaultPathY } from "../../model/walkway-rules.ts";
+import { deckRunY, defaultDeckY, defaultPathY } from "../../model/walkway-rules.ts";
 import type { WalkPlan } from "./types.ts";
 
 /** The tie point of the grotto quay p is on or just beside, if any. */
@@ -60,7 +60,6 @@ export interface WalkPlanOpts {
   chain: WalkNode | null;
   chainTemp: WalkNode | null;
   walkStyle: WalkEdge["style"];
-  walkPad: boolean;
   walkLift: number;
 }
 
@@ -85,8 +84,9 @@ export function planWalkPoint(w: World, p: { x: number; z: number }, prev: WalkN
   const lift = opts.walkStyle === "path" && prev && !opts.chain ? 0 : opts.walkLift;
   const dock = opts.bypassSnap ? null : nearestWallDock(w, p, base => (prev?.y ?? base) + lift);
   if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0, snap: "door" };
-  const { x, z } = p, pad = opts.walkPad ? 1.2 : 0;
+  const { x, z } = p, pad = 0;
   if (opts.walkStyle === "path") return { kind: "new", x, z, y: defaultPathY(w, x, z, prev) + lift, pad };
+  if (opts.walkStyle === "deck" && prev && Math.abs(lift) < 1e-3) return { kind: "new", x, z, y: deckRunY(w, x, z, prev), pad };
   let y = defaultDeckY(w, x, z) + opts.walkLift;
   if (prev && Math.abs(opts.walkLift) < 1e-3 && prev.y > y && Math.hypot(prev.x - x, prev.z - z) < 8 && opts.walkStyle === "rope") y = prev.y;
   return { kind: "new", x, z, y: Math.max(y, Math.max(w.height(x, z), WATER_Y) + 0.2), pad };

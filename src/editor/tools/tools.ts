@@ -58,7 +58,6 @@ export class Tools {
   }
   preset = "cottage";
   walkStyle: WalkEdge["style"] = "deck";
-  walkPad = false;
   walkRail = false;
   private get walkWidth() { return this.walkStyle === "rope" ? 0.9 : WALK_W; }
   /** height nudge applied to the next walkway node (for stairs and bridges) */
@@ -924,7 +923,6 @@ export class Tools {
       chain: this.chain,
       chainTemp: this.chainTemp,
       walkStyle: this.walkStyle,
-      walkPad: this.walkPad,
       walkLift: this.walkLift,
     }, splitEdge);
   }

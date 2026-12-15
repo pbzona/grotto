@@ -1,5 +1,6 @@
 import { tavernTie } from "./hull-access.ts";
-import { landingAngle, squareDock, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { shopDoorAt } from "./shop-rules.ts";
+import { WATER_Y, landingAngle, squareDock, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { grottoTieAt } from "./grotto.ts";
 import { doorOf, houseLayout } from "./house-model.ts";
 import { WALK_W, needsSteps, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
@@ -95,6 +96,16 @@ function sillShift(world: World, n: WalkNode, door: NonNullable<ReturnType<typeo
   return bay ? ((bay.a[0] + bay.b[0]) / 2 - n.x) * nz - ((bay.a[1] + bay.b[1]) / 2 - n.z) * nx : 0;
 }
 
+/** A compact boarding platform on a long, level, free pier. Derived rather
+ * than stored as a pad so continuing the pier or adding a door releases it. */
+function pierLanding(world: World, n: WalkNode, e: WalkEdge) {
+  if (e.style !== "deck" || e.tavern || world.height(n.x, n.z) >= WATER_Y - 0.2) return 0;
+  const other = world.nodes.get(e.a === n.id ? e.b : e.a);
+  if (!other || Math.abs(n.y - other.y) > 0.05 || Math.hypot(other.x - n.x, other.z - n.z) < Math.max(4, 3 * e.width)) return 0;
+  if (shopDoorAt(world, n.x, n.z, 0.3)) return 0;
+  return e.width * 0.6;
+}
+
 function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   const q = quayTrim(world, n, e && world.nodes.get(e.a === n.id ? e.b : e.a));
   if (q !== null) return q;
@@ -108,6 +119,7 @@ function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   // A head-on span already ends square to the sill; don't shorten its flight.
   if ((j === "end" || j === "threshold") && e?.style === "deck") {
     const door = doorOf(world, n), o = world.nodes.get(e.a === n.id ? e.b : e.a);
+    if (!door && j === "end") return 2 * pierLanding(world, n, e);
     if (door && o) {
       const [nx, nz] = door.line.n, dx = o.x - n.x, dz = o.z - n.z;
       const along = (dx * nz - dz * nx) / (Math.hypot(dx, dz) || 1);
@@ -271,7 +283,10 @@ export function platformOutline(world: World, n: WalkNode): [number, number][] |
     return Array.from({ length: 8 }, (_, k) => { const a = ang + Math.PI / 8 + k * Math.PI / 4; return [n.x + Math.cos(a) * R, n.z + Math.sin(a) * R] as [number, number]; });
   }
   const door = doorOf(world, n);
-  if (!door) return null;
+  if (!door) {
+    const half = es.length === 1 && pierLanding(world, n, es[0]);
+    return half ? turned(n.x + half * c, n.z + half * s, half, c, s) : null;
+  }
   const { hit, line: { n: [nx, nz] } } = door;
   const shift = sillShift(world, n, door);
   const pts: Point[] = [];

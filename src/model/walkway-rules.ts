@@ -32,6 +32,33 @@ export function ropeSag(L: number, ay: number, by: number) {
 }
 /** The steepest a staircase may climb (about 37°): rickety, but still something you'd walk up. */
 export const MAX_STAIR = 0.75;
+/** Fit a free deck post, ignoring the moving tip when updating an extension. */
+export function deckRunY(world: World, x: number, z: number, from: WalkNode, endId?: string) {
+  const target = defaultDeckY(world, x, z), floor = Math.max(world.height(x, z), WATER_Y) + 0.2;
+  const dx = x - from.x, dz = z - from.z, run = Math.hypot(dx, dz);
+  // Continue the grade of a straight approach only when the destination agrees.
+  // An already elevated level pier can keep going over a drop on stilts.
+  for (const edge of world.edgesOf(from.id)) {
+    if (edge.style !== "deck" || edge.tavern) continue;
+    const id = edge.a === from.id ? edge.b : edge.a;
+    if (id === endId) continue;
+    const back = world.nodes.get(id);
+    if (!back) continue;
+    const ax = from.x - back.x, az = from.z - back.z, length = Math.hypot(ax, az);
+    if (length < 0.1 || ax * dx + az * dz < 0.95 * length * run) continue;
+    const rise = from.y - back.y;
+    if (Math.abs(rise) < 0.06) {
+      if (run < 8 && from.y >= floor && from.y - target <= 1.25) return from.y;
+      continue;
+    }
+    if (rise * (target - from.y) <= 0 || Math.abs(rise) > length * MAX_STAIR) continue;
+    const projected = from.y + rise * run / length;
+    if (projected >= floor && Math.abs(projected - target) < 0.6) return projected;
+  }
+  if (from.y >= floor && Math.abs(target - from.y) < 0.6) return from.y;
+  return Math.max(floor, target, from.y - MAX_STAIR * run);
+}
+
 type PathPoint = Pick<WalkNode, "x" | "y" | "z"> & { pad?: number };
 
 /** Follow the destination unless the path runs along a bank. Sample uncut

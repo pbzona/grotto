@@ -23,7 +23,7 @@
   document.querySelector('#toolbar [aria-label=Walkways]').click();
   ok('Walkways opens the shared tool', tools.tool === 'walk' && ui.panel.querySelector('h2').textContent === 'Walkways');
   press('Cliff path');
-  ok('no grade mode to manage', !ui.panel.textContent.includes('Grade'));
+  ok('grade, height and landings are automatic', !/Grade|Height|Landing/.test(ui.panel.textContent));
   press('Rope rail');
   ok('cliff path and rails are armed together', tools.walkRail && tools.walkStyle === 'path');
   const start = aim(15, 20.5), end = aim(23, 20.5), hill = world.height(22, 20.5);
@@ -88,7 +88,7 @@
   ok('redo restores the through stair', world.edges.get(upper.id)?.style === 'path' && !platformOutline(world, mid));
   ui.undo(); ui.undo(); app.update(0);
   ok('both flights are timber before extending the lower turn', world.edges.get(lower.id)?.style === 'deck' && world.edges.get(upper.id)?.style === 'deck');
-  tools.setTool('walk'); tools.walkStyle = 'deck'; tools.walkLift = 0; tools.walkPad = false;
+  tools.setTool('walk'); tools.walkStyle = 'deck'; tools.walkLift = 0;
   camera.position.set(7, 21, 55); controls.target.set(4, 2, 49); controls.update(); camera.updateMatrixWorld();
   const count = world.edges.size;
   click(aim(5, 51)); click(aim(3, 48)); tools.endChain(); app.update(0);
