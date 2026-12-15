@@ -18,7 +18,7 @@ import { villagerHomes, lookoutLanterns } from "./model/house-model.ts";
 import { Contraband } from "./scene/contraband.ts";
 import { Harbour } from "./scene/harbour.ts";
 import { VillageSloop } from "./scene/sloop.ts";
-import { Tools } from "./editor/tools.ts";
+import { Tools } from "./editor/tools/tools.ts";
 import { UI, injectStyles } from "./editor/ui.ts";
 import { Ambience } from "./editor/sound.ts";
 import { ambienceMix } from "./model/ambience.ts";

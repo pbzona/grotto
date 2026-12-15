@@ -1,104 +1,34 @@
-import { hullAccess, tavernAt } from "../model/hull-access.ts";
+import { hullAccess, tavernAt } from "../../model/hull-access.ts";
 import * as THREE from "three/webgpu";
-import type { App } from "./app.ts";
-import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, propOpt, housePoint, houseLocal, houseVector } from "../model/world.ts";
-import { grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS } from "../model/grotto.ts";
-import { isLandmark, isShop, isGreenery, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims } from "../model/shop-rules.ts";
-import { MeshBuilder, type V3 } from "../geometry/mesh.ts";
-import { buildHouse, type HouseBuild } from "../geometry/houses.ts";
-import { nearestWallDock, planHouseSnap } from "../model/house-snap.ts";
-import { passages, passageLift, PASSAGE_CLEAR } from "../model/passages.ts";
-import { houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, sideLine, roofTop, walledFloors, type Bay } from "../model/house-model.ts";
-import { buildWalkPreview } from "../geometry/walks.ts";
-import { landingRadius, deckHit } from "../model/walk-profile.ts";
-import { WALK_W, defaultDeckY, defaultPathY, clampStair } from "../model/walkway-rules.ts";
-import { buildOneProp } from "../geometry/props.ts";
-import { buildBoat, boatFreeboard } from "../geometry/boats.ts";
-import { PROP_INFO, surfaceAt, propProblem, propRadius, ROCK_SIZES } from "../model/prop-rules.ts";
-import { fitLandmark, type Fit } from "../model/placement.ts";
-import type { TerrainOp, WalkTarget } from "../model/world-ops.ts";
-import { doorEnds, liftVolumes, type DoorEnd, type HouseEdit } from "../model/house-ops.ts";
-import { U } from "../scene/materials.ts";
-import { HandleLayer } from "./handles.ts";
+import type { App } from "../app.ts";
+import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, DECK_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
+import { grottoTies, QUAY_HALF, GROTTO_OPTS } from "../../model/grotto.ts";
+import { isLandmark, isShop, isGreenery } from "../../model/shop-rules.ts";
+import { MeshBuilder } from "../../geometry/mesh.ts";
+import { buildHouse, type HouseBuild } from "../../geometry/houses.ts";
+import { nearestWallDock, planHouseSnap } from "../../model/house-snap.ts";
+import { passageLift } from "../../model/passages.ts";
+import { houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, type Bay } from "../../model/house-model.ts";
+import { buildWalkPreview } from "../../geometry/walks.ts";
+import { landingRadius, deckHit } from "../../model/walk-profile.ts";
+import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
+import { buildOneProp } from "../../geometry/props.ts";
+import { buildBoat, boatFreeboard } from "../../geometry/boats.ts";
+import { PROP_INFO, surfaceAt, propProblem, propRadius, ROCK_SIZES } from "../../model/prop-rules.ts";
+import { fitLandmark, type Fit } from "../../model/placement.ts";
+import type { WalkTarget } from "../../model/world-ops.ts";
+import { doorEnds, liftVolumes, type HouseEdit } from "../../model/house-ops.ts";
+import { U } from "../../scene/materials.ts";
+import { HandleLayer } from "../handles.ts";
+import {
+  HOUSE_PRESETS, PAN_KEYS, SIDE_N, houseBounds, houseOutline, landmarkOutline, segments, typingIn,
+  type Drag, type Reveal, type Selection, type TerrainOp, type ToolId, type WalkPlan,
+} from "./types.ts";
+import { planWalkPoint, quayAt, snapWalk } from "./walk-plan.ts";
+import { highlightRect, populateHandles } from "./selection-handles.ts";
+import { GhostView, drawSnapMarker, portalMarkers, removalGeometry } from "./ghosts.ts";
 
-type Foot = ({ circle: [number, number, number] } | { rect: [number, number, number, number] } | { poly: [number, number][] }) & { y?: number; portals?: V3[][] };
-type WalkPlan = WalkTarget & { x: number; y: number; z: number; pad: number; snap?: "node" | "edge" | "quay" | "door" };
-export type ToolId = "select" | "house" | "walk" | "terrain" | "paint" | "prop" | "erase";
-export type { TerrainOp } from "../model/world-ops.ts";
-export type Selection =
-  | { kind: "house"; id: string; vi: number }
-  | { kind: "node"; id: string }
-  | { kind: "edge"; id: string }
-  | { kind: "prop"; id: string };
-
-export const HOUSE_PRESETS: Record<string, { label: string; w: number; d: number; floors: number; roof: RoofType; kind?: Volume["kind"] }> = {
-  cottage: { label: "Cottage", w: 3, d: 2.5, floors: 1, roof: "gable" },
-  townhouse: { label: "Townhouse", w: 2.5, d: 3, floors: 2, roof: "gable" },
-  terrace: { label: "Flat-roof", w: 3, d: 2.5, floors: 1, roof: "flat" },
-  longhouse: { label: "Longhouse", w: 5, d: 2.5, floors: 1, roof: "hip" },
-  lookout: { label: "Lookout", w: 2, d: 2, floors: 3, roof: "hip", kind: "lookout" },
-  tower: { label: "Tower", w: 2, d: 2, floors: 3, roof: "hip", kind: "tower" },
-};
-
-type Drag =
-  | { t: "side"; side: number; grab: number; plane: number; orig: House; doors: DoorEnd[] }
-  | { t: "move"; start: THREE.Vector3; orig: House; doors: DoorEnd[] }
-  | { t: "floors"; y0: number; floors0: number }
-  | { t: "rect"; a: THREE.Vector3; b: THREE.Vector3; moved: boolean }
-  | { t: "stroke"; last: number; flat?: number; changed: boolean }
-  | { t: "nodeMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
-  | { t: "nodeY"; id: string; y0: number; oy: number; changed: boolean }
-  | { t: "propMove"; id: string; start: THREE.Vector3; ox: number; oz: number; changed: boolean }
-  | { t: "walk"; down: THREE.Vector3; segment: boolean }
-  | { t: "seg"; side: number; a: number; b: number; orig: House; vi: number; wall: number; plane: number; shift: boolean }
-  | { t: "lift"; alongX: boolean; a: number; b: number; orig: House; vi: number; y0: number; df: number }
-  | { t: "extend"; from: string; node: WalkNode | null; changed: boolean };
-
-const SIDE_N: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-/** Split a span into segments of about a unit each (multiples of 0.5). */
-export function segments(lo: number, hi: number): [number, number][] {
-  const len = hi - lo;
-  const k = Math.max(1, Math.floor(len / 1.0 + 1e-6));
-  const halves = Math.round(len * 2);
-  const out: [number, number][] = [];
-  let at = lo, used = 0;
-  for (let i = 0; i < k; i++) {
-    const rest = halves - used, left = k - i;
-    const w = Math.max(1, Math.round(rest / left)) ;
-    out.push([at, at + w * 0.5]); at += w * 0.5; used += w;
-  }
-  out[out.length - 1][1] = hi;
-  return out;
-}
-
-function houseOutline(h: House, v: Volume, pad = 0): [number, number][] {
-  const x0 = v.x0 - pad, x1 = v.x1 + pad, z0 = v.z0 - pad, z1 = v.z1 + pad;
-  return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => {
-    const p = housePoint(h, x, z);
-    return [p.x, p.z];
-  });
-}
-
-function houseBounds(h: House, v: Volume) {
-  const corners = houseOutline(h, v), xs = corners.map(p => p[0]), zs = corners.map(p => p[1]);
-  return { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
-}
-
-/** Clip world-space roof triangles to the local interval the lift gesture edits. */
-function clipStrip(h: House, face: THREE.Vector3[], axis: "x" | "z", lo: number, hi: number) {
-  const coord = (p: THREE.Vector3) => houseLocal(h, p.x, p.z)[axis];
-  const clip = (points: THREE.Vector3[], bound: number, sign: number) => {
-    const out: THREE.Vector3[] = [];
-    for (let i = 0; i < points.length; i++) {
-      const a = points[(i + points.length - 1) % points.length], b = points[i];
-      const da = (coord(a) - bound) * sign, db = (coord(b) - bound) * sign;
-      if (da * db < 0) out.push(a.clone().lerp(b, da / (da - db)));
-      if (db >= 0) out.push(b);
-    }
-    return out;
-  };
-  return clip(clip(face, lo, 1), hi, -1);
-}
+export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
 
 export class Tools {
   tool: ToolId = "select";
@@ -148,11 +78,10 @@ export class Tools {
   private eraseAim: Selection | null = null;
   private eraseKey = "";
   private eraseStale = false;
-  private ghost: THREE.Mesh;
-  private ghostBad: THREE.Mesh;
-  private ghostX: THREE.Mesh;
-  private ghostBadX: THREE.Mesh;
-  private foot: THREE.Mesh;
+  private ghosts: GhostView;
+  get ghost() { return this.ghosts.ghost; }
+  get ghostBad() { return this.ghosts.ghostBad; }
+  get foot() { return this.ghosts.foot; }
   private layer: HandleLayer;
   /** for tests and the panel: the live handle group */
   get handles() { return this.layer.group; }
@@ -167,21 +96,13 @@ export class Tools {
 
   constructor(private app: App, private dom: HTMLElement) {
     const m = app.d.mats;
-    this.ghost = new THREE.Mesh(new THREE.BufferGeometry(), m.ghost);
-    this.ghostBad = new THREE.Mesh(new THREE.BufferGeometry(), m.ghostBad);
-    this.ghostX = new THREE.Mesh(new THREE.BufferGeometry(), m.ghostX);
-    this.ghostBadX = new THREE.Mesh(new THREE.BufferGeometry(), m.ghostBadX);
-    this.foot = new THREE.Mesh(new THREE.BufferGeometry(), m.footOk);
-    this.ghostX.renderOrder = this.ghostBadX.renderOrder = 7;
-    this.ghost.renderOrder = this.ghostBad.renderOrder = 8;
-    this.foot.renderOrder = 9;
-    for (const g of [this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot]) { g.frustumCulled = false; g.visible = false; }
+    this.ghosts = new GhostView(app);
     this.layer = new HandleLayer(m.handle, m.handleHot, m.handleLine, m.handleWash);
     this.handleLabel.hidden = true;
     this.handleLabel.setAttribute("role", "tooltip");
     this.handleLabel.style.cssText = "position:fixed;pointer-events:none;white-space:nowrap;padding:3px 8px;border:1px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink);font:600 13px var(--body);transform:translateY(-50%)";
     dom.after(this.handleLabel);
-    app.d.scene.add(this.ghostX, this.ghostBadX, this.ghost, this.ghostBad, this.foot, this.layer.group);
+    app.d.scene.add(this.layer.group);
     dom.addEventListener("pointerdown", e => {
       // Clicking the world takes focus back from any panel control.
       const f = document.activeElement as HTMLElement | null;
@@ -722,11 +643,11 @@ export class Tools {
 
   // ---------- handles ----------
   /** Which part of the selected house the pointer is over: a wall reveals its wing handles, the roof its lift handles. */
-  reveal: { side: number } | { roof: true } | null = null;
+  reveal: Reveal = null;
   private revealTimer = 0;
   /** Show the wing (side) or lift ("roof") handles of a selected volume, as hovering would. */
   revealFor(part: number | "roof" | null) { clearTimeout(this.revealTimer); this.revealTimer = 0; this.reveal = part === null ? null : part === "roof" ? { roof: true } : { side: part }; this.refreshHandles(); }
-  private setReveal(r: Tools["reveal"]) {
+  private setReveal(r: Reveal) {
     if (r === null && this.reveal) {
       // a short grace so moving from the wall to a handle doesn't drop it
       if (!this.revealTimer) this.revealTimer = window.setTimeout(() => { this.revealTimer = 0; this.reveal = null; this.refreshHandles(); }, 300);
@@ -791,153 +712,12 @@ export class Tools {
     const held = L.held?.userData.handle ? JSON.stringify(L.held.userData.handle) : null;
     this.clearHandleHover();
     L.clear();
-    const s = this.sel;
-    if (s) this.buildHandles(s);
+    if (this.sel) populateHandles(L, this.app, this.sel, this.reveal, !!this.drag);
     if (held && this.drag) L.held = L.handles.find(m => JSON.stringify(m.userData.handle) === held) ?? null;
     this.frame();
   }
-  /** Reuse the pitched/curved/flat roof the player sees, including its actual lean and ridge direction. */
-  private roofFaces(owner: string, eave: number) {
-    const mesh = this.app.structures, g = mesh.geometry, index = g.index;
-    const id = mesh.userData.owners?.indexOf(owner) ?? -1, tri = mesh.userData.triOwner;
-    const faces: THREE.Vector3[][] = [];
-    if (id < 0 || !tri || !index) return faces;
-    const pos = g.getAttribute("position"), nrm = g.getAttribute("normal");
-    for (let t = 0; t < tri.length; t++) {
-      if (tri[t] !== id) continue;
-      const i = index.getX(3 * t);
-      if (nrm.getY(i) < 0.1 || pos.getY(i) < eave - 0.22) continue;
-      const n = new THREE.Vector3().fromBufferAttribute(nrm, i);
-      faces.push([i, index.getX(3 * t + 1), index.getX(3 * t + 2)].map(j => new THREE.Vector3().fromBufferAttribute(pos, j).addScaledVector(n, 0.02)));
-    }
-    return faces;
-  }
-  private buildHandles(s: Selection) {
-    const L = this.layer, V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-    const C = { stretch: "#fff1c9", wing: "#6fdcc9", lift: "#f2a65a", move: "#8fd3f0", height: "#e6a676" };
-    const cam = this.app.d.camera.position;
-    if (s.kind === "house") {
-      const h = this.world.houses.get(s.id); if (!h) return;
-      const v = h.volumes[s.vi] ?? h.volumes[0];
-      const lay = houseLayout(this.world, h);
-      const base = lay.base;
-      const lift = (part: Volume) => {
-        const p = lay.passages.get(h.volumes.indexOf(part));
-        return p ? passageLift(p, base) : 0;
-      };
-      const eave = base + v.floors * FLOOR_H + lift(v);
-      const worldPoint = (x: number, y: number, z: number) => {
-        const p = housePoint(h, x, z);
-        return V(p.x, y, p.z);
-      };
-      // outline of the selected part
-      const corners = houseOutline(h, v, 0.12);
-      const ring = (y: number) => corners.flatMap(([x, z], i) => {
-        const [nx, nz] = corners[(i + 1) % corners.length];
-        return [V(x, y, z), V(nx, y, nz)];
-      });
-      L.setLines([...ring(base), ...ring(eave), ...corners.flatMap(([x, z]) => [V(x, base, z), V(x, eave, z)])]);
-      const wall = (part: Volume, side: number, a?: number, b?: number) => {
-        const S = sideLine(part, side), alongX = side % 2 === 0;
-        const lo = a ?? (alongX ? part.x0 : part.z0), hi = b ?? (alongX ? part.x1 : part.z1);
-        // Float above the wall but behind shutters (0.03), frames (0.035) and floor bands (0.05).
-        const washDepth = 0.015;
-        const point = (u: number, y: number) => worldPoint(
-          (alongX ? u : S.a[0]) + S.n[0] * washDepth + (y - base) * lay.lean[0], y,
-          (alongX ? S.a[1] : u) + S.n[1] * washDepth + (y - base) * lay.lean[1],
-        );
-        // Tint the lintel and upper walls, never a solid wall across the walkway.
-        const bottom = lay.passages.get(h.volumes.indexOf(part))?.ceiling ?? base;
-        const top = base + walledFloors(part) * FLOOR_H + lift(part);
-        return [point(lo, bottom), point(hi, bottom), point(hi, top), point(lo, top)];
-      };
-      const walls = (part: Volume) => [0, 1, 2, 3].map(side => wall(part, side));
-      // stretch: one arrow per wall
-      const yMid = base + Math.min(v.floors, 2) * FLOOR_H * 0.5;
-      for (let side = 0; side < 4; side++) {
-        const S = sideLine(v, side);
-        // sit on a stretch of wall that another part of the house does not cover
-        const at = (f: number, out: number) => [S.a[0] + (S.b[0] - S.a[0]) * f + S.n[0] * out, S.a[1] + (S.b[1] - S.a[1]) * f + S.n[1] * out];
-        const covers = (f: number) => h.volumes.filter((o, oi) => { const [x, z] = at(f, 0.1); return oi !== s.vi && x > o.x0 && x < o.x1 && z > o.z0 && z < o.z1; });
-        const f = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92].find(f => !covers(f).length);
-        const [cx, cz] = at(f ?? 0.5, 0.55);
-        const y = f !== undefined ? yMid : Math.max(...covers(0.5).map(o => base + o.floors * FLOOR_H + lift(o))) + 0.5;
-        const normal = houseVector(h, S.n[0], S.n[1]);
-        L.add(worldPoint(cx, y, cz), { t: "side", side }, { glyph: "stretch", label: "Stretch wall", wash: () => [wall(v, side)], color: C.stretch, dir: V(normal.x, 0, normal.z) });
-      }
-      const rv = this.reveal;
-      // wing: each stretch of the hovered wall can be pulled out
-      if (rv && "side" in rv) {
-        const side = rv.side, S = sideLine(v, side), along = side % 2 === 0;
-        const lo = along ? v.x0 : v.z0, hi = along ? v.x1 : v.z1, yT = base + 0.28;
-        for (const [a, b] of segments(lo, hi)) {
-          const c = (a + b) / 2;
-          const ox = along ? c : S.a[0] + S.n[0] * 0.1, oz = along ? S.a[1] + S.n[1] * 0.1 : c;
-          if (h.volumes.some((o, oi) => oi !== s.vi && ox > o.x0 && ox < o.x1 && oz > o.z0 && oz < o.z1)) continue;
-          const px = along ? c : S.a[0] + S.n[0] * 0.32, pz = along ? S.a[1] + S.n[1] * 0.32 : c;
-          L.add(worldPoint(px, yT, pz), { t: "seg", side, a, b }, { glyph: "wing", label: "Add wing", wash: () => [wall(v, side, a, b)], color: C.wing, px: 10 });
-        }
-        L.setRevealedWash([wall(v, side)]);
-      }
-      // lift: each stretch along the ridge can be raised, from the eave nearest the camera
-      if (rv && "roof" in rv && (v.kind ?? "room") === "room") {
-        const alongX = v.x1 - v.x0 >= v.z1 - v.z0;
-        const lo = alongX ? v.x0 : v.z0, hi = alongX ? v.x1 : v.z1;
-        const segs = segments(lo, hi);
-        const eye = houseLocal(h, cam.x, cam.z);
-        const near = alongX ? (eye.z > (v.z0 + v.z1) / 2 ? v.z1 + 0.3 : v.z0 - 0.3) : (eye.x > (v.x0 + v.x1) / 2 ? v.x1 + 0.3 : v.x0 - 0.3);
-        const roof = this.drag ? [] : this.roofFaces(`h:${s.id}:${s.vi}`, eave);
-        L.setRevealedWash(roof);
-        if (segs.length > 1) for (const [a, b] of segs) {
-          const c = (a + b) / 2;
-          L.add(alongX ? worldPoint(c, eave + 0.25, near) : worldPoint(near, eave + 0.25, c), { t: "lift", alongX, a, b }, { glyph: "lift", label: "Lift roof section", wash: () => roof.map(face => clipStrip(h, face, alongX ? "x" : "z", a, b)), color: C.lift, px: 10 });
-        }
-      }
-      // move and floors sit just over the roof and whatever stands on it
-      const top = worldPoint((v.x0 + v.x1) / 2, base + roofTop(h, v) + lift(v) + 0.3, (v.z0 + v.z1) / 2);
-      L.add(top, { t: "move" }, { glyph: "move", label: "Move building", wash: () => h.volumes.flatMap(walls), color: C.move });
-      L.add(top, { t: "floors" }, { glyph: "floors", label: "Change storeys", wash: () => walls(v), color: C.height, slot: 1 });
-    } else if (s.kind === "node") {
-      const n = this.world.nodes.get(s.id); if (!n) return;
-      const at = V(n.x, n.y + 0.2, n.z), es = this.world.edgesOf(n.id);
-      const path = es.some(e => e.style === "path");
-      L.add(at, { t: "nodeXZ", id: n.id }, { glyph: "move", label: path ? "Move path point" : "Move post", color: C.move });
-      L.add(at, { t: "nodeY" }, { glyph: "updown", label: path ? "Change path height" : "Change post height", color: C.height, slot: 1 });
-      // a dead end can be pulled onward
-      if (es.length === 1) {
-        const o = this.world.nodes.get(es[0].a === n.id ? es[0].b : es[0].a);
-        if (o) {
-          const dx = n.x - o.x, dz = n.z - o.z, l = Math.hypot(dx, dz) || 1;
-          L.add(V(n.x + dx / l * 0.55, n.y + 0.2, n.z + dz / l * 0.55), { t: "extend", id: n.id }, { glyph: "arrow", label: "Extend walkway", color: C.stretch, dir: V(dx, 0, dz) });
-        }
-      }
-    } else if (s.kind === "edge") {
-      const e = this.world.edges.get(s.id); if (!e) return;
-      for (const id of [e.a, e.b]) {
-        const n = this.world.nodes.get(id); if (!n) continue;
-        L.add(V(n.x, n.y + 0.2, n.z), { t: "nodeXZ", id: n.id }, { glyph: "move", label: e.style === "path" ? "Move path point" : "Move post", color: C.move });
-      }
-    } else if (s.kind === "prop") {
-      const p = this.world.props.get(s.id); if (!p) return;
-      // in front of the prop, toward the camera, so the prop itself never hides it
-      const r = propRadius(p) + 0.2, dx = cam.x - p.x, dz = cam.z - p.z, l = Math.hypot(dx, dz) || 1;
-      const x = p.x + dx / l * r, z = p.z + dz / l * r;
-      L.add(V(x, Math.max(this.world.height(x, z), WATER_Y) + 0.25, z), { t: "propXZ", id: p.id }, { glyph: "move", label: `Move ${PROP_INFO[p.type].label.toLowerCase()}`, color: C.move });
-    }
-  }
   refreshHighlight() {
-    const s = this.sel;
-    let r = [-100, -100, -100, -100];
-    if (s?.kind === "house") {
-      const h = this.world.houses.get(s.id), v = h?.volumes[s.vi];
-      if (h && v) {
-        const b = houseBounds(h, v);
-        r = [b.x0 - 0.02, b.z0 - 0.02, b.x1 + 0.02, b.z1 + 0.02];
-      }
-    }
-    else if (s?.kind === "prop") { const p = this.world.props.get(s.id); if (p) { const rr = propRadius(p); r = [p.x - rr, p.z - rr, p.x + rr, p.z + rr]; } }
-    else if (s?.kind === "node") { const n = this.world.nodes.get(s.id); if (n) { const rr = landingRadius(this.world, n); r = [n.x - rr, n.z - rr, n.x + rr, n.z + rr]; } }
-    else if (s?.kind === "edge") { const e = this.world.edges.get(s.id); const a = e && this.world.nodes.get(e.a), b = e && this.world.nodes.get(e.b); if (a && b) r = [Math.min(a.x, b.x) - 0.3, Math.min(a.z, b.z) - 0.3, Math.max(a.x, b.x) + 0.3, Math.max(a.z, b.z) + 0.3]; }
+    const r = highlightRect(this.world, this.sel);
     U.highlight.value.set(r[0], r[1], r[2], r[3]);
   }
   private startHandle(o: THREE.Object3D, e: PointerEvent) {
@@ -1133,62 +913,22 @@ export class Tools {
   private walkDragged(e: PointerEvent, start: THREE.Vector3, end: THREE.Vector3) {
     return this.pointerMoved(e) && start.distanceTo(end) > 0.5;
   }
-  /** Magnetic snapping for walkways: an existing post nearby wins, then a point along an existing stretch. */
-  snapWalk(p: { x: number; z: number }, skip?: WalkNode | null, splitEdge?: string):
-    | { kind: "node"; node: WalkNode; x: number; z: number; y: number }
-    | { kind: "edge"; edge: WalkEdge; a: WalkNode; b: WalkNode; t: number; x: number; z: number; y: number } | null {
-    if (this.bypassSnap) return null;
-    const w = this.world;
-    let best: WalkNode | null = null, bd = Infinity;
-    for (const n of w.nodes.values()) {
-      if (n === skip || !(w.edgesOf(n.id).length || n === this.chainTemp)) continue;
-      const d = Math.hypot(n.x - p.x, n.z - p.z);
-      if (d < Math.max(1.25, landingRadius(w, n) + 0.5) && d < bd) { bd = d; best = n; }
-    }
-    if (best) return { kind: "node", node: best, x: best.x, z: best.z, y: best.y };
-    let be: { e: WalkEdge; a: WalkNode; b: WalkNode; t: number; d: number } | null = null;
-    for (const e of w.edges.values()) {
-      const a = w.nodes.get(e.a), b = w.nodes.get(e.b); if (!a || !b) continue;
-      if (e.id === splitEdge || (skip && (a === skip || b === skip))) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2;
-      if (t < 0.08 || t > 0.92) continue;
-      const d = Math.abs((p.x - a.x) * dz - (p.z - a.z) * dx) / Math.sqrt(L2);
-      if (d > e.width / 2 + 0.45 || (be && d >= be.d)) continue;
-      be = { e, a, b, t, d };
-    }
-    if (be) { const { a, b, t } = be; return { kind: "edge", edge: be.e, a, b, t, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, y: a.y + (b.y - a.y) * t }; }
-    return null;
+  snapWalk(p: { x: number; z: number }, skip?: WalkNode | null, splitEdge?: string) {
+    return snapWalk(this.world, p, this.bypassSnap, this.chainTemp, skip, splitEdge);
   }
-  /** Resolve snapping once for both the model target and its exact preview position. During
-   *  a drag the starting edge hasn't split yet; its two halves won't be snap candidates. */
+  quayAt(p: { x: number; z: number }, margin = 0.6) {
+    return quayAt(this.world, p, margin);
+  }
   private planWalkPoint(p: { x: number; z: number }, prev: WalkNode | null, splitEdge?: string): WalkPlan {
-    const w = this.world;
-    const sn = this.snapWalk(p, prev, splitEdge);
-    const stair = this.bypassSnap ? null : tavernAt(w, p.x, p.z);
-    if (stair && (!prev || Math.hypot(prev.x - stair.x, prev.z - stair.z) > 0.06)) {
-      const post = [...w.nodes.values()].find(n => Math.hypot(n.x - stair.x, n.z - stair.z) < 0.06);
-      if (post) return { kind: "node", ...post, snap: "door" };
-      if (sn?.kind !== "node" || Math.hypot(p.x - stair.x, p.z - stair.z) < Math.hypot(p.x - sn.x, p.z - sn.z))
-        return { kind: "new", ...stair, pad: 0, snap: "door" };
-    }
-    if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
-    const q = this.bypassSnap ? null : this.quayAt(p);
-    if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
-    const shop = this.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
-    if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
-    if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
-    // Level runs start at the chosen cut depth. During the first drag, that offset
-    // is already on the start point, not a second rise to apply at the far end.
-    const level = this.walkStyle === "path" && this.walkLevel && prev;
-    const lift = level && !this.chain ? 0 : this.walkLift;
-    const dock = this.bypassSnap ? null : nearestWallDock(w, p, base => (prev?.y ?? base) + lift);
-    if (dock) return { kind: "new", x: dock.x, z: dock.z, y: dock.y, pad: 0, snap: "door" };
-    const { x, z } = p, pad = this.walkPad ? 1.2 : 0;
-    if (this.walkStyle === "path") return { kind: "new", x, z, y: (level ? level.y : defaultPathY(w, x, z)) + lift, pad };
-    let y = defaultDeckY(w, x, z) + this.walkLift;
-    if (prev && Math.abs(this.walkLift) < 1e-3 && prev.y > y && Math.hypot(prev.x - x, prev.z - z) < 8 && this.walkStyle === "rope") y = prev.y;
-    return { kind: "new", x, z, y: Math.max(y, Math.max(w.height(x, z), WATER_Y) + 0.2), pad };
+    return planWalkPoint(this.world, p, prev, {
+      bypassSnap: this.bypassSnap,
+      chain: this.chain,
+      chainTemp: this.chainTemp,
+      walkStyle: this.walkStyle,
+      walkPad: this.walkPad,
+      walkLevel: this.walkLevel,
+      walkLift: this.walkLift,
+    }, splitEdge);
   }
   private startWalkAt(p: { x: number; z: number }) {
     this.app.begin(true);
@@ -1201,18 +941,6 @@ export class Tools {
     this.chain = result.value.node; this.chainTemp = result.value.pending;
     if (this.walkStyle === "path" && this.walkLevel) this.walkLift = 0;
     if (target.kind === "edge") this.app.recordChange(result.change);
-  }
-  /** The tie point of the grotto quay p is on or just beside, if any. */
-  quayAt(p: { x: number; z: number }, margin = 0.6): { x: number; z: number; prop: Prop; half: number } | null {
-    for (const g of this.world.props.values()) {
-      if (g.type !== "grotto" || Math.hypot(g.x - p.x, g.z - p.z) > 10) continue;
-      const ties = grottoTies(g);
-      for (const t of ties) {
-        const dx = p.x - t.x, dz = p.z - t.z, c = Math.cos(g.rot), s = Math.sin(g.rot);
-        if (Math.max(Math.abs(dx * c + dz * s), Math.abs(-dx * s + dz * c)) < QUAY_HALF + margin) return { x: t.x, z: t.z, prop: g, half: QUAY_HALF };
-      }
-    }
-    return null;
   }
   private walkTo(p: { x: number; z: number }) {
     if (!this.chain) return;
@@ -1284,43 +1012,6 @@ export class Tools {
     this.deleteSelection();
     this.eraseAim = null; this.eraseStale = true; this.updateGhost();
   }
-  /** Everything a removal would take, as its own triangles lifted a hair off their surfaces so a tint can lie over them. */
-  private removalGeometry(s: Selection): THREE.BufferGeometry | null {
-    const r = this.app.ops.removalOf(s); if (!r) return null;
-    const keys = new Set([...r.nodes.map(id => `w:n:${id}`), ...[...r.edges, ...r.relaid].map(id => `w:e:${id}`), ...r.props.map(id => `p:${id}`)]);
-    if (r.house && r.house.vi !== null) keys.add(`h:${r.house.id}:${r.house.vi}`);
-    const whole = r.house && r.house.vi === null ? `h:${r.house.id}:` : null;
-    const takes = (k: string) => keys.has(k) || (whole !== null && k.startsWith(whole));
-    const pos: number[] = [], nrm: number[] = [], col: number[] = [];
-    const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
-    const take = (mesh: THREE.Mesh) => {
-      const g = mesh.geometry, P = g.getAttribute("position"), Nm = g.getAttribute("normal"), C = g.getAttribute("color"), I = g.index;
-      const owners = mesh.userData.owners as string[] | undefined, tri = mesh.userData.triOwner as ArrayLike<number> | undefined;
-      if (!P || !Nm || !C || !I || !owners || !tri) return;
-      const hit = owners.map(takes); if (!hit.some(Boolean)) return;
-      mesh.updateMatrixWorld(); nm.getNormalMatrix(mesh.matrixWorld);
-      for (let t = 0; t < tri.length; t++) {
-        if (!hit[tri[t]]) continue;
-        for (let j = 0; j < 3; j++) {
-          const i = I.getX(t * 3 + j);
-          n.fromBufferAttribute(Nm, i).applyMatrix3(nm).normalize();
-          v.fromBufferAttribute(P, i).applyMatrix4(mesh.matrixWorld).addScaledVector(n, 0.015);
-          pos.push(v.x, v.y, v.z); nrm.push(n.x, n.y, n.z); col.push(C.getX(i), C.getY(i), C.getZ(i));
-        }
-      }
-    };
-    take(this.app.structures);
-    for (const b of this.app.boats) take(b.mesh);
-    if (!pos.length) return null;
-    // the same attributes as every other ghost, so the ghost materials need no second variant
-    const g = new THREE.BufferGeometry(), count = pos.length / 3;
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute("mat", new THREE.Float32BufferAttribute(new Float32Array(count), 1));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
-    return g;
-  }
 
   // ---------- ghost previews ----------
   updateBrush() {
@@ -1328,40 +1019,20 @@ export class Tools {
     const on = (this.tool === "terrain" || this.tool === "paint") && h ? 1 : 0;
     U.brush.value.set(h?.x ?? 0, h?.z ?? 0, this.tool === "paint" ? this.brush * 0.8 + 0.4 : this.brush, on);
   }
-  /** Same raised pin and halo for either direction of a house/walkway connection. */
   private snapMarker(mb: MeshBuilder, p: Pick<WalkNode, "x" | "y" | "z">, radius: number) {
-    const ring: V3[] = [];
-    for (let i = 0; i <= 32; i++) {
-      const angle = i / 32 * Math.PI * 2;
-      ring.push([p.x + Math.cos(angle) * radius, p.y + 0.12, p.z + Math.sin(angle) * radius]);
-    }
-    mb.paint([0.3, 1, 0.85], 0);
-    mb.tube(ring, 0.05, 5);
-    mb.cyl(p.x, p.z, p.y + 0.14, p.y + 0.51, 0.02, 0.18, 6);
-    mb.cyl(p.x, p.z, p.y + 0.51, p.y + 0.63, 0.18, 0.02, 6);
+    drawSnapMarker(mb, p, radius);
     this.snapped = true;
   }
   updateGhost() {
     this.snapped = false;
     this.updateBrush();
-    const setG = (g: THREE.BufferGeometry | null, bad = false, foot?: Foot) => {
-      // never hand these meshes an empty geometry: node materials would compile against missing attributes
-      const prev = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
-      const show = (m: THREE.Mesh, on: boolean, geo: THREE.BufferGeometry | null) => { if (on && geo) { m.geometry = geo; m.visible = true; } else m.visible = false; };
-      show(this.ghost, !bad, g); show(this.ghostX, !bad, g);
-      show(this.ghostBad, bad, g); show(this.ghostBadX, bad, g);
-      show(this.foot, !!(foot && g), foot && g ? this.footprint(foot) : null);
-      this.foot.material = bad ? this.app.d.mats.footBad : this.app.d.mats.footOk;
-      const now = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
-      for (const old of prev) if (!now.has(old)) old.dispose();
-    };
     const w = this.world;
     if (this.tool === "erase") {
       // rebuilt only when the aim or the buildings change, not on every pointer move
       const key = this.eraseAim ? JSON.stringify(this.eraseAim) + this.app.structures.geometry.uuid : "";
       if (key && key === this.eraseKey) return;
       this.eraseKey = key;
-      return setG(this.eraseAim ? this.removalGeometry(this.eraseAim) : null, true);
+      return this.ghosts.set(this.eraseAim ? removalGeometry(this.app, this.eraseAim) : null, true);
     }
     this.eraseKey = "";
     if (this.tool === "house" && !this.placingSpecial) {
@@ -1369,7 +1040,7 @@ export class Tools {
       let r: ReturnType<Tools["rectFrom"]> | null = null;
       if (d?.t === "rect") r = this.rectFrom(d.a, d.b, d.moved);
       else if (this.hover) r = this.rectFrom(this.hover, this.hover, false);
-      if (!r) return setG(null);
+      if (!r) return this.ghosts.set(null);
       const proposal = this.previewHouse(r);
       if (this.houseHeading === null) this.onAutoBearing?.(this.previewBearing);
       const result = this.app.ops.previewHouse(proposal, !this.bypassSnap);
@@ -1379,7 +1050,7 @@ export class Tools {
       buildHouse(world, house, out);
       if (dock) { buildWalkPreview(w, world, mb); this.snapMarker(mb, dock, 0.52); }
       const v = house.volumes[0];
-      return setG(mb.toGeometry(), !result.ok, { poly: houseOutline(house, v), y: houseLayout(world, house).base + 0.03 });
+      return this.ghosts.set(mb.toGeometry(), !result.ok, { poly: houseOutline(house, v), y: houseLayout(world, house).base + 0.03 });
     }
     if ((this.tool === "prop" || this.placingSpecial) && this.hover) {
       const type = this.placingType;
@@ -1394,7 +1065,7 @@ export class Tools {
           this.snapMarker(mb, f.boarding.join, 0.52);
         }
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
-        return setG(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
+        return this.ghosts.set(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
       }
       const p = { id: "ghost", type, x: Math.round(this.hover.x * 10) / 10, z: Math.round(this.hover.z * 10) / 10, rot: this.propRot, seed: this.propSeed, scale: type === "rock" ? this.rockScale : 1 };
       if (PROP_INFO[type].water) {
@@ -1402,13 +1073,13 @@ export class Tools {
         const g = b.mesh.geometry;
         const m = new THREE.Matrix4().makeRotationY(-p.rot).setPosition(p.x, WATER_Y + boatFreeboard(p.type), p.z);
         g.applyMatrix4(m);
-        return setG(g, !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, PROP_INFO[p.type].r * 0.8] });
+        return this.ghosts.set(g, !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, PROP_INFO[p.type].r * 0.8] });
       }
       const mb = new MeshBuilder();
       buildOneProp(w, mb, p, { lights: [], foam: [] });
       // on a walkway the ring lies on its boards, not on the ground or sea beneath
       const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.height(p.x, p.z), WATER_Y) + 0.05;
-      return setG(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
+      return this.ghosts.set(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
     }
     if (this.tool === "walk" && this.hover) {
       const mb = new MeshBuilder();
@@ -1463,56 +1134,10 @@ export class Tools {
         : target.snap ? 0.85 : b.pad || width / 2;
       if (from?.snap && a) this.snapMarker(mb, preview?.ok ? preview.start : a, 0.52);
       if (target.snap) this.snapMarker(mb, tip, r + 0.16);
-      const portals = preview?.ok ? this.portalMarkers(preview.graph, preview.start.id, preview.end.id) : undefined;
-      return setG(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1, portals });
+      const portals = preview?.ok ? portalMarkers(preview.graph, preview.start.id, preview.end.id) : undefined;
+      return this.ghosts.set(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1, portals });
     }
-    setG(null);
-  }
-  /** Use the see-through footprint tint so the far exit shows through the uncut wall. */
-  private portalMarkers(graph: World, start: string, end: string) {
-    const marks: V3[][] = [];
-    const edge = graph.edgesOf(start).find(e => e.a === end || e.b === end);
-    if (!edge) return marks;
-    for (const h of graph.houses.values()) {
-      if (h.volumes.length < 2) continue;
-      for (const [vi, p] of passages(graph, h)) {
-        if (p.edge !== edge.id) continue;
-        const v = h.volumes[vi];
-        for (const wall of p.alongX ? [v.x0, v.x1] : [v.z0, v.z1]) {
-          const at = (u: number, y: number): V3 => {
-            const q = p.alongX ? housePoint(h, wall, u) : housePoint(h, u, wall);
-            return [q.x, y, q.z];
-          };
-          const top = p.ceiling, bottom = top - PASSAGE_CLEAR + 0.06;
-          marks.push([at(p.lo, bottom), at(p.lo, top), at(p.hi, top), at(p.hi, bottom)]);
-        }
-      }
-    }
-    return marks;
-  }
-  /** A footprint outline that follows the ground (or sits on the water). */
-  private footprint(f: Foot) {
-    const w = this.world;
-    const pts: [number, number][] = [];
-    if ("poly" in f) {
-      const P = f.poly;
-      for (let k = 0; k < P.length; k++) { const [ax, az] = P[k], [bx, bz] = P[(k + 1) % P.length]; const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3)); for (let i = 0; i < n; i++) pts.push([ax + (bx - ax) * i / n, az + (bz - az) * i / n]); }
-      pts.push(P[0]);
-    } else if ("circle" in f) {
-      const [x, z, r] = f.circle;
-      for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI * 2; pts.push([x + Math.cos(a) * r, z + Math.sin(a) * r]); }
-    } else {
-      const [x0, z0, x1, z1] = f.rect;
-      const edge = (ax: number, az: number, bx: number, bz: number) => { const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25)); for (let i = 0; i < n; i++) pts.push([ax + (bx - ax) * i / n, az + (bz - az) * i / n]); };
-      edge(x0, z0, x1, z0); edge(x1, z0, x1, z1); edge(x1, z1, x0, z1); edge(x0, z1, x0, z0); pts.push([x0, z0]);
-    }
-    const mb = new MeshBuilder();
-    mb.paint([1, 1, 1], 0);
-    for (const portal of f.portals ?? []) mb.tube(portal, 0.025, 4);
-    const fixed = f.y;
-    const y = (x: number, z: number) => fixed ?? Math.max(w.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), WATER_Y) + 0.06;
-    mb.tube(pts.map(([x, z]) => [x, y(x, z), z] as [number, number, number]), 0.035, 4);
-    return mb.toGeometry();
+    this.ghosts.set(null);
   }
   private softT = -Infinity;
   /** A quiet reason while hovering a spot a landmark can't use (rate-limited so it doesn't flicker). */
@@ -1545,37 +1170,4 @@ export class Tools {
     ctl.target.add(mv); cam.position.add(mv);
     ctl.target.x = Math.min(N + 4, Math.max(-4, ctl.target.x)); ctl.target.z = Math.min(N + 4, Math.max(-4, ctl.target.z));
   }
-}
-void DECK_Y;
-
-const PAN_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
-
-/** What the focused element does with keys: "text" swallows everything,
- *  "control" (sliders, the dial) swallows arrows, null leaves them to us. */
-function typingIn(el: Element | null): "text" | "control" | null {
-  if (!el || el === document.body) return null;
-  const h = el as HTMLElement;
-  if (h.isContentEditable || h.tagName === "TEXTAREA" || h.tagName === "SELECT") return "text";
-  if (h.tagName === "INPUT") {
-    const t = (h as HTMLInputElement).type;
-    return t === "range" || t === "checkbox" || t === "button" || t === "color" ? "control" : "text";
-  }
-  return h.getAttribute("role") === "slider" ? "control" : null;
-}
-
-/** Outline of a landmark's footprint for the placement ghost. */
-function landmarkOutline(p: Prop): [number, number][] {
-  const c = Math.cos(p.rot), s = Math.sin(p.rot), out: [number, number][] = [];
-  const W = (lx: number, lz: number): [number, number] => [p.x + lx * c - lz * s, p.z + lx * s + lz * c];
-  if (p.type === "hull") {
-    const { len, wid } = hullDims(p);
-    for (let k = 0; k < 32; k++) { const a = (k / 32) * Math.PI * 2; out.push(W(Math.cos(a) * wid * 0.55, Math.sin(a) * len * 0.52)); }
-  } else if (p.type === "grotto") {
-    const { a: R, D, T } = grottoDims(p);
-    for (const [lx, lz] of [[-R - T, 0.8], [-R - 0.6, 0.8], [-R - 0.6, 5], [R + 0.6, 5], [R + 0.6, 0.8], [R + T, 0.8], [R + T, -D], [-R - T, -D]]) out.push(W(lx, lz));
-  } else if (isShop(p.type)) {
-    const { w, d } = SHOP_DIMS[p.type];
-    for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], ...(p.type === "bakery" ? [[w / 2 + 0.8, -d / 2], [w / 2 + 0.8, 0]] : []), [w / 2, d / 2], ...(p.type === "boatyard" ? [[0.85, d / 2], [0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2]] : p.type !== "bakery" ? [[0.56, d / 2], [0.56, d / 2 + 0.75], [-0.56, d / 2 + 0.75], [-0.56, d / 2]] : [[w / 2 + 0.3, d / 2 + 0.76], [-w / 2 - 0.1, d / 2 + 0.76]]), [-w / 2, d / 2]]) out.push(W(x, z));
-  } else for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; out.push(W(Math.cos(a) * 1.25, Math.sin(a) * 1.25)); }
-  return out;
 }

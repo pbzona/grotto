@@ -1,7 +1,7 @@
 import { catalogArt } from "./catalog-art.ts";
 import type { Ambience } from "./sound.ts";
 import { QUALITY_KEY, SHADING_KEY, type App } from "./app.ts";
-import { Tools, ToolId, HOUSE_PRESETS } from "./tools.ts";
+import { Tools, ToolId, HOUSE_PRESETS } from "./tools/tools.ts";
 import { PALETTES } from "../model/house-model.ts";
 import { PROP_INFO, ROCK_SIZES } from "../model/prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../geometry/shops/shops.ts";
