@@ -37,10 +37,16 @@
     clientX, clientY, pointerType: 'mouse', pointerId: 1, button: 0, buttons: type === 'pointerdown' ? 1 : 0, bubbles: true,
   }));
 
+  const dice = () => document.querySelector('#panel button[aria-label="Randomize"]');
+  const compact = () => shown(dice()) && dice().querySelector('svg') && !dice().textContent &&
+    ![...document.querySelectorAll('#panel button')].some(b => /^(Turn|Flip|Remove|Remove part|Reroll)$/.test(b.textContent.trim()));
   tool('Buildings');
   assert('Buildings opens its catalog shelf', shown(shelf()));
   browse('Shops', 'bakery'); choose('bakery');
   assert('shop choice arms bakery placement', tools.placingType === 'bakery');
+  const seed = tools.propSeed;
+  dice().click();
+  assert('shop dice changes only the preview', tools.propSeed !== seed && !app.edits.active && compact());
   const bearing = () => document.querySelector('#panel input[type=range][aria-label="Rotation"]');
   const automatic = () => shelf().querySelector('.bearing button');
   const setAngle = degrees => { const i = bearing(); i.value = degrees; i.dispatchEvent(new Event('input')); };
@@ -159,6 +165,21 @@
     }
     assert(`${type} illustrated and tailored`, card.querySelector('.ph svg') && (type === 'market' ? card.textContent.includes('Vendor') : type === 'palm' ? range('Lean') && range('Size') : !card.querySelector('input[type=range]') && card.textContent.includes('Small') && card.textContent.includes('Large')));
   }
+  tools.select({ kind: 'house', id: added[0].id, vi: 0 });
+  const originalSeed = world.houses.get(added[0].id).seed;
+  assert('house header has one icon action and no footer', compact() && !card.querySelector('.pa'));
+  dice().click();
+  assert('house randomize is undoable', world.houses.get(added[0].id).seed !== originalSeed && app.undo() && world.houses.get(added[0].id).seed === originalSeed);
+  const flower = app.addProp('bougainvillea', 12, 26, 0, 0.36);
+  tools.select({ kind: 'prop', id: flower.id });
+  assert('compact prop header has labeled dice and no footer', compact() && !card.querySelector('.pa') && card.lastElementChild.classList.contains('pr'));
+  dice().click();
+  assert('prop randomize is undoable', world.props.get(flower.id).seed !== flower.seed && app.undo() && world.props.get(flower.id).seed === flower.seed);
+  const key = key => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+  key('r');
+  assert('R turns the selected prop', world.props.get(flower.id).rot !== flower.rot);
+  key('Delete');
+  assert('Delete removes the selected prop and undo restores it', !world.props.has(flower.id) && app.undo() && world.props.has(flower.id));
   const edge = [...world.edges.values()].find(e => e.style === 'deck' && e.width > .8);
   tools.select({ kind: 'edge', id: edge.id });
   gesture('Width', 'editEdge', () => world.edges.get(edge.id).width, .8, 2);

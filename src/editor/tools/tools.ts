@@ -511,6 +511,12 @@ export class Tools {
     return this.app.ops.replaceHouse(h.id, { ...h, frame: { ...frame, rot } }, { origin: h, doors: doorEnds(this.world, h) });
   }
 
+  randomizePreview() {
+    if (this.tool === "house" && !this.placingSpecial) this.ghostSeed = Math.random();
+    else { this.propSeed = Math.random(); this.ghostOpts = {}; }
+    this.updateGhost(); this.onChange?.();
+  }
+
   rotate(dir = 1) {
     const turn = (a: number) => (a + dir * Math.PI / 12 + 2 * Math.PI) % (2 * Math.PI);
     if (this.tool === "prop" || this.placingSpecial) {

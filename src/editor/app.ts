@@ -116,7 +116,7 @@ export class App {
     if (o.hour !== undefined && (typeof o.hour !== "number" || !Number.isFinite(o.hour) || o.hour < 0 || o.hour >= 24)) throw new Error("Invalid time");
     this.world.load(o.world);
     if (typeof o.hour === "number") this.hour = o.hour;
-    // where the land came from is a convenience for Reroll; an unknown value just falls back
+    // where the land came from is a convenience for Randomize; an unknown value just falls back
     const c = o.cove;
     this.cove = c && COVES.some(p => p.kind === c.kind) && typeof c.seed === "number" && Number.isFinite(c.seed) ? { kind: c.kind as CoveKind, seed: c.seed } : { kind: "classic", seed: 0 };
   }
@@ -287,7 +287,7 @@ export class App {
   carveGrotto(...args: Parameters<WorldOps["carveGrotto"]>) { return this.ops.carveGrotto(...args); }
   paintDisc(...args: Parameters<WorldOps["paintDisc"]>) { return this.ops.paintDisc(...args); }
 
-  /** Which preset and seed the current land was generated from (for Reroll). */
+  /** Which preset and seed the current land was generated from (for Randomize). */
   cove: { kind: CoveKind; seed: number } = { kind: "classic", seed: 0 };
 
   /**

@@ -54,7 +54,7 @@
     ok(`${label} walkways run at right angles`, square());
     ok(`${label} stairs are climbable, with no stubby steps`, gentle());
     const seed = a.cove.seed, land = heights();
-    btn('Reroll this land').click(); a.update(0);
+    btn('Randomize this land').click(); a.update(0);
     ok(`${label} reroll keeps the preset with a new seed`, a.cove.kind === kind && a.cove.seed !== seed && heights() !== land);
     a.undo(); a.update(0);
     ok(`${label} reroll undoes in one step`, heights() === land && a.cove.kind === kind && a.cove.seed === seed);

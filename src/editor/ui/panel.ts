@@ -83,7 +83,7 @@ export function renderPanel(host: PanelHost) {
     b.dataset.focus = `${container.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
     if (tip && cls === "ic" && p.classList.contains("inspector")) {
       b.append(tip);
-      if (tip !== "Turn ridge" && tip !== "Reroll details") b.setAttribute("aria-pressed", String(on));
+      if (tip !== "Turn ridge") b.setAttribute("aria-pressed", String(on));
     }
     container.appendChild(b); return b;
   };
@@ -189,7 +189,12 @@ export function renderPanel(host: PanelHost) {
     });
     while (options.nextElementSibling) options.append(options.nextElementSibling);
   };
-  const actions = (items: [string, () => void, string?][]) => { const d = document.createElement("div"); d.className = "pa"; for (const [l, fn, cls] of items) chip(d, l, false, fn, "", cls ?? ""); p.appendChild(d); };
+  const randomize = (fn: () => void) => {
+    const head = p.querySelector<HTMLElement>(".ph, .shelf-head")!;
+    const die = I('<g transform="rotate(-12 12 12)"><rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3" d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01"/></g>');
+    const button = chip(head, die, false, fn, "Randomize", "randomize");
+    button.setAttribute("aria-label", "Randomize");
+  };
 
   if (t.tool === "select" && s) {
     if (s.kind === "house") {
@@ -201,6 +206,7 @@ export function renderPanel(host: PanelHost) {
       title(`${HOUSE_PRESETS[art].label}${part ? ` <small>${part}</small>` : ""}`,
         [["#fff1c9", "stretch"], ["#8fd3f0", "move"], ["#e6a676", "floors"]]);
       illustration(art);
+      randomize(() => t.houseEdit("reroll"));
       heading("Colours & walls", part && "Whole house");
       const g = document.createElement("div"); g.className = "sws";
       PALETTES.forEach((pal, i) => {
@@ -245,22 +251,17 @@ export function renderPanel(host: PanelHost) {
       chip(dr, I('<path d="M5 4h5v16H5zM14 4h5v16h-5z"/><path d="M5 9h5M14 9h5M5 14h5M14 14h5"/>'), h.shutters, () => t.houseEdit("toggle", "shutters"), "Shutters", "ic");
       chip(dr, I('<path d="M4 14h16l-2 6H6z"/><circle cx="8" cy="10" r="2"/><circle cx="16" cy="10" r="2"/><circle cx="12" cy="8" r="2"/>'), h.boxes, () => t.houseEdit("toggle", "boxes"), "Flower boxes", "ic");
       chip(dr, I('<path d="M3 8h18l-2 5H5z"/><path d="M5 13v7M19 13v7"/>'), h.awning, () => t.houseEdit("toggle", "awning"), "Awnings", "ic");
-      chip(dr, I('<path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/>'), false, () => t.houseEdit("reroll"), "Reroll details", "ic");
-
-      actions([[h.volumes.length > 1 && s.vi > 0 ? "Remove part" : "Remove", () => t.deleteSelection(), "warn"]]);
     } else if (s.kind === "node") {
       const n = app.world.nodes.get(s.id); if (!n) return;
       title(app.world.edgesOf(n.id).some(e => e.style === "path") ? "Path point" : "Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
       stepper(row("Height"), n.y.toFixed(2), () => host.nodeEdit(s.id, "y", -0.25), () => host.nodeEdit(s.id, "y", 0.25));
       seg(row("Landing"), [["0", "Auto"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
-      actions([["Remove", () => t.deleteSelection(), "warn"]]);
     } else if (s.kind === "edge") {
       const e = app.world.edges.get(s.id); if (!e) return;
       title("Walkway", [["#8fd3f0", "move ends"]]);
       walkStyles(e.style, v => host.edgeEdit(s.id, "style", v));
       slider(row("Width"), 0.7, 2, 0.1, e.width, x => host.edgeEdit(s.id, "width", x));
       if (e.style !== "rope") rail(e.rail, v => host.edgeEdit(s.id, "rail", v));
-      actions([["Remove", () => t.deleteSelection(), "warn"]]);
     } else if (s.kind === "prop") {
       const pr = app.world.props.get(s.id); if (!pr) return;
       title(pr.type === "market" ? `${MARKET_VENDORS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)]}'s market` : PROP_INFO[pr.type].label);
@@ -271,6 +272,7 @@ export function renderPanel(host: PanelHost) {
         if (!result.ok) { app.cancel(); host.toast(result.why); host.refresh(); return; }
         app.recordChange(result.change); t.refreshHandles(); t.refreshHighlight(); host.refresh();
       };
+      randomize(() => regrow({ seed: Math.random(), opts: undefined }));
       variantRows(pr, (k, v) => regrow({ opts: { ...pr.opts, [k]: v } }));
       if (isShop(pr.type)) bearing(pr.rot);
       sizeChoices(pr.type, pr.scale ?? 1, scale => regrow({ scale }));
@@ -286,9 +288,6 @@ export function renderPanel(host: PanelHost) {
         slider(row("Height"), 0.6, 1.6, 0.05, +(pr.opts?.height ?? 1), v => option("height", v));
         slider(row("Lean"), 0, 1.4, 0.05, pr.opts?.lean !== undefined ? +pr.opts.lean : 0.6, v => option("lean", v));
       }
-      const acts: [string, () => void, string?][] = [["Reroll", () => regrow({ seed: Math.random(), opts: undefined })], ["Remove", () => t.deleteSelection(), "warn"]];
-      if (pr.type !== "grotto" && !isShop(pr.type)) acts.unshift([pr.type === "hull" ? "Flip" : "Turn", () => t.rotate()]);
-      actions(acts);
     }
     return;
   }
@@ -300,17 +299,15 @@ export function renderPanel(host: PanelHost) {
       if (!t.placingSpecial || isShop(t.placingType)) {
         bearing(t.placingSpecial ? t.shopHeading : t.houseHeading, true);
       }
-      if (t.placingSpecial) {
-        placementVariants(t.placingType);
-        actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
-      }
+      randomize(() => t.randomizePreview());
+      if (t.placingSpecial) placementVariants(t.placingType);
       break;
     }
     case "walk":
       title("Walkways");
       walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); host.refresh(); });
       if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); host.refresh(); });
-      if (t.chain) actions([["Finish", () => t.endChain()]]);
+      if (t.chain) chip(p.querySelector(".ph")!, "Finish", false, () => t.endChain());
       break;
     case "terrain":
       title("Terrain");
@@ -328,10 +325,8 @@ export function renderPanel(host: PanelHost) {
     case "prop": {
       buildCatalog(host, "Props", PROPS, t.propType, v => { t.propType = v as PropType; t.ghostOpts = {}; host.refresh(); t.updateGhost(); });
       sizeChoices(t.propType, t.propScales.get(t.propType) ?? 1, size => { t.propScales.set(t.propType, size); t.updateGhost(); host.refresh(); });
-      if (t.propType === "hull" || t.propType === "grotto") {
-        placementVariants(t.propType);
-        actions([["Reroll", () => { t.propSeed = Math.random(); t.ghostOpts = {}; host.refresh(); t.updateGhost(); }]]);
-      }
+      randomize(() => t.randomizePreview());
+      placementVariants(t.propType);
       break;
     }
   }
