@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { passages } from "./passages.ts";
 import { nearWalls, World, carveCove, COVES, type CoveKind } from "./world.ts";
 import { Terrain } from "./terrain.ts";
 import type { Materials } from "./materials.ts";
@@ -189,7 +190,9 @@ export class App {
     for (const h of w.houses.values()) {
       seen.add(h.id);
       const near = liveNodes.filter(n => nearWalls(h, n.x, n.z, 1.2));
-      const key = JSON.stringify(h) + "|" + this.terrainVersion + "|" + JSON.stringify(near);
+      // A long walk can open a passage while both endpoints lie far from the walls.
+      const cuts = h.volumes.length > 1 ? JSON.stringify([...passages(w, h)]) : "";
+      const key = JSON.stringify(h) + "|" + this.terrainVersion + "|" + JSON.stringify(near) + "|" + cuts;
       let c = this.houseCache.get(h.id);
       if (!c || c.key !== key) {
         const hb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
