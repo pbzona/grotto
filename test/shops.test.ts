@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, grottoTies, type Prop, type ShopType } from "../src/world.ts";
 import { villagerVisits } from "../src/villagers.ts";
-import { seedCove, seedStarter } from "../src/seed.ts";
+import { seedStarter } from "../src/seed.ts";
 import { makeHouse } from "../src/house-model.ts";
 import { fitLandmark, landmarkClash } from "../src/placement.ts";
 import { WorldOps } from "../src/world-ops.ts";
@@ -251,10 +251,10 @@ test("placement order is symmetric: a landmark cannot be placed over a walkway",
 });
 
 test("cosmetic variants, rerolls and turns keep a placed landmark at its site", () => {
-  // Classic cove seed 5: the market at (38, 44.5) is the reported case.
-  const w = new World(); carveCove(w, "classic", 5); seedCove(new WorldOps(w), 5);
-  const market = [...w.props.values()].find(p => p.type === "market" && p.x > 35 && p.z > 40)!;
-  assert.ok(market, "seed 5 has a market on the far shore");
+  // Recreate the reported far-shore market without depending on generated buildings.
+  const w = new World(); carveCove(w, "classic", 5);
+  const market = new WorldOps(w).addProp("market", 38, 44.5, 0, 0.125);
+  assert.ok(fitLandmark(w, "market", market.x, market.z, market.seed, {}, false, market.id, market.rot, true).ok);
   const at = (p: Prop) => [p.x, p.z];
   const fixed = at(market);
   const vendor = new WorldOps(w).reviseProp(market.id, { opts: { ...market.opts, vendor: "flower" } });
@@ -336,4 +336,20 @@ test("harbour trades refuse unsuitable terrain without changing the cove", () =>
   w.heights.fill(0);
   for (const type of ["netYard", "bathhouse", "storehouse"] as const) assert.equal(ops.placeLandmark(type, 24, 24, .5).ok, false);
   assert.equal(w.props.size, 0);
+});
+
+test("a market faces the exact bearing of an oblique dock and keeps its contact after reroll", () => {
+  const w = new World(), ops = new WorldOps(w);
+  w.heights.fill(2);
+  const tip = ops.addNode(19, 25, DECK_Y);
+  ops.addEdge(ops.addNode(14, 23, DECK_Y), tip);
+  const preview = fitLandmark(w, "market", 21, 26, 0.36, {}, false);
+  const result = ops.placeLandmark("market", 21, 26, 0.36, {}, false);
+  assert.ok(result.ok && preview.ok);
+  assert.equal(result.value.rot, preview.rot);
+  assert.ok(Math.abs(Math.tan(preview.rot - Math.PI / 2) - 2 / 5) < 1e-8);
+  const next = ops.reviseProp(result.value.id, { seed: 0.28 });
+  assert.ok(next.ok);
+  const door = shopEntrance(next.value);
+  assert.ok(Math.hypot(door.x - tip.x, door.z - tip.z) < 1e-8);
 });

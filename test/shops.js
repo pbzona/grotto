@@ -60,7 +60,7 @@
   browse('Landmarks'); ok('Buildings offers both landmarks', offers('hull', 'lighthouse'));
   t.buildingChoice = 'market'; t.shopHeading = null; t.hover = { x: 10, z: 9 };
   const first = t.fitAt('market', 10, 9); t.rotate(); const turned = t.fitAt('market', 10, 9);
-  ok('R turns a market entrance', first.ok && turned.ok && Math.abs(Math.cos(turned.rot - first.rot)) < 0.01);
+  ok('R turns a market entrance', first.ok && turned.ok && Math.abs(Math.cos(turned.rot - first.rot) - Math.cos(Math.PI / 12)) < 1e-6);
   t.shopHeading = null;
   ok('market can sit on a slope near the village', t.fitAt('market', 16, 18).ok);
   ok('bakery can sit near the village', t.fitAt('bakery', 16, 18).ok);
@@ -147,7 +147,7 @@
   ok('a market vendor can be chosen explicitly', marketVendor(0.125, 'flower') === 2 && marketVendor(0.125, 'fruit') === 1 && marketVendor(0.125, 'fish') === 0);
   const before = w.props.size;
   t.buildingChoice = 'market'; t.shopHeading = null;
-  const v = new (g.camera.position.constructor)(38, 0.2, 32).project(g.camera), rect = c.getBoundingClientRect();
+  const v = new (g.camera.position.constructor)(17, 0.2, 33).project(g.camera), rect = c.getBoundingClientRect();
   click([rect.left + (v.x + 1) * rect.width / 2, rect.top + (1 - v.y) * rect.height / 2]); a.update(0);
   const waterMarket = [...w.props.values()].at(-1);
   ok('market can be placed over the cove water', w.props.size === before + 1 && waterMarket.type === 'market' && w.isWater(waterMarket.x, waterMarket.z));

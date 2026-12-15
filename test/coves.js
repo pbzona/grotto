@@ -2,7 +2,7 @@
   const g = window.__grotto, a = g.app, w = g.world, results = [];
   const { villagerHomes } = await import('/src/houses.ts');
   const { villagerVisits } = await import('/src/villagers.ts');
-  const { marketVendor } = await import('/src/shops.ts');
+  const { isShop } = await import('/src/world.ts');
   const ok = (name, condition) => { if (!condition) throw new Error(name); results.push('PASS ' + name); };
   const btn = label => [...document.querySelectorAll('#menu .btn')].find(b => b.textContent.startsWith(label));
   const heights = () => Array.from(w.heights).join(',');
@@ -14,14 +14,14 @@
   const { propBase } = await import('/src/props.ts');
   const { planSloop } = await import('/src/voyages.ts');
   const DECK_PROPS = ['crates', 'barrels', 'crane', 'lantern', 'nets', 'laundry'];
-  const shops = () => [...w.props.values()].filter(p => ['market', 'bakery', 'boatyard'].includes(p.type));
+  const shops = () => [...w.props.values()].filter(p => isShop(p.type));
   const dry = () => [...w.props.values()].filter(p => DECK_PROPS.includes(p.type)).every(p => propBase(w, p) > 0.25);
   const gentle = () => [...w.edges.values()].every(e => slopeOf(w.nodes.get(e.a), w.nodes.get(e.b)) <= MAX_STAIR + 1e-6 && Math.hypot(w.nodes.get(e.a).x - w.nodes.get(e.b).x, w.nodes.get(e.a).z - w.nodes.get(e.b).z) >= 0.3);
   let sloops = 0;
   for (const kind of ['classic', 'fjord', 'islets', 'estuary']) for (let s = 1; s <= 12; s++) {
     a.newCove(kind, s);
-    if (shops().length < 2 || shops().length > 3) throw new Error(`${kind} ${s}: expected two or three shops, got ${shops().length}`);
-    if (!gentle() || villagerHomes(w).length !== w.houses.size || w.houses.size < 3) throw new Error(`${kind} ${s}: steep stairs or a stranded house`);
+    if (shops().length) throw new Error(`${kind} ${s}: expected no prebuilt shops`);
+    if (!gentle() || villagerHomes(w).length !== w.houses.size || w.houses.size !== 3) throw new Error(`${kind} ${s}: expected three connected houses with climbable stairs`);
     if (!dry()) throw new Error(`${kind} ${s}: a deck prop stands in the water`);
     if (planSloop(w)) sloops++;
     a.update(0); g.updateVillagers(1);
@@ -30,11 +30,10 @@
   }
   ok('most villages have a berth for their sloop', sloops >= 28);
   a.starter();
-  ok('starter has two or three shops', shops().length >= 2 && shops().length <= 3);
+  ok('starter has a single market', shops().length === 1 && shops()[0].type === 'market');
   ok('starter has a connected market for villagers to visit', villagerVisits(w).some(v => shops().some(p => p.id === v.id)));
-  ok('starter markets have different vendors', new Set(shops().filter(p => p.type === 'market').map(p => marketVendor(p.seed))).size >= 2);
-  results.push('PASS every preset seed 1-12 has two or three shops');
-  results.push('PASS every preset seed 1-12 has climbable stairs and connected houses');
+  results.push('PASS every preset seed 1-12 leaves shop placement to the player');
+  results.push('PASS every preset seed 1-12 has climbable stairs and three connected houses');
   results.push('PASS every preset seed 1-12 has a grotto tied to the village by walkway');
   const start = JSON.stringify(w.save());
   ok('starter stairs are climbable, with no stubby steps', gentle());
@@ -51,7 +50,7 @@
     const before = heights();
     btn(label).click(); a.update(0);
     ok(`${label} replaces the land`, a.cove.kind === kind && a.cove.seed > 0 && heights() !== before && !a.edits.active);
-    ok(`${label} opens with a small connected village`, w.houses.size >= 2 && villagerHomes(w).length === w.houses.size && w.props.size >= 4);
+    ok(`${label} opens with a small connected village`, w.houses.size >= 2 && w.houses.size <= 3 && villagerHomes(w).length === w.houses.size && w.props.size >= 4);
     ok(`${label} walkways run at right angles`, square());
     ok(`${label} stairs are climbable, with no stubby steps`, gentle());
     const seed = a.cove.seed, land = heights();
