@@ -137,6 +137,7 @@ export class Tools {
   private ndc = new THREE.Vector2();
   private drag: Drag | null = null;
   private hover: THREE.Vector3 | null = null;
+  private bearingSpot: THREE.Vector3 | null = null;
   /** With the remove tool: what a click would take right now, shown tinted before it goes. */
   private eraseAim: Selection | null = null;
   private eraseKey = "";
@@ -220,6 +221,7 @@ export class Tools {
   setTool(t: ToolId) {
     if (this.drag) this.cancelDrag();
     if (this.tool === "walk" && t !== "walk") this.endChain();
+    this.bearingSpot = null;
     this.tool = t; this.eraseAim = null; this.eraseStale = false;
     if (t !== "select") this.select(null);
     this.updateGhost(); this.onChange?.();
@@ -399,6 +401,8 @@ export class Tools {
     if (!d) {
       if (this.tool === "select") { this.hoverHandles(); return; }
       this.hover = this.tool === "walk" || this.tool === "prop" || this.placingSpecial ? this.placeSpot() : this.ground();
+      // Keep the last unobscured aim point while the mouse travels down to the shelf.
+      if (this.tool === "house" && this.ndc.y > -0.2 && this.hover) this.bearingSpot = this.hover;
       if (this.tool === "erase") this.eraseAim = this.aimErase();
       this.updateGhost();
       return;
@@ -542,6 +546,45 @@ export class Tools {
   // ---------- keyboard-facing actions ----------
   setBrush(b: number) { this.brush = Math.max(0.5, Math.min(6, b)); this.updateBrush(); this.onChange?.(); }
   nudgeLift(dir: number) { this.walkLift = Math.max(-2, Math.min(8, this.walkLift + dir * 0.25)); this.updateGhost(); this.onChange?.(); }
+  /** Keep a visible preview when the pointer has left the canvas for the shelf. */
+  previewHeading(angle: number | null) {
+    if (this.placingSpecial) this.shopHeading = angle;
+    else this.houseHeading = angle;
+    if (!this.hover && this.bearingSpot) {
+      const p = this.bearingSpot.clone().project(this.app.d.camera);
+      if (Math.abs(p.x) < 0.94 && p.y > -0.3 && p.y < 0.9) this.hover = this.bearingSpot;
+    }
+    if (!this.hover) {
+      this.ray.setFromCamera(new THREE.Vector2(0, 0.08), this.app.d.camera);
+      this.hover = this.placingSpecial ? this.surface() : this.ground();
+    }
+    this.updateGhost();
+  }
+
+  /** Keyboard turns and live inspector drags share placement validation. */
+  setBearing(rot: number) {
+    const s = this.sel;
+    if (!s || (s.kind !== "house" && s.kind !== "prop")) return;
+    const house = s.kind === "house" ? this.world.houses.get(s.id) : undefined;
+    if (s.kind === "house" && !house) return;
+    const live = this.app.edits.active;
+    if (!live) this.app.begin();
+    const result = house ? this.turnHouse(house, rot)
+      : this.app.ops.reviseProp(s.id, { rot });
+    if (!result.ok) {
+      if (!live) this.app.cancel();
+      this.toast(result.why);
+      return;
+    }
+    this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight();
+    if (!live) this.onChange?.();
+  }
+  private turnHouse(h: House, rot: number) {
+    const v = h.volumes[0];
+    const frame = h.frame ?? { x: (v.x0 + v.x1) / 2, z: (v.z0 + v.z1) / 2 };
+    return this.app.ops.replaceHouse(h.id, { ...h, frame: { ...frame, rot } }, { origin: h, doors: doorEnds(this.world, h) });
+  }
+
   rotate(dir = 1) {
     const turn = (a: number) => (a + dir * Math.PI / 12 + 2 * Math.PI) % (2 * Math.PI);
     if (this.tool === "prop" || this.placingSpecial) {
@@ -558,22 +601,10 @@ export class Tools {
     const s = this.sel;
     if (s?.kind === "prop") {
       const p = this.world.props.get(s.id);
-      if (p && p.type !== "grotto") {
-        this.app.begin();
-        const rot = p.rot + (p.type === "hull" ? Math.PI : isShop(p.type) ? dir * Math.PI / 12 : Math.PI / 4);
-        const result = this.app.ops.reviseProp(p.id, { rot });
-        if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
-        this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight();
-      }
-    }
-    else if (s?.kind === "house") {
-      const h = this.world.houses.get(s.id); if (!h) return;
-      const v = h.volumes[0];
-      const frame = h.frame ?? { x: (v.x0 + v.x1) / 2, z: (v.z0 + v.z1) / 2, rot: 0 };
-      this.app.begin();
-      const result = this.app.ops.replaceHouse(h.id, { ...h, frame: { ...frame, rot: turn(frame.rot) } }, { origin: h, doors: doorEnds(this.world, h) });
-      if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
-      this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight(); this.onChange?.();
+      if (p && p.type !== "grotto") this.setBearing(isShop(p.type) ? turn(p.rot) : p.rot + (p.type === "hull" ? Math.PI : Math.PI / 4));
+    } else if (s?.kind === "house") {
+      const h = this.world.houses.get(s.id);
+      if (h) this.setBearing(turn(h.frame?.rot ?? 0));
     }
   }
   deleteSelection() {
@@ -630,6 +661,7 @@ export class Tools {
   }
   private ghostSeed = Math.random();
   private previewBearing = 0;
+  onAutoBearing?: (angle: number) => void;
   houseHeading: number | null = null;
   /** Would this house hang off a drop too steep to stand on? A house already there may still move to somewhere no worse. */
   private steep(h: House, before?: number) {
@@ -1351,6 +1383,7 @@ export class Tools {
       else if (this.hover) r = this.rectFrom(this.hover, this.hover, false);
       if (!r) return setG(null);
       const proposal = this.previewHouse(r);
+      if (this.houseHeading === null) this.onAutoBearing?.(this.previewBearing);
       const result = this.app.ops.previewHouse(proposal, !this.bypassSnap);
       const { house, world, dock } = result.ok ? result.value : { house: proposal, world: w, dock: null };
       const mb = new MeshBuilder();
@@ -1364,6 +1397,7 @@ export class Tools {
       const type = this.placingType;
       if (isLandmark(type)) {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
+        if (isShop(type) && this.shopHeading === null && f.ok) this.onAutoBearing?.(f.rot);
         const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: this.ghostOpts };
         const mb = new MeshBuilder();
         buildOneProp(f.boarding?.graph ?? w, mb, gp, { lights: [], foam: [] });

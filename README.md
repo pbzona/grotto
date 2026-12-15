@@ -33,7 +33,7 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 
 **Three more places in Buildings → Shops:** The Net-Menders’ Yard fits gentle banks and sheltered shallows. The Cliff Bathhouse needs a rising bank behind its steaming pools. The Smugglers’ Storehouse sits across the waterline, with the loading doors inland and a hidden hatch facing the sea. Aim near the right terrain and the preview finds a site; `R` turns the entrance. Connect a walk to the front landing for visitors. Select a building and choose Reroll to change its details. These are player-placed, not added to generated villages.
 
-**Building angles:** On Auto, homes follow nearby walks when they can make a door. Shops try 24 bearings and can face straight down a pier at its exact angle. Use `R` or `Shift+R` to turn a home or shop by 15° in either direction, or use the Bearing controls. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
+**Building angles:** On Auto, homes follow nearby walks when they can make a door. Shops try 24 bearings and can face straight down a pier at its exact angle. Drag the **Bearing** slider to rotate a home or shop before or after placing it. Arrow keys fine-tune by 1°; `R` and `Shift+R` turn by 15°. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
 
 **Connecting houses and walks:** A turquoise marker shows when a new house will connect to a nearby
 walkway end or split a span at its door. Walkways also snap to nearby exposed walls. Hold Cmd or
