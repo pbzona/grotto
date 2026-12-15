@@ -14,7 +14,7 @@ import { landingRadius, deckHit } from "../../model/walk-profile.ts";
 import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
 import { buildOneProp } from "../../geometry/props.ts";
 import { buildBoat, boatFreeboard } from "../../geometry/boats.ts";
-import { PROP_INFO, surfaceAt, propProblem, propRadius, ROCK_SIZES } from "../../model/prop-rules.ts";
+import { PROP_INFO, surfaceAt, fitPalm, propProblem, propRadius, ROCK_SIZES } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
 import type { WalkTarget } from "../../model/world-ops.ts";
 import { doorEnds, liftVolumes, type HouseEdit } from "../../model/house-ops.ts";
@@ -997,7 +997,7 @@ export class Tools {
     const chk = this.propCheck(type, x, z);
     if (!chk.ok) { this.toast(chk.why ?? "Won't fit there"); return; }
     this.app.begin();
-    this.app.addProp(type, x, z, this.propRot, this.propSeed, type === "rock" ? this.rockScale : 1);
+    this.app.addProp(type, x, z, chk.prop.rot, this.propSeed, chk.prop.scale);
     this.propSeed = Math.random();
     this.app.changed({ structures: true });
     this.updateGhost();
@@ -1065,19 +1065,19 @@ export class Tools {
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
         return this.ghosts.set(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
       }
-      const p = { id: "ghost", type, x: Math.round(this.hover.x * 10) / 10, z: Math.round(this.hover.z * 10) / 10, rot: this.propRot, seed: this.propSeed, scale: type === "rock" ? this.rockScale : 1 };
+      const { prop: p, ok } = this.propCheck(type, Math.round(this.hover.x * 10) / 10, Math.round(this.hover.z * 10) / 10);
       if (PROP_INFO[type].water) {
         const b = buildBoat(p, this.app.d.mats.ghost);
         const g = b.mesh.geometry;
         const m = new THREE.Matrix4().makeRotationY(-p.rot).setPosition(p.x, WATER_Y + boatFreeboard(p.type), p.z);
         g.applyMatrix4(m);
-        return this.ghosts.set(g, !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, PROP_INFO[p.type].r * 0.8] });
+        return this.ghosts.set(g, !ok, { circle: [p.x, p.z, PROP_INFO[p.type].r * 0.8] });
       }
       const mb = new MeshBuilder();
       buildOneProp(w, mb, p, { lights: [], foam: [] });
       // on a walkway the ring lies on its boards, not on the ground or sea beneath
       const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.visibleHeight(p.x, p.z), WATER_Y) + 0.05;
-      return this.ghosts.set(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
+      return this.ghosts.set(mb.toGeometry(), !ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
     }
     if (this.tool === "walk" && this.hover) {
       const mb = new MeshBuilder();
@@ -1141,9 +1141,11 @@ export class Tools {
   /** A quiet reason while hovering a spot a landmark can't use (rate-limited so it doesn't flicker). */
   private toastSoft(msg: string) { const now = performance.now(); if (now - this.softT > 1800) { this.softT = now; this.toast(msg); } }
   /** Can this prop go here? The ghost turns coral when not, and placing is refused with the same reason. */
-  propCheck(type: PropType, x: number, z: number): { ok: boolean; why?: string } {
-    const why = propProblem(this.world, { type, x, z, rot: this.propRot, seed: this.propSeed, scale: type === "rock" ? this.rockScale : 1 });
-    return why ? { ok: false, why } : { ok: true };
+  propCheck(type: PropType, x: number, z: number) {
+    const candidate = { id: "ghost", type, x, z, rot: this.propRot, seed: this.propSeed, scale: type === "rock" ? this.rockScale : 1 };
+    const prop = type === "palm" ? fitPalm(this.world, candidate) : candidate;
+    const why = propProblem(this.world, prop);
+    return { prop, ok: !why, why: why ?? undefined };
   }
 
   /** WASD / arrow keys pan the camera target; called every frame. */

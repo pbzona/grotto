@@ -103,6 +103,17 @@ export function palmPierces(world: World, p: Prop) {
   return false;
 }
 
+/** Keep the chosen lean if it fits. Otherwise try away from the obstruction,
+ * then the remaining compass directions, without moving the root. */
+export function fitPalm(world: World, p: Prop): Prop {
+  if (!palmPierces(world, p)) return p;
+  for (const step of [4, 3, -3, 2, -2, 1, -1]) {
+    const candidate = { ...p, rot: p.rot + step * Math.PI / 4 };
+    if (!palmPierces(world, candidate)) return candidate;
+  }
+  return p;
+}
+
 /** Is a walkway within r of this point (edges as capsules, landings as discs)? */
 function nearWalk(world: World, x: number, z: number, r: number) {
   for (const n of world.nodes.values()) if (world.edgesOf(n.id).length && Math.hypot(n.x - x, n.z - z) < landingRadius(world, n) + r) return true;

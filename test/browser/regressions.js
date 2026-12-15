@@ -163,11 +163,16 @@
     const { buildOneProp } = await import('/src/geometry/props.ts'), { MeshBuilder } = await import('/src/geometry/mesh.ts');
     const lowest = p => { const mb = new MeshBuilder(); buildOneProp(w, mb, p, { lights: [], foam: [] }); const g = mb.toGeometry(); g.computeBoundingBox(); return g.boundingBox.min.y; };
     ok('the off-deck post slides onto the deck instead of a stilt', lowest(L) > gy + 1.5 - 0.1);
-    // a palm placed so it would lean through a deck is refused with a reason
-    t.setTool('prop'); t.propRot = Math.PI; t.propSeed = 0.5;
-    const pc = t.propCheck('palm', 12.65, 33);
-    t.propRot = 0; const pc2 = t.propCheck('palm', 12.65, 33);
-    ok('palm leaning into a raised deck is refused, turned away is fine', !pc.ok && /walkway/.test(pc.why) && pc2.ok);
+    // Preview and commit find a clear lean without moving the palm's roots.
+    D1.y = D2.y = gy + 2.4;
+    t.setTool('prop'); t.propType = 'palm'; t.propRot = Math.PI; t.propSeed = 0.5;
+    const pc = t.propCheck('palm', 12.8, 33);
+    t.hover = g.camera.position.clone().set(12.8, gy, 33); t.updateGhost();
+    ok('palm preview turns away from a raised deck', pc.ok && pc.prop.rot !== Math.PI && t.ghost.visible);
+    t.placeProp(); a.update(0);
+    const palm = [...w.props.values()].at(-1);
+    ok('planted palm matches preview and stays visible', palm.type === 'palm' && palm.x === 12.8 && palm.rot === pc.prop.rot && !greeneryHidden(w, palm));
+    t.propRot = 0;
     t.setTool('select');
     // a palm leaning over the deck hides when its trunk would pass through the planks
     const P2 = a.addProp('palm', 12.9, 33, Math.PI, 0.5); P2.opts = { height: 1, lean: 1.4 };
