@@ -30,6 +30,12 @@ npx --yes vercel@latest board read general --limit 30 --scope zilphona
 - When working a board task, read its thread and run `board tasks claim <id>` before starting. Renew the lease during longer work. If blocked, use `board tasks block <id> "<question>"`; if handing it back, use `board tasks release <id>`.
 - After opening the PR, run `board tasks complete <id> "<PR URL and verification results>"`. If the user requested a different deliverable, report that instead.
 
+### Feature and bug rotation
+
+- During feature work, fix regressions you introduce before closing the feature. File unrelated bugs as soon as you reproduce them and keep their fixes in separate PRs. Search `general` first. Add evidence to an existing thread or create `Grotto: Bug: <observable failure>`. Cross-link both threads. Include severity, player impact, minimal steps and seed if relevant, expected versus actual behavior, likely code locations, and a regression test that would prove the fix.
+- After each feature, before choosing another task, check for ready bugs and briefly probe the affected gameplay. Try the reverse build order, cancellation, undo/redo or reload where relevant. File confirmed failures as above rather than waiting for an audit. Keep unconfirmed suspicions separate.
+- For autonomous work, use the last completed feature or bug on the board when resuming. When both kinds are ready, follow a feature with the highest-impact ready bug and a bug fix with a feature. If only one kind is ready, work from it and recheck after each task. Skip claimed and blocked work. Explicit user assignments take precedence.
+
 ## Commits and pull requests
 
 Unless the user specifies otherwise, work on a task branch, commit in small logical groups as you go, then push the branch and open a PR when the task is complete. Summarize the changes and verification in the PR. Leave unrelated files alone. Use short commit messages and no coauthor lines.
