@@ -1,3 +1,4 @@
+import { tavernAt } from "./hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "./app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, RoofType, WATER_Y, DECK_Y, Prop, isLandmark, isShop, SHOP_DIMS, BOATYARD_SLIP, shopDoorAt, hullDims, grottoDims, grottoTies, QUAY_HALF, GROTTO_OPTS, propOpt } from "./world.ts";
@@ -97,9 +98,10 @@ export class Tools {
   ghostOpts: Prop["opts"] = {};
   private fitCache: { key: string; fit: Fit } | null = null;
   fitAt(type: PropType, x: number, z: number, selfId = "ghost", seed = this.propSeed, opts = this.ghostOpts, flip = this.landFlip): Fit {
-    const key = [type, Math.round(x * 4), Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
+    const key = [type, this.bypassSnap, type === "hull" ? x : Math.round(x * 4), type === "hull" ? z : Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
     if (this.fitCache?.key === key) return this.fitCache.fit;
-    const fit = fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
+    const fit = type === "hull" ? this.app.ops.planTavern(x, z, seed, opts, flip, this.bypassSnap, selfId)
+      : fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
     this.fitCache = { key, fit };
     return fit;
   }
@@ -1066,7 +1068,7 @@ export class Tools {
     if (sn?.kind === "node") return { kind: "node", ...sn.node, snap: "node" };
     const q = this.bypassSnap ? null : this.quayAt(p);
     if (q) return { kind: "new", x: q.x, z: q.z, y: DECK_Y, pad: 0, snap: "quay" };
-    const shop = this.bypassSnap ? null : shopDoorAt(w, p.x, p.z);
+    const shop = this.bypassSnap ? null : tavernAt(w, p.x, p.z) ?? shopDoorAt(w, p.x, p.z);
     if (shop) return { kind: "new", x: shop.x, z: shop.z, y: shop.y, pad: 0, snap: "door" };
     if (sn?.kind === "edge") return { kind: "edge", id: sn.edge.id, t: sn.t, x: sn.x, y: sn.y, z: sn.z, pad: 0, snap: "edge" };
     // Level runs start at the chosen cut depth. During the first drag, that offset
@@ -1150,7 +1152,7 @@ export class Tools {
       const f = this.fitAt(type, p.x, p.z);
       if (!f.ok) { this.toast(f.why ?? "Won't fit here"); return; }
       this.app.begin();
-      const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined);
+      const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined, this.bypassSnap);
       if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
       this.propSeed = Math.random(); // keep any explicitly chosen variants for the next site
       this.app.recordChange(result.change);
@@ -1278,7 +1280,11 @@ export class Tools {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
         const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: this.ghostOpts };
         const mb = new MeshBuilder();
-        buildOneProp(w, mb, gp, { lights: [], foam: [] });
+        buildOneProp(f.boarding?.graph ?? w, mb, gp, { lights: [], foam: [] });
+        if (f.boarding) {
+          buildWalkPreview(w, f.boarding.graph, mb);
+          this.snapMarker(mb, f.boarding.join, 0.52);
+        }
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
         return setG(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
       }

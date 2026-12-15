@@ -2,7 +2,8 @@ import { junctionProblem, walkProfile } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, MAX_LEVEL, PAINT_CH, isGreenery, isLandmark, isShop, houseRoofReach, grottoTieAt, shopDoorAt, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, isStairs, clampStair } from "./walkway-rules.ts";
 import { doorOf, houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
-import { fitLandmark, landmarkClash } from "./placement.ts";
+import { boardingRoutes, clearApproach, hullAccess } from "./hull-access.ts";
+import { fitLandmark, landmarkClash, type Fit } from "./placement.ts";
 import { propProblem } from "./prop-rules.ts";
 import { editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
@@ -326,6 +327,7 @@ export class WorldOps {
       const n = w.nodes.get(id); if (!n || n.pad > 0) continue;
       const es = w.edgesOf(id); if (es.length !== 2) continue;
       const [e1, e2] = es;
+      if (e1.tavern || e2.tavern) continue;
       if (e1.style !== e2.style || e1.style !== "deck" || Math.abs(e1.width - e2.width) > 1e-3 || e1.rail !== e2.rail) continue;
       const A = w.nodes.get(e1.a === id ? e1.b : e1.a)!, B = w.nodes.get(e2.a === id ? e2.b : e2.a)!;
       if (A === B || w.edgesOf(A.id).some(e => e.a === B.id || e.b === B.id)) continue;
@@ -404,6 +406,8 @@ export class WorldOps {
     } else {
       if (!w.props.has(target.id)) return null;
       out.props.push(target.id);
+      const spur = [...w.edges.values()].filter(e => e.tavern === target.id);
+      out.edges.push(...spur.map(e => e.id)); out.nodes.push(...orphaned(spur));
     }
     return out;
   }
@@ -634,15 +638,65 @@ export class WorldOps {
     return { structures: true };
   }
 
+  /** Rank only legal shore sites. All graph writes, including span splits, are provisional. */
+  planTavern(x: number, z: number, seed: number, opts: Prop["opts"], flip: boolean, bypass: boolean, id = "ghost"): Fit {
+    const sites: Fit[] = [];
+    let standalone: Fit;
+    if (flip) {
+      const original = this.planTavern(x, z, seed, opts, false, bypass, id);
+      const turned = { x: original.x, z: original.z, rot: original.rot + Math.PI };
+      const why = landmarkClash(this.world, { ...turned, id, type: "hull", seed, opts });
+      if (!original.ok || why) return { ...turned, ok: false, why: why ?? original.why };
+      standalone = { ...turned, ok: true }; sites.push(standalone);
+    } else standalone = fitLandmark(this.world, "hull", x, z, seed, opts, false, id, undefined, false, bypass ? undefined : sites);
+    if (bypass || !standalone.ok || !this.world.edges.size) return standalone;
+    let best = standalone, cost = Infinity;
+    const clear = this.clearLandmarks();
+    for (const [rank, site] of sites.entries()) {
+      const p: Prop = { id, type: "hull", seed, opts, x: site.x, z: site.z, rot: site.rot };
+      for (const { points, target, join, length } of boardingRoutes(this.world, p)) {
+        const score = length + Math.hypot(x - p.x, z - p.z) + rank * 0.05;
+        if (score >= cost) break;
+        if (!clearApproach(this.world, points, join, target)) continue;
+        const graph = this.previewWorld(), ops = new WorldOps(graph);
+        const junction = ops.walkTarget(target);
+        if (!junction) continue;
+        const nodes = points.map(q => ops.addNode(q.x, q.z, q.y));
+        nodes.push(junction);
+        for (let i = 1; i < nodes.length; i++) ops.addEdge(nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
+        graph.props.set(id, p);
+        if (junctionProblem(graph, nodes.map(n => n.id), this.world) || landmarkClash(graph, p) || ops.walkwayClash(clear)) continue;
+        best = { ...site, boarding: { graph, join } }; cost = score;
+      }
+    }
+    return best;
+  }
+
+  /** Remove only the auto-built spur. Keep player branches and their posts. */
+  private detachTavern(id: string) {
+    const w = this.world, ends = new Set<string>();
+    for (const e of w.edges.values()) if (e.tavern === id) {
+      ends.add(e.a); ends.add(e.b); w.edges.delete(e.id);
+    }
+    for (const key of ends) if (!w.edgesOf(key).length && !w.nodes.get(key)?.pad) w.nodes.delete(key);
+    this.mergeInline(ends);
+  }
+
   /** Fit, validate and add a landmark using the same solver as the placement ghost. */
-  placeLandmark(type: PropType, x: number, z: number, seed: number, opts?: Prop["opts"], flip = false, heading?: number): EditResult<Prop> {
+  placeLandmark(type: PropType, x: number, z: number, seed: number, opts?: Prop["opts"], flip = false, heading?: number, bypass = false): EditResult<Prop> {
     if (!isLandmark(type) || ![x, z, seed].every(Number.isFinite)) return { ok: false, why: "Invalid landmark" };
-    const fit = fitLandmark(this.world, type, x, z, seed, opts, flip, "ghost", heading);
+    const id = uid("p");
+    const fit = type === "hull" ? this.planTavern(x, z, seed, opts, flip, bypass, id)
+      : fitLandmark(this.world, type, x, z, seed, opts, flip, "ghost", heading);
     if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
-    const p: Prop = { id: uid("p"), type, x: fit.x, z: fit.z, rot: fit.rot, seed, ...(opts && Object.keys(opts).length ? { opts: { ...opts } } : {}) };
+    if (fit.boarding) {
+      this.world.nodes = fit.boarding.graph.nodes;
+      this.world.edges = fit.boarding.graph.edges;
+    }
+    const p: Prop = { id, type, x: fit.x, z: fit.z, rot: fit.rot, seed, ...(opts && Object.keys(opts).length ? { opts: { ...opts } } : {}) };
     this.world.props.set(p.id, p);
     if (type === "grotto") this.world.rebuildCarving();
-    return { ok: true, value: p, change: propChange(type) };
+    return { ok: true, value: p, change: fit.boarding ? this.structureChange(true) : propChange(type) };
   }
 
   /** A rejected revision leaves the live prop untouched, including its grotto carving. */
@@ -651,24 +705,33 @@ export class WorldOps {
     if (!current) return { ok: false, why: "Prop no longer exists" };
     const candidate = { ...current, ...patch };
     if (![candidate.x, candidate.z, candidate.rot, candidate.seed].every(Number.isFinite)) return { ok: false, why: "Invalid prop position or variant" };
+    const scratch = current.type === "hull" && [...this.world.edges.values()].some(e => e.tavern === id) ? this.previewWorld() : null;
+    if (scratch) new WorldOps(scratch).detachTavern(id);
     if (candidate.scale !== undefined && (!Number.isFinite(candidate.scale) || candidate.scale < 0.1 || candidate.scale > 5)) return { ok: false, why: "Invalid prop size" };
     if (isLandmark(candidate.type)) {
       const moving = patch.x !== undefined || patch.z !== undefined;
       // Cosmetic/rotation edits validate in place. Only an already-clashing legacy site may search nearby to repair.
       const conflicted = !moving && !!landmarkClash(this.world, current);
-      const fit = fitLandmark(this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving || !conflicted);
+      const fit = fitLandmark(scratch ?? this.world, candidate.type, candidate.x, candidate.z, candidate.seed, candidate.opts, false, id, candidate.rot, moving || !conflicted);
       if (!fit.ok) return { ok: false, why: fit.why ?? "Won't fit here" };
       if (isShop(candidate.type) && patch.rot !== undefined && Math.cos(fit.rot - candidate.rot) < 0.99) return { ok: false, why: "That entrance won't fit here" };
       candidate.x = moving || conflicted ? fit.x : current.x;
       candidate.z = moving || conflicted ? fit.z : current.z;
       if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0 ? Math.PI : 0);
       if (!moving && !conflicted) {
-        const clash = landmarkClash(this.world, candidate);
+        const clash = landmarkClash(scratch ?? this.world, candidate);
         if (clash) return { ok: false, why: clash };
       }
     } else {
       const why = propProblem(this.world, candidate);
       if (why) return { ok: false, why };
+    }
+    if (scratch) {
+      if (landmarkClash(scratch, candidate)) return { ok: false, why: "That approach is blocked" };
+      const a = hullAccess(this.world, current).landing, b = hullAccess(scratch, candidate).landing;
+      if (Math.hypot(a.x - b.x, a.z - b.z, a.y - b.y) > 0.01) {
+        this.world.nodes = scratch.nodes; this.world.edges = scratch.edges;
+      }
     }
     this.world.props.set(id, candidate);
     if (candidate.type === "grotto") this.world.rebuildCarving();
@@ -752,6 +815,7 @@ export class WorldOps {
   removeProp(id: string): WorldChange | null {
     const p = this.world.props.get(id);
     if (!p) return null;
+    if (p.type === "hull") this.detachTavern(id);
     this.world.props.delete(id);
     if (p.type === "grotto") this.world.rebuildCarving();
     return propChange(p.type);

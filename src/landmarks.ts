@@ -1,4 +1,5 @@
-import { WATER_Y, N, propOpt, HULL_OPTS, GROTTO_OPTS, GROTTO_SINK, GROTTO_DECK, ARM_Z0, ARM_Z1, grottoQuays, grottoProfile, grottoWall, hullDims, grottoDims, fbm, type World, type Prop } from "./world.ts";
+import { hullAccess } from "./hull-access.ts";
+import { WATER_Y, N, propOpt, HULL_OPTS, GROTTO_OPTS, GROTTO_SINK, GROTTO_DECK, ARM_Z0, ARM_Z1, grottoQuays, grottoProfile, grottoWall, grottoDims, fbm, type World, type Prop } from "./world.ts";
 import { MeshBuilder, M, hexRGB, rng, lerp3, add, type V3 } from "./mesh.ts";
 import type { Light } from "./houses.ts";
 import { PALETTES } from "./houses.ts";
@@ -174,26 +175,11 @@ export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
 }
 
 // ---------------- hull tavern ----------------
-/** Ground-fitted pose: pitch follows the beach, roll cants toward the low side, the keel beds into the sand. */
-export function hullPose(w: World, p: Prop) {
-  const { len, wid, dep } = hullDims(p);
-  const r = rng(p.seed + 0.77);
-  const c = Math.cos(p.rot), s = Math.sin(p.rot);
-  const G = (lx: number, lz: number) => H(w, p.x + lx * c - lz * s, p.z + lx * s + lz * c);
-  const gB = G(0, len * 0.4), gS = G(0, -len * 0.4), gP = G(-wid * 0.45, 0), gR = G(wid * 0.45, 0);
-  const gs: number[] = []; for (let k = -2; k <= 2; k++) for (const lx of [-wid * 0.3, 0, wid * 0.3]) gs.push(G(lx, k * len * 0.18));
-  const mean = gs.reduce((a, b) => a + b, 0) / gs.length;
-  const pitch = Math.max(-0.2, Math.min(0.2, Math.atan2(gB - gS, len * 0.8))) + (r() - 0.5) * 0.05;
-  const side = Math.atan2(gR - gP, wid * 0.9);
-  const cant = (r() < 0.5 ? -1 : 1) * (0.06 + r() * 0.1);
-  const roll = Math.max(-0.28, Math.min(0.28, side * 0.8 + cant));
-  const keel = Math.max(mean - dep * 0.3, WATER_Y - dep * 0.6);
-  return { pitch, roll, y0: keel + dep, len, wid, dep };
-}
+export { hullPose } from "./hull-access.ts";
 
 export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
   const r = rng(p.seed);
-  const pose = hullPose(w, p);
+  const pose = hullAccess(w, p);
   const { len, wid, dep, pitch, roll, y0 } = pose;
   const cabin = propOpt(p, "cabin", HULL_OPTS.cabin), roof = propOpt(p, "roof", HULL_OPTS.roof);
   const masts = propOpt(p, "masts", HULL_OPTS.masts), annex = propOpt(p, "annex", HULL_OPTS.annex);
@@ -224,12 +210,8 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     Lp([-wid * 0.5 - 0.4, -0.4, z], 1.8, 0.3);
   }
   // cabin: built level (only the hull follows the ground), anchored where the deck meets the cabin's middle
-  const cw = wid * 0.37;
-  const [cz0, cz1, ch] = cabin === "stern" ? [-len * 0.42, -len * 0.04, 1.8] : cabin === "tall" ? [-len * 0.28, len * 0.22, 2.35] : [-len * 0.32, len * 0.3, 1.25];
-  const base = 0.13, ry = base + ch, czm = (cz0 + cz1) / 2;
-  let deckTop = -Infinity;
-  for (const [x, z] of [[-cw, cz0], [cw, cz0], [cw, cz1], [-cw, cz1]]) deckTop = Math.max(deckTop, toWorld([x, base, z])[1]);
-  const lvlY = deckTop - base; // the cabin floor sits on the deck's highest corner, walls run down into the hull at the low side
+  const { cw, cz0, cz1, ch, base, ry, czm, dz, footLx, landing } = pose;
+  const lvlY = pose.threshold - base;
   const level = (q: V3): V3 => { const hx = q[0], hz = q[2]; const b = toWorld([0, 0, 0]); return [b[0] + hx * c - hz * s, lvlY + q[1], b[2] + hx * s + hz * c]; };
   const Lv = (q: V3, rr: number, i: number) => { const t = level(q); L.push({ x: t[0], y: t[1], z: t[2], r: rr, i }); };
   mb.xf = level;
@@ -240,11 +222,15 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
   const rows = cabin === "tall" ? [0.45, 1.55] : [0.42];
   for (const wy of rows) for (let k = 0; k < 3; k++) {
     const z = cz0 + (k + 0.5) * (cz1 - cz0) / 3;
-    mb.paint([0.2, 0.3, 0.33], M.glass);
-    mb.box([-cw - 0.03, base + wy, z - 0.22], [-cw + 0.02, base + wy + 0.42, z + 0.22]); mb.box([cw - 0.02, base + wy, z - 0.22], [cw + 0.03, base + wy + 0.42, z + 0.22]);
-    mb.paint(trimC, M.plank);
-    mb.box([-cw - 0.06, base + wy - 0.05, z - 0.27], [-cw - 0.02, base + wy, z + 0.27]); mb.box([cw + 0.02, base + wy - 0.05, z - 0.27], [cw + 0.06, base + wy, z + 0.27]);
-    Lv([-cw - 0.3, base + wy + 0.2, z], 1.4, 0.22);
+    for (const side of [-1, 1]) {
+      if (side < 0 && wy < 1 && Math.abs(z - dz) < 0.6) continue;
+      const x = side * cw;
+      mb.paint([0.2, 0.3, 0.33], M.glass);
+      mb.box([x - 0.03, base + wy, z - 0.22], [x + 0.03, base + wy + 0.42, z + 0.22]);
+      mb.paint(trimC, M.plank);
+      mb.box([x + side * 0.04 - 0.02, base + wy - 0.05, z - 0.27], [x + side * 0.04 + 0.02, base + wy, z + 0.27]);
+      if (side < 0) Lv([-cw - 0.3, base + wy + 0.2, z], 1.4, 0.22);
+    }
   }
   // roof
   const ov = 0.28;
@@ -284,7 +270,6 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     mb.paint(hexRGB("#ffcf80"), M.lamp); mb.box([-0.06, ry + 0.75, czm - 0.06], [0.06, ry + 0.92, czm + 0.06]); Lv([0, ry + 0.8, czm], 2.2, 0.5);
   }
   // door on the port side, at whichever deck end is free
-  const dz = cabin === "stern" ? cz1 - 0.8 : czm + 0.3;
   mb.paint(trimC, M.plank); mb.box([-cw - 0.04, base, dz - 0.3], [-cw + 0.01, base + 0.95, dz + 0.3]);
   mb.paint(hexRGB("#2e2a26"), M.metal); mb.box([-cw - 0.12, base + 1.02, dz - 0.35], [-cw - 0.04, base + 1.05, dz - 0.25]);
   mb.paint(hexRGB("#ffd08a"), M.lamp); mb.box([-cw - 0.14, base + 0.86, dz - 0.36], [-cw - 0.04, base + 1.02, dz - 0.24]);
@@ -323,26 +308,41 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
   // ---- things on the ground: yaw only, absolute heights ----
   mb.xf = flat;
   const doorW = level([-cw - 0.04, base, dz]);
-  const footLx = -wid * 0.5 - 1.2;
-  const gFoot = G(footLx, dz);
-  // steps (or a gangplank) from the ground to the door
-  const rise = doorW[1] - gFoot;
-  if (rise > 0.15) {
-    const n = Math.max(2, Math.ceil(rise / 0.22));
-    mb.paint(hexRGB("#9c7b58"), M.plank);
-    for (let i = 0; i < n; i++) {
-      const x0 = footLx + (i / n) * (-cw - footLx - 0.05), x1 = footLx + ((i + 1) / n) * (-cw - footLx - 0.05);
-      mb.box([x0, gFoot - 0.3, dz - 0.35], [x1, gFoot + ((i + 1) / n) * rise, dz + 0.35]);
+  const gFoot = landing.y;
+  // A supported half-landing receives either a new approach or a later walk.
+  mb.paint(hexRGB("#604831"), M.plank);
+  for (const x of [footLx - 0.28, footLx + 0.28]) for (const z of [dz - 0.32, dz + 0.32]) {
+    const ground = G(x, z);
+    if (ground < gFoot) mb.cyl(x, z, ground - 0.16, gFoot - 0.04, 0.065, 0.06, 6);
+  }
+  mb.paint(hexRGB("#9c7b58"), M.plank);
+  for (let i = 0; i < 4; i++) mb.box([footLx - 0.4 + i * 0.2, gFoot - 0.1, dz - 0.43], [footLx - 0.21 + i * 0.2, gFoot, dz + 0.43]);
+  const rise = doorW[1] - gFoot, steps = Math.max(1, Math.ceil(Math.abs(rise) / 0.2));
+  const run = (-cw - 0.04 - footLx - 0.4) / steps;
+  for (let i = 0; i < steps; i++) {
+    const x = footLx + 0.4 + i * run, y = gFoot + rise * (i + 1) / steps;
+    mb.box([x, y - 0.09, dz - 0.38], [x + run, y, dz + 0.38]);
+  }
+  for (const z of [dz - 0.29, dz + 0.29]) mb.beam([footLx + 0.3, gFoot - 0.08, z], [-cw, doorW[1] - 0.08, z], [0, 0, 1], 0.06, 0.09);
+  // A beach stair is unnecessary once a walk occupies the approach.
+  if (![...w.nodes.values()].some(n => Math.hypot(n.x - landing.x, n.z - landing.z) < 0.06)) {
+    const beach = G(footLx - 0.75, dz), drop = gFoot - beach;
+    if (beach > WATER_Y && drop > 0.18) {
+      const count = Math.min(5, Math.ceil(drop / 0.2));
+      for (let k = 1; k <= count; k++) {
+        const x = footLx - 0.4 - k * 0.21;
+        mb.box([x, beach - 0.15, dz - 0.38], [x + 0.21, gFoot - drop * k / (count + 1), dz + 0.38]);
+      }
     }
   }
   // sign on a post
-  const sgx = footLx - 0.3, sgz = dz + 1.1, gs = G(sgx, sgz);
+  const sgx = footLx + 0.75, sgz = dz + 0.86, gs = G(sgx, sgz);
   mb.paint(hexRGB("#6b4a33"), M.plank); mb.cyl(sgx, sgz, gs - 0.2, gs + 1.6, 0.04, 0.04, 6);
   mb.paint(hexRGB(["#e6a676", "#86b3a4", "#d9a84e"][Math.floor(r() * 3)]), M.plank); mb.box([sgx - 0.05, gs + 1.1, sgz - 0.4], [sgx + 0.03, gs + 1.5, sgz + 0.4]);
   Lp([footLx, gFoot + 1, dz], 3, 0.9, true);
   // annex beside the hull on the door side
   if (annex !== "none") {
-    const ax0 = -wid / 2 - 2.3, ax1 = -wid / 2 - 0.15, az0 = -1.1, az1 = 1.7;
+    const ax0 = -wid / 2 - 2.3, ax1 = -wid / 2 - 0.15, az0 = 0.25, az1 = 3.05;
     const gMax = Math.max(G(ax0, az0), G(ax1, az0), G(ax0, az1), G(ax1, az1), WATER_Y);
     const dy = gMax + 0.35;
     mb.paint(hexRGB("#4c3b2e"), M.plank);
@@ -380,8 +380,8 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     else if (r() < 0.25 && g > WATER_Y + 0.3) { mb.paint(hexRGB("#8e9656"), M.leaf); mb.blob([lx * 1.12, g + 0.1, lz * 1.06], [0.25, 0.18, 0.25], r() * 99, 0); }
   }
   // props by the door
-  barrel(mb, footLx - 0.2, dz - 0.9, G(footLx - 0.2, dz - 0.9), r);
-  if (r() < 0.6) { mb.paint(hexRGB("#9a7650"), M.plank); const x = footLx + 0.1, z = dz - 1.6, g = G(x, z); mb.box([x - 0.25, g, z - 0.25], [x + 0.25, g + 0.45, z + 0.25]); }
+  barrel(mb, footLx + 0.72, dz - 0.9, G(footLx + 0.72, dz - 0.9), r);
+  if (r() < 0.6) { mb.paint(hexRGB("#9a7650"), M.plank); const x = footLx + 0.8, z = dz - 1.6, g = G(x, z); mb.box([x - 0.25, g, z - 0.25], [x + 0.25, g + 0.45, z + 0.25]); }
 }
 
 export function buildLighthouseBase(mb: MeshBuilder, w: World, p: Prop, y: number) {
