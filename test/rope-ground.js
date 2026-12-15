@@ -51,6 +51,37 @@
   if (low(vertices()) > DECK_Y - 0.3) throw new Error('short rope span no longer sags');
   a.x = 6; b.x = 22; b.y = DECK_Y + 5;
   if (low(vertices()) < WATER_Y + 0.15) throw new Error('rope span climbing from a dock dips into the sea');
+  // A post set back from a cliff should not leave a missing strip of boards.
+  const { buildWalkPreview } = await import('/src/walks.ts');
+  const empty = new World();
+  for (const [dz, width, right] of [[0, 0.9, 13], [6, 1.7, 10]]) {
+    w.heights.fill(2);
+    for (let i = 0; i < 54; i++) for (let j = 0; j < 54; j++) if (i < 16 || i >= 24) w.setLevel(i, j, i < 16 ? 13 : right);
+    a.x = 14; a.y = 4.2; b.x = 26; b.z = 20 + dz; b.y = w.height(b.x, b.z) + 0.2;
+    w.edges.get('bridge').width = width;
+    const mesh = new MeshBuilder(), preview = new MeshBuilder();
+    buildWalks(w, mesh, { lights: [], foam: [] }); buildWalkPreview(empty, w, preview);
+    if (mesh.pos.length !== preview.pos.length || mesh.pos.some((p, i) => p !== preview.pos[i])) throw new Error('bridge preview differs from built span');
+    const length = Math.hypot(12, dz), boards = [[length, length]];
+    for (let i = 0; i < mesh.pos.length; i += 3) {
+      const [x, y, z] = mesh.pos.slice(i, i + 3), mat = mesh.mat[i / 3];
+      const board = mat === M.plank && mesh.col[i] > 0.2;
+      if ((board || mat === M.cloth) && y <= w.height(x, z)) throw new Error(`buried rope or plank at ${x},${z}`);
+    }
+    // Project triangle intervals, not individual vertices: the bank boards are wider.
+    for (let i = 0; i < mesh.idx.length; i += 3) {
+      const k = mesh.idx[i];
+      if (mesh.mat[k] !== M.plank || mesh.col[3 * k] <= 0.2) continue;
+      const ds = mesh.idx.slice(i, i + 3).map(v => ((mesh.pos[v * 3] - a.x) * 12 + (mesh.pos[v * 3 + 2] - a.z) * dz) / length);
+      boards.push([Math.min(...ds), Math.max(...ds)]);
+    }
+    let reach = 0;
+    for (const [lo, hi] of boards.sort((u, v) => u[0] - v[0])) {
+      if (lo - reach > 0.11) throw new Error(`missing boards between ${reach} and ${lo}`);
+      reach = Math.max(reach, hi);
+    }
+  }
+  w.heights.fill(0);
   // Sample only the landing mesh, not the rail ends already supplied by each span.
   const nodeVertices = id => {
     const mb = new MeshBuilder(); buildWalks(w, mb, { lights: [], foam: [] });
@@ -103,5 +134,5 @@
   if (nodeVertices(corner.id).length) throw new Error('tavern landing still has pier-end fittings');
   corner.z += 0.2;
   if (!nodeVertices(corner.id).length) throw new Error('nearby independent pier lost its fittings');
-  return 'PASS long rope span stays clear of the water\nPASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing\nPASS dock rails follow exposed corners, bends, pads and junctions\nPASS only exact tavern ties suppress pier fittings';
+  return 'PASS rope bridge planks and cables clear both banks in preview and placement\nPASS long rope span stays clear of the water\nPASS grounded rope span has railings without buried decking\nPASS suspended rope span keeps its deck\nPASS mixed span changes from decking to ground-level railing\nPASS rail follows ground rising between posts\nPASS ground-level rope junction has no landing\nPASS dock rails follow exposed corners, bends, pads and junctions\nPASS only exact tavern ties suppress pier fittings';
 })()

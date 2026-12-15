@@ -119,6 +119,66 @@ function trimFor(world: World, n: WalkNode, w: number, e?: WalkEdge) {
   return 0;
 }
 
+/** A rope crossing starts hanging at the bank lips, not at the player's posts.
+ * Sample the whole tread width: on a diagonal the uphill stringer reaches land first.
+ * This is derived at rebuild time and never changes the terrain or saved graph. */
+function ropeCrossing(world: World, a: WalkNode, b: WalkNode, width: number, s0: number, s1: number) {
+  const length = Math.hypot(b.x - a.x, b.z - a.z), run = s1 - s0;
+  if (run < 0.3 || !length) return null;
+  const ux = (b.x - a.x) / length, uz = (b.z - a.z) / length;
+  const count = Math.ceil(run / 0.12), step = run / count;
+  const half = width * 0.425 + 0.03, across = Math.ceil(half / 0.15);
+  const bank = Array.from({ length: count + 1 }, (_, i) => {
+    const d = s0 + i * step, x = a.x + ux * d, z = a.z + uz * d;
+    let high = -Infinity;
+    for (let j = -across; j <= across; j++) {
+      const offset = half * j / across;
+      high = Math.max(high, world.height(x - uz * offset, z + ux * offset));
+    }
+    return high;
+  });
+  // Keep rope fences on solid ground and ramps down to a trail. A ravine or a
+  // raised bridge needs continuous planks, even where the natural sag meets land.
+  const gap = bank.some((g, i) => g < bank[0] + (bank[count] - bank[0]) * i / count - 0.45);
+  if (!gap && Math.min(a.y - bank[0], b.y - bank[count]) < 0.3) return null;
+  // A settled post can be slightly downhill of the rim. Find the last solid
+  // sample before the drop, even when the post itself has daylight beneath it.
+  const lip = (first: number, dir: number, y: number) => {
+    let last = first;
+    for (let i = first; i >= 0 && i <= count && bank[i] > y - 0.8; i += dir) {
+      if (bank[i] > y - 0.32) last = i;
+    }
+    return last;
+  };
+  const left = lip(0, 1, a.y), right = lip(count, -1, b.y);
+  if (right - left < 2) return null;
+  const start = s0 + left * step, end = s0 + right * step;
+  // Allow for the plank ends, rope thickness and terrain triangles between samples.
+  // Spread any remaining high spot over the neighbouring boards rather than popping
+  // a single board up. A ridge too tall to reach stays a ground-level rope trail.
+  const heights = bank.map((g, i) => Math.max(g, bank[i - 1] ?? g, bank[i + 1] ?? g) + 0.14);
+  let grade = 0.32;
+  for (let i = 1; i < count; i++) {
+    grade = Math.max(grade, (heights[i] - a.y) / (i * step), (heights[i] - b.y) / ((count - i) * step));
+  }
+  const drop = step * Math.min(grade, MAX_STAIR);
+  for (let i = 1; i <= count; i++) heights[i] = Math.max(heights[i], heights[i - 1] - drop);
+  for (let i = count - 1; i >= 0; i--) heights[i] = Math.max(heights[i], heights[i + 1] - drop);
+  if (heights[0] > a.y + 0.04 || heights[count] > b.y + 0.04) return null;
+  heights[0] = a.y; heights[count] = b.y;
+  const ay = Math.max(a.y, heights[left]), by = Math.max(b.y, heights[right]);
+  const sag = ropeSag(end - start, ay, by);
+  const yAt = (d: number) => {
+    const t = Math.max(0, Math.min(1, (d - start) / (end - start)));
+    const q = Math.max(0, Math.min(count, (d - s0) / step)), i = Math.min(count - 1, Math.floor(q));
+    const deck = q < left ? a.y + (ay - a.y) * q / left
+      : q > right ? b.y + (by - b.y) * (count - q) / (count - right)
+      : ay + (by - ay) * t - sag * Math.sin(Math.PI * t);
+    return Math.max(deck, heights[i] + (heights[i + 1] - heights[i]) * (q - i));
+  };
+  return { start, end, sag, yAt };
+}
+
 /** Distance along A→B is horizontal. Landings are level, including on the low end of stairs.
  * Mesh, standing planes and walkers share the same profile; walkers smooth over individual risers. */
 export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode) {
@@ -130,7 +190,8 @@ export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode)
   const s0 = ta * scale, s1 = L - tb * scale, rise = B.y - A.y;
   const stairs = e.style !== "rope" && (isStairs(A, B) || Math.abs(rise) > (s1 - s0) * 0.42);
   const steps = stairs ? Math.max(2, Math.ceil(Math.abs(rise) / 0.21)) : 0;
-  const sag = e.style === "rope" ? ropeSag(L, A.y, B.y) : 0;
+  const crossing = e.style === "rope" ? ropeCrossing(world, A, B, e.width, s0, s1) : null;
+  const sag = crossing?.sag ?? (e.style === "rope" ? ropeSag(s1 - s0, A.y, B.y) : 0);
   // Long boardwalks recover the original grade at midspan, away from each trimmed approach.
   const inset = Math.max(ta, tb);
   const recover = e.style === "deck" && !stairs && rise !== 0 && inset > 0 && Math.abs(rise) <= (L - 2 * inset) * 0.42;
@@ -138,11 +199,12 @@ export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode)
   const yAt = (d: number) => {
     if (d <= s0) return A.y;
     if (d >= s1) return B.y;
+    if (crossing) return crossing.yAt(d);
     let t = (d - s0) / (s1 - s0);
     if (recover) t = d < L / 2 ? (d - s0) / (L - 2 * s0) : 1 - (s1 - d) / (2 * s1 - L);
     return A.y + rise * t - sag * Math.sin(Math.PI * t);
   };
-  return { s0, s1, yAt, stairs, steps, breaks, sag };
+  return { s0, s1, yAt, stairs, steps, breaks, sag, crossing };
 }
 type Point = [number, number];
 
