@@ -20,3 +20,5 @@ Added three homes on the east lane with a railed stair to the grotto walk. Eight
 Sea grotto: compared seeds 17, 34 and 85 at two distances. A projecting sandstone lip now clears both quay arms. All 132 tests and WebGL/WebGPU browser suites passed. Design-only sketches are attached on the board.
 
 Lighthouse hillside: preserve straight flights across stone/timber seams and check tread clearance before adding a terrace post. Tested conversions in both orders, undo/redo and angled runs on the 54×54 starter. Final pnpm run check (132 tests) and pnpm run test:browser passed.
+
+Harbour chart and inspector: selected the lighter composition over the bound sketchbook. Paired 1280 and 390 views, checked slider rejection and cancellation, disclosure/focus restoration and tailored prop cards. pnpm run check (132) and both browser backends passed.

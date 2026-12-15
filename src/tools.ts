@@ -184,6 +184,9 @@ export class Tools {
       this.shift = e.shiftKey;
       this.setBypassSnap(e.metaKey || e.ctrlKey || e.key === "Meta" || e.key === "Control");
       if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
+      // A range can rebuild its panel on change. Never queue its arrow for a
+      // later frame after focus has moved away from the original input.
+      if (e.code.startsWith("Arrow") && typingIn(document.activeElement)) { this.keys.delete(e.code); return; }
       if (PAN_KEYS.has(e.code)) this.keys.add(e.code);
     });
     window.addEventListener("keyup", e => {
@@ -614,11 +617,11 @@ export class Tools {
   /** Panel/keyboard edits on the selected house. */
   houseEdit(op: HouseEdit["kind"], val?: unknown) {
     const s = this.sel; if (s?.kind !== "house") return;
-    const live = op === "pitch" || op === "curve" || op === "overhang";
+    const live = this.app.edits.active && (op === "pitch" || op === "curve" || op === "overhang");
     if (!this.app.edits.active) this.app.begin();
     const action = op === "ridge" ? { kind: op } : { kind: op, value: op === "reroll" ? Math.random() : val };
     const result = this.app.ops.editHouse(s.id, s.vi, action as HouseEdit);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+    if (!result.ok) { if (!live) this.app.cancel(); this.toast(result.why); return; }
     if (result.value.vi !== s.vi) this.sel = { ...s, vi: result.value.vi };
     this.app.recordChange(result.change);
     this.refreshHandles();
