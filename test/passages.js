@@ -113,8 +113,12 @@
     const handle = tools.handles.children.find(m => m.userData.handle?.t === 'seg' && m.userData.handle.a === 21);
     if (!handle) throw new Error('No wing handle');
     const { x, y, z } = handle.position;
-    pointer('pointermove', x, y, z); pointer('pointerdown', x, y, z);
+    pointer('pointermove', x, y, z);
+    ok('wing handle highlights without a tooltip', tools.layer.hot === handle && tools.handleLabel.hidden);
+    const toast = document.querySelector('#toast').textContent;
+    pointer('pointerdown', x, y, z);
     for (const depth of [0.5, 1.5, 3]) pointer('pointermove', x, y, 19 + depth);
+    ok('crossing the walk stays quiet', document.querySelector('#toast').textContent === toast);
     draw(); opening('wing drag preview');
     pointer(end, x, y, 22); draw();
   }

@@ -41,10 +41,10 @@
   assert('Buildings opens its catalog shelf', shown(shelf()));
   browse('Shops', 'bakery'); choose('bakery');
   assert('shop choice arms bakery placement', tools.placingType === 'bakery');
-  const bearing = () => document.querySelector('#panel input[type=range][aria-label="Bearing"]');
+  const bearing = () => document.querySelector('#panel input[type=range][aria-label="Rotation"]');
   const automatic = () => shelf().querySelector('.bearing button');
   const setAngle = degrees => { const i = bearing(); i.value = degrees; i.dispatchEvent(new Event('input')); };
-  assert('shop bearing starts on Auto', automatic().getAttribute('aria-pressed') === 'true');
+  assert('shop rotation starts on Auto', automatic().getAttribute('aria-pressed') === 'true');
   setAngle(-37);
   assert('shop drag rotates the ghost without a world edit', Math.abs(tools.shopHeading + 37 * Math.PI / 180) < 1e-7 && !app.edits.active && (tools.ghost.visible || tools.ghostBad.visible));
   automatic().click();
@@ -66,7 +66,7 @@
   setAngle(28);
   assert('home rotation stays visible from the shelf', tools.ghost.visible && !app.edits.active && automatic().getAttribute('aria-pressed') === 'false');
   bearing().dispatchEvent(new Event('pointercancel'));
-  assert('cancel restores automatic bearing', tools.houseHeading === null && automatic().getAttribute('aria-pressed') === 'true');
+  assert('cancel restores automatic rotation', tools.houseHeading === null && automatic().getAttribute('aria-pressed') === 'true');
   assert('shelf leaves the placement target accessible', document.elementFromPoint(...p) === canvas);
   for (const type of ['pointermove', 'pointerdown', 'pointerup']) pointer(type, p);
   app.update(0);
@@ -122,7 +122,7 @@
     }
   }
   const homeAngle = () => Math.round((world.houses.get(added[0].id).frame?.rot ?? 0) * 180 / Math.PI);
-  gesture('Bearing', 'replaceHouse', homeAngle, 17, 33);
+  gesture('Rotation', 'replaceHouse', homeAngle, 17, 33);
   app.undo(); app.update(0);
   const card = document.querySelector('#panel.inspector');
   assert('inspector clears toolbar', card.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top);
@@ -144,7 +144,7 @@
     const prop = [...world.props.values()].find(p => p.type === type);
     tools.select({ kind: 'prop', id: prop.id });
     if (type === 'market') {
-      assert('placed shops have a bearing slider', shown(bearing()));
+      assert('placed shops have a rotation slider', shown(bearing()));
       const original = prop.rot;
       setAngle(92); setAngle(94); setAngle(88); bearing().dispatchEvent(new Event('change'));
       assert('a shop drag is one undo step', Math.abs(world.props.get(prop.id).rot - 94 * Math.PI / 180) < 1e-6 && app.undo() && world.props.get(prop.id).rot === original);

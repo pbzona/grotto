@@ -740,8 +740,8 @@ export class Tools {
     const hnd = this.pickHandle();
     this.layer.setHot(hnd);
     this.dom.style.cursor = hnd ? "grab" : "";
-    this.handleLabel.hidden = !hnd;
-    if (hnd) {
+    this.handleLabel.hidden = !hnd || hnd.userData.handle.t === "seg";
+    if (hnd && !this.handleLabel.hidden) {
       this.handleLabel.textContent = hnd.userData.label;
       this.positionHandleLabel(hnd);
     }
@@ -1015,7 +1015,8 @@ export class Tools {
     const key = JSON.stringify(vols);
     if (key === JSON.stringify(h.volumes)) return;
     const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols });
-    if (!result.ok) { this.toastSoft(result.why); return; }
+    // Partial overlap is expected while pulling a wing across a walk.
+    if (!result.ok) return;
     if (d.shift) {
       this.sel = { ...s, vi: vols.length - 1 };
       this.refreshHandles();
