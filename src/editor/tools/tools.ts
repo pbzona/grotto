@@ -1078,7 +1078,7 @@ export class Tools {
       const mb = new MeshBuilder();
       buildOneProp(w, mb, p, { lights: [], foam: [] });
       // on a walkway the ring lies on its boards, not on the ground or sea beneath
-      const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.height(p.x, p.z), WATER_Y) + 0.05;
+      const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.visibleHeight(p.x, p.z), WATER_Y) + 0.05;
       return this.ghosts.set(mb.toGeometry(), !this.propCheck(p.type, p.x, p.z).ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
     }
     if (this.tool === "walk" && this.hover) {

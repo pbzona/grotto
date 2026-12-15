@@ -98,7 +98,7 @@ export function footprintGeometry(w: World, f: Foot) {
   mb.paint([1, 1, 1], 0);
   for (const portal of f.portals ?? []) mb.tube(portal, 0.025, 4);
   const fixed = f.y;
-  const y = (x: number, z: number) => fixed ?? Math.max(w.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), WATER_Y) + 0.06;
+  const y = (x: number, z: number) => fixed ?? Math.max(w.visibleHeight(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), WATER_Y) + 0.06;
   mb.tube(pts.map(([x, z]) => [x, y(x, z), z] as [number, number, number]), 0.035, 4);
   return mb.toGeometry();
 }

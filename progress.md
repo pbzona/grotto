@@ -40,3 +40,5 @@ Covered passages: pull a room wing across one straight deck or cliff path, or dr
 Wing handles highlight without a tooltip or intermediate overlap warning. Home and shop sliders now read Rotation. Verified pnpm run check (200 tests) and pnpm run test:browser (1,092 passes).
 
 Rock clusters: Props → Green → Rock now offers Pebble, Rock and Boulder. Real clicks placed a five-stone group on the shore, with repeat placement and individual resizing. pnpm run check passed 201 tests and pnpm run test:browser passed 1,106 checks on WebGL/WebGPU.
+
+Grotto cliff props: land placement, previews and meshes share the visible terrain surface; boats retain the flooded channel. Verified palm and crates by mouse, model save/load, and browser undo/redo. pnpm run check (206 tests) and pnpm run test:browser passed.

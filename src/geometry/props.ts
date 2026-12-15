@@ -20,7 +20,7 @@ export function buildOneProp(world: World, mb: MeshBuilder, p: Prop, out: PropBu
   {
     mb.setOwner(`p:${p.id}`);
     const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p)
-      : p.type === "rock" && (p.scale ?? 1) > 1 ? world.height(p.x, p.z) - 0.06
+      : p.type === "rock" && (p.scale ?? 1) > 1 ? world.visibleHeight(p.x, p.z) - 0.06
       : isGreenery(p.type) ? groundBase(world, p.x, p.z, (p.type === "palm" ? 0.16 : 0.3) * (p.scale ?? 1)) : propBase(world, p);
     const c = Math.cos(p.rot), s = Math.sin(p.rot), sc = p.scale ?? 1;
     /** Local height of the surface under local point (lx, lz), relative to the base (<= 0): posts reach down to it. */

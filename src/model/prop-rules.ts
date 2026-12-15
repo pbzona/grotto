@@ -41,6 +41,13 @@ export function propBase(world: World, p: Prop) {
   return y;
 }
 
+function landmarkCovers(world: World, o: Prop, p: Pick<Prop, "x" | "z">, radius: number) {
+  if (!isLandmark(o.type)) return false;
+  // A restored cliff stands above the cave, not inside its footprint.
+  if (o.type === "grotto" && world.visibleSurface(p.x, p.z).kind === 3) return false;
+  return landmarkSamples(o).some(([x, z]) => Math.hypot(x - p.x, z - p.z) < radius);
+}
+
 /** Is this greenery covered by a walkway, a house or a landmark? Then it isn't drawn (it comes back if that goes). */
 export function greeneryHidden(world: World, p: Prop) {
   if (!isGreenery(p.type)) return false;
@@ -54,14 +61,14 @@ export function greeneryHidden(world: World, p: Prop) {
     const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2));
     if (Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z) < e.width / 2 + r + 0.1) return true;
   }
-  for (const o of world.props.values()) if (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 0.55 + r)) return true;
+  for (const o of world.props.values()) if (landmarkCovers(world, o, p, 0.55 + r)) return true;
   if (p.type === "palm" && palmPierces(world, p)) return true;
   return false;
 }
 
 /** Where a prop stands: the ground, or the deck of a walkway it sits on. */
 export function surfaceAt(world: World, x: number, z: number) {
-  return Math.max(world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), deckAt(world, x, z));
+  return Math.max(world.visibleHeight(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z))), deckAt(world, x, z));
 }
 
 /** Palm trunk shape from its seed and options (shared by the mesh and the walkway cover test). */
@@ -73,8 +80,8 @@ export function palmShape(p: Prop) {
 
 /** Greenery stands on the ground (never on a deck), with its base sunk to the low side so nothing floats on a slope. */
 export function groundBase(world: World, x: number, z: number, r: number) {
-  let lo = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
-  for (let k = 0; k < 8; k++) lo = Math.min(lo, world.height(Math.min(N, Math.max(0, x + Math.cos(k * 0.785) * r)), Math.min(N, Math.max(0, z + Math.sin(k * 0.785) * r))));
+  let lo = world.visibleHeight(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
+  for (let k = 0; k < 8; k++) lo = Math.min(lo, world.visibleHeight(Math.min(N, Math.max(0, x + Math.cos(k * 0.785) * r)), Math.min(N, Math.max(0, z + Math.sin(k * 0.785) * r))));
   return lo - 0.06;
 }
 
@@ -115,7 +122,7 @@ export function rockCovered(world: World, p: Pick<Prop, "x" | "z" | "type" | "sc
   const scale = p.scale ?? 1;
   const r = scale <= 1 ? 0.35 * scale + 0.1 : propRadius(p);
   if (world.houseAt(p.x, p.z, r) || nearWalk(world, p.x, p.z, r)) return true;
-  for (const o of world.props.values()) if (isLandmark(o.type) && landmarkSamples(o).some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 0.45 + r)) return true;
+  for (const o of world.props.values()) if (landmarkCovers(world, o, p, 0.45 + r)) return true;
   return false;
 }
 
@@ -139,7 +146,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
   const { x, z } = prop;
   if (![x, z].every(Number.isFinite)) return "Invalid prop position";
   if (x < 0.3 || z < 0.3 || x > N - 0.3 || z > N - 0.3) return "Too close to the edge";
-  const water = world.height(x, z) < WATER_Y - 0.25;
+  const water = (info.water ? world.height(x, z) : world.visibleHeight(x, z)) < WATER_Y - 0.25;
   if (info.water) {
     if (!water) return "Boats need water";
     if (world.houseAt(x, z, info.r * 0.5)) return "A house is in the way";
@@ -164,7 +171,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
   if (prop.type === "palm" || prop.type === "bougainvillea" || prop.type === "scrub") {
     if (water) return "Needs land to grow on";
     if (world.houseAt(x, z, 0.2) || onDeck(world, x, z) || nearWalk(world, x, z, 0.15)) return "Won't grow through a walkway or house";
-    const e = 0.35, sl = Math.max(Math.abs(world.height(x + e, z) - world.height(x - e, z)), Math.abs(world.height(x, z + e) - world.height(x, z - e))) / (2 * e);
+    const e = 0.35, sl = Math.max(Math.abs(world.visibleHeight(x + e, z) - world.visibleHeight(x - e, z)), Math.abs(world.visibleHeight(x, z + e) - world.visibleHeight(x, z - e))) / (2 * e);
     if (sl > 1.4) return "Too steep to take root";
     if (prop.type === "palm") {
       const palm: Prop = { id: prop.id ?? "ghost", type: prop.type, x, z, rot: prop.rot, seed: prop.seed, ...(prop.opts !== undefined ? { opts: prop.opts } : {}), ...(prop.scale !== undefined ? { scale: prop.scale } : {}) };

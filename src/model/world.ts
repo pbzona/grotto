@@ -6,7 +6,7 @@ import {
   houseLocal, houseBox, bounds, validFrame, roofBoxesOverlap,
   type Framed, type House, type WalkNode, type WalkEdge, type Prop,
 } from "./schema.ts";
-import { grottoCells } from "./grotto.ts";
+import { grottoCells, grottoDims, grottoDome, type GrottoDims } from "./grotto.ts";
 import { isLandmark, isShop, landmarkSamples, shopHouseOverlap } from "./shop-rules.ts";
 import { decodeWorld, encodeWorld } from "./save.ts";
 
@@ -105,10 +105,13 @@ export class World {
     return Math.min(this.heights[z * N + x], this.carveCaps[z * N + x]);
   }
   baseLevel(x: number, z: number) { x = Math.max(0, Math.min(N - 1, x | 0)); z = Math.max(0, Math.min(N - 1, z | 0)); return this.heights[z * N + x]; }
+  vaults: { x: number; z: number; c: number; s: number; g: GrottoDims }[] = [];
   rebuildCarving() {
+    this.vaults = [];
     this.carveCaps.fill(MAX_LEVEL);
     for (const p of this.props.values()) {
       if (p.type !== "grotto") continue;
+      this.vaults.push({ x: p.x, z: p.z, c: Math.cos(p.rot), s: Math.sin(p.rot), g: grottoDims(p) });
       p.carved = [];
       for (const { i, j, cap } of grottoCells(p)) {
         const k = j * N + i;
@@ -213,6 +216,23 @@ export class World {
     if (baseTerrain) return this.terraceHeight(x, z, true);
     return this.applyPathCuts(x, z, this.uncutHeight(x, z));
   }
+  /** What the ground looks like at (x,z): over a grotto the vault's cliff is shown uncarved, and cut where the shell rises out of it. */
+  visibleSurface(x: number, z: number): { y: number; kind: number } {
+    let y = this.height(x, z), kind = 0;
+    for (const v of this.vaults) {
+      const dx = x - v.x, dz = z - v.z, lx = dx * v.c + dz * v.s, lz = -dx * v.s + dz * v.c, { a, T, D } = v.g;
+      if (lz > 1 || lz < -D - 3 || Math.abs(lx) > a + T + 3) continue;
+      if (lz > -0.05) { if (Math.abs(lx) < a + 0.5 * T && !kind) kind = 2; continue; }
+      const o = this.applyPathCuts(x, z, this.height(x, z, true));
+      if (o <= y + 1e-3) continue;
+      if (lz >= -D - 0.2 && o - WATER_Y < grottoDome(v.g, lx, lz)) { if (kind !== 3) kind = 1; continue; }
+      kind = 3; y = Math.max(y, o);
+    }
+    return { y, kind };
+  }
+  visibleHeight(x: number, z: number) {
+    return this.vaults.length ? this.visibleSurface(x, z).y : this.height(x, z);
+  }
   /** Also used on the restored cliff above a grotto. Each cut can only lower the original surface. */
   applyPathCuts(x: number, z: number, surface: number) {
     if (!this.pathTiles.length) return surface;
@@ -294,7 +314,7 @@ export class World {
 
   clear() {
     this.houses.clear(); this.nodes.clear(); this.edges.clear(); this.props.clear();
-    this.carveCaps.fill(MAX_LEVEL); this.rebuildPathCuts(); this.paint.fill(0); this.version++;
+    this.rebuildCarving(); this.paint.fill(0); this.version++;
   }
 
   // ---------- serialisation ----------

@@ -1,6 +1,5 @@
 import * as THREE from "three/webgpu";
 import { housePoint, N, WATER_Y, fbm, BASE_Y, levelY, type World } from "../model/world.ts";
-import { grottoDims, grottoDome, type GrottoDims } from "../model/grotto.ts";
 import { hullDims, isShop, SHOP_DIMS } from "../model/shop-rules.ts";
 import { PALETTES } from "../model/house-model.ts";
 
@@ -24,7 +23,6 @@ export class WaterMap extends THREE.DataTexture {
   }
 }
 
-interface Vault { x: number; z: number; c: number; s: number; g: GrottoDims }
 
 /** Terrain mesh + the data textures the shaders read (paint weights, water depth / foam). */
 export class Terrain {
@@ -38,7 +36,6 @@ export class Terrain {
   private geo = new THREE.BufferGeometry();
   /** per vertex: 0 plain, 1 cut away over a grotto shell, 2 carved mouth, 3 restored ground over a vault */
   private kind = new Uint8Array(GRID * GRID);
-  private vaults: Vault[] = [];
   private world: World;
 
   constructor(world: World, mat: THREE.Material, cliffMat: THREE.Material) {
@@ -65,7 +62,6 @@ export class Terrain {
     const pos = this.geo.getAttribute("position") as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
     const e = 0.18;
-    this.vaults = [...w.props.values()].filter(p => p.type === "grotto").map(p => ({ x: p.x, z: p.z, c: Math.cos(p.rot), s: Math.sin(p.rot), g: grottoDims(p) }));
     const kind = this.kind;
     for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
       const x = i / RES, z = j / RES, k = j * GRID + i;
@@ -112,23 +108,8 @@ export class Terrain {
     this.buildSkirt();
   }
 
-  /** What the ground looks like at (x,z): over a grotto the vault's cliff is shown uncarved, and cut where the shell rises out of it. */
-  surface(x: number, z: number): { y: number; kind: number } {
-    const w = this.world;
-    let y = w.height(x, z), kind = 0;
-    for (const v of this.vaults) {
-      const dx = x - v.x, dz = z - v.z, lx = dx * v.c + dz * v.s, lz = -dx * v.s + dz * v.c, { a, T, D } = v.g;
-      if (lz > 1 || lz < -D - 3 || Math.abs(lx) > a + T + 3) continue;
-      if (lz > -0.05) { if (Math.abs(lx) < a + 0.5 * T && !kind) kind = 2; continue; }
-      const o = w.applyPathCuts(x, z, w.height(x, z, true));
-      if (o <= y + 1e-3) continue;
-      if (lz >= -D - 0.2 && o - WATER_Y < grottoDome(v.g, lx, lz)) { if (kind !== 3) kind = 1; continue; }
-      kind = 3; y = Math.max(y, o);
-    }
-    return { y, kind };
-  }
-  /** Ground height a pointer should land on: the visible surface, or the carved floor where the terrain is cut away. */
-  private shown(x: number, z: number) { if (!this.vaults.length) return this.world.height(x, z); const s = this.surface(x, z); return s.kind === 1 ? this.world.height(x, z) : s.y; }
+  surface(x: number, z: number) { return this.world.visibleSurface(x, z); }
+  private shown(x: number, z: number) { return this.world.visibleHeight(x, z); }
   private besideMouth(i: number, j: number) {
     for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
       const ii = i + a, jj = j + b;
@@ -137,7 +118,7 @@ export class Terrain {
     return false;
   }
   private toBrow(arr: Float32Array, k: number, x: number, z: number) {
-    for (const v of this.vaults) {
+    for (const v of this.world.vaults) {
       const dx = x - v.x, dz = z - v.z, lx = dx * v.c + dz * v.s, lz = -dx * v.s + dz * v.c;
       if (lz > 0.5 || lz < -1 || Math.abs(lx) > v.g.a + v.g.T + 1) continue;
       const bz = -0.08, wx = v.x + lx * v.c - bz * v.s, wz = v.z + lx * v.s + bz * v.c;

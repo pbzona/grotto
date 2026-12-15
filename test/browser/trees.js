@@ -52,6 +52,17 @@
   ok('inspector resizes one stone', w.props.get(rock.id).scale === 0.6 && [...w.props.values()].at(-1).scale === 2.5);
   a.undo(); a.update(0); ok('undo restores boulder', w.props.get(rock.id).scale === 2.5);
   a.redo(); a.update(0); ok('redo restores pebble', w.props.get(rock.id).scale === 0.6);
+  // A grass-topped cliff above the flooded channel supports a visible, editable palm.
+  w.clear(); w.heights.fill(18);
+  a.addProp('grotto', 20, 20, 0, 0.2); w.rebuildCarving(); a.markAll(); a.update(0);
+  t.setTool('prop'); t.propType = 'palm'; t.hover = point.clone().set(20, 6.5, 18); t.updateGhost();
+  t.ghost.geometry.computeBoundingBox();
+  ok('palm preview above the cave', t.propCheck('palm', 20, 18).ok && t.ghost.geometry.boundingBox.max.y > 7);
+  t.placeProp(); a.update(0);
+  const tree = [...w.props.values()].find(p => p.type === 'palm');
+  ok('palm above cave is pickable', tree && drawn(tree.id));
+  a.undo(); a.update(0); ok('undo leaves the grotto', w.props.size === 1 && w.height(20, 18) < 0);
+  a.redo(); a.update(0); ok('redo restores the palm above the grotto', tree && drawn(tree.id));
   void before;
   return R.join('\n');
 })()

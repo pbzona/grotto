@@ -135,7 +135,7 @@ export function populateHandles(L: HandleLayer, app: App, s: Selection, rv: Reve
     // in front of the prop, toward the camera, so the prop itself never hides it
     const r = propRadius(p) + 0.2, dx = cam.x - p.x, dz = cam.z - p.z, l = Math.hypot(dx, dz) || 1;
     const x = p.x + dx / l * r, z = p.z + dz / l * r;
-    L.add(V(x, Math.max(world.height(x, z), WATER_Y) + 0.25, z), { t: "propXZ", id: p.id }, { glyph: "move", label: `Move ${PROP_INFO[p.type].label.toLowerCase()}`, color: C.move });
+    L.add(V(x, Math.max(world.visibleHeight(x, z), WATER_Y) + 0.25, z), { t: "propXZ", id: p.id }, { glyph: "move", label: `Move ${PROP_INFO[p.type].label.toLowerCase()}`, color: C.move });
   }
 }
 
