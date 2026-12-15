@@ -6,7 +6,7 @@ import type { Light, Anchor, Face } from "./houses.ts";
 import { houseLayout, sideLine } from "./houses.ts";
 import { FLOOR_H } from "./world.ts";
 import { landingRadius, lanternPost } from "./walks.ts";
-import { PROP_INFO, surfaceAt, palmShape, palmPierces, groundBase } from "./prop-rules.ts";
+import { propRadius, rockCovered, PROP_INFO, surfaceAt, palmShape, palmPierces, groundBase } from "./prop-rules.ts";
 export { PROP_INFO, surfaceAt, palmPierces, groundBase } from "./prop-rules.ts";
 import { buildHullTavern, buildGrotto, buildLighthouseBase } from "./landmarks.ts";
 import { buildShop } from "./shops.ts";
@@ -33,6 +33,7 @@ export interface PropBuild { lights: Light[]; foam: { x: number; z: number; r: n
 /** Is this greenery covered by a walkway, a house or a landmark? Then it isn't drawn (it comes back if that goes). */
 export function greeneryHidden(world: World, p: Prop) {
   if (!isGreenery(p.type)) return false;
+  if (p.type === "rock") return rockCovered(world, p);
   const r = (p.type === "palm" ? 0.2 : 0.35) * (p.scale ?? 1);
   if (world.houseAt(p.x, p.z, r + 0.1)) return true;
   for (const n of world.nodes.values()) if (world.edgesOf(n.id).length && Math.hypot(n.x - p.x, n.z - p.z) < landingRadius(world, n) + r) return true;
@@ -56,7 +57,9 @@ export function buildProps(world: World, mb: MeshBuilder, out: PropBuild) {
 export function buildOneProp(world: World, mb: MeshBuilder, p: Prop, out: PropBuild) {
   {
     mb.setOwner(`p:${p.id}`);
-    const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p) : isGreenery(p.type) ? groundBase(world, p.x, p.z, (p.type === "palm" ? 0.16 : 0.3) * (p.scale ?? 1)) : propBase(world, p);
+    const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p)
+      : p.type === "rock" && (p.scale ?? 1) > 1 ? world.height(p.x, p.z) - 0.06
+      : isGreenery(p.type) ? groundBase(world, p.x, p.z, (p.type === "palm" ? 0.16 : 0.3) * (p.scale ?? 1)) : propBase(world, p);
     const c = Math.cos(p.rot), s = Math.sin(p.rot), sc = p.scale ?? 1;
     /** Local height of the surface under local point (lx, lz), relative to the base (<= 0): posts reach down to it. */
     foot = (lx: number, lz: number) => Math.min(0, (surfaceAt(world, p.x + (lx * c - lz * s) * sc, p.z + (lx * s + lz * c) * sc) - y) / sc);
@@ -152,7 +155,20 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: numbe
       break;
     }
     case "scrub": for (let i = 0; i < 3; i++) { mb.paint(hexRGB(["#7b8a4c", "#8e9656", "#6d7d45"][i]), M.leaf); mb.blob([(r() - 0.5) * 0.5, 0.15 + r() * 0.1, (r() - 0.5) * 0.5], [0.25, 0.2, 0.25], r() * 99, 0); } break;
-    case "rock": mb.paint(hexRGB("#d9a36c"), M.rock); mb.blob([0, 0.15, 0], [0.5, 0.35, 0.42], r() * 99, 1); mb.blob([0.35, 0.05, 0.25], [0.25, 0.18, 0.22], r() * 99, 0); break;
+    case "rock": {
+      // Keep the familiar pair at normal size. Larger stones grow an uneven
+      // sandstone crown and a low shoulder rather than looking like giant pebbles.
+      const size = p.scale ?? 1, bulk = Math.min(1, Math.max(0, (size - 1) / 1.5));
+      const main = r() * 99, chip = r() * 99, rise = bulk * (0.04 + r() * 0.12);
+      mb.paint(hexRGB("#d9a36c"), M.rock);
+      mb.blob([0, 0.15 + rise, 0], [0.5, 0.35 + rise, 0.42], main, 1);
+      mb.blob([0.35, 0.05 + foot(0.35, 0.25), 0.25], [0.25, 0.18, 0.22], chip, 0);
+      if (bulk > 0) {
+        mb.paint(hexRGB("#c58d5c"), M.rock);
+        mb.blob([-0.33, 0.04 * bulk + foot(-0.33, 0.16), 0.16], [0.26 * bulk, 0.24 * bulk, 0.23 * bulk], r() * 99, 0);
+      }
+      break;
+    }
     case "barrels": for (let i = 0; i < 3; i++) { const a = i * 2.1 + r(); barrel(mb, Math.cos(a) * 0.24, Math.sin(a) * 0.24, 0, r); } if (r() < 0.5) barrel(mb, 0, 0, 0.5, r); break;
     case "crates": {
       const cols = ["#9a7650", "#b08a5e", "#8a6a48"];
@@ -629,7 +645,7 @@ export function buildScatter(world: World, mb: MeshBuilder) {
     if (world.houseAt(x, z, r + 0.6)) return true;
     for (const p of world.props.values()) {
       if (isLandmark(p.type)) { for (const [sx, sz] of landmarkSamples(p)) if (Math.hypot(sx - x, sz - z) < r + 0.55) return true; }
-      else if (Math.hypot(p.x - x, p.z - z) < (PROP_INFO[p.type]?.r ?? 0.5) + r + 0.3) return true;
+      else if (Math.hypot(p.x - x, p.z - z) < propRadius(p) + r + 0.3) return true;
     }
     for (const n of world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < 1.2 + r) return true;
     for (const e of world.edges.values()) {
