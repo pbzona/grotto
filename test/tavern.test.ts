@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { World } from '../src/world.ts';
+import { Edits } from '../src/edits.ts';
+import { WorldOps } from '../src/world-ops.ts';
+import { clearApproach, hullAccess, tavernAt } from '../src/hull-access.ts';
+import { junctionProblem } from '../src/walk-profile.ts';
+import { landmarkClash } from '../src/placement.ts';
+
+function beach(style: 'deck' | 'path' = 'deck', end = 26) {
+  const w = new World(); w.heights.fill(6);
+  const ops = new WorldOps(w), y = style === 'path' ? .5 : 1;
+  const edge = ops.addEdge(ops.addNode(14, 14, y), ops.addNode(14, end, y), style, 1.1, true);
+  w.rebuildCarving();
+  return { w, ops, edge };
+}
+
+for (const [style, end, flip, annex] of [['deck', 26, false, 'none'], ['path', 26, false, 'deck'], ['deck', 19, false, 'none'], ['deck', 26, true, 'shack']] as const) {
+  test(`boarding from ${style} ending at ${end}, flipped=${flip}, annex=${annex}`, () => {
+    const { w, ops } = beach(style, end), history = new Edits(w);
+    const before = w.save(), opts = { size: 0, annex };
+    const preview = ops.planTavern(20, 20, .34, opts, flip, false);
+    assert.ok(preview.boarding);
+    assert.deepEqual(w.save(), before);
+    history.begin();
+    const placed = ops.placeLandmark('hull', 20, 20, .34, opts, flip);
+    assert.ok(placed.ok); const p = placed.value;
+    assert.equal(p.rot, preview.rot);
+    const coords = (world: World) => [...world.nodes.values()].map(({ x, y, z }) => [x, y, z]);
+    assert.deepEqual(coords(w), coords(preview.boarding.graph));
+    const access = hullAccess(w, p);
+    assert.ok(coords(w).some(([x,y,z]) => Math.hypot(x-access.landing.x, y-access.landing.y, z-access.landing.z) < 1e-6));
+    assert.equal(landmarkClash(w, p), null);
+    assert.equal(junctionProblem(w, w.nodes.keys()), null);
+    assert.equal([...w.edges.values()].filter(e => e.tavern === p.id).length, flip ? 2 : 1);
+    assert.equal([...w.edges.values()].filter(e => e.rail).length, end === 19 ? 1 : 2);
+    history.commit(); const saved = w.save();
+    assert.ok(history.undo()); assert.deepEqual(w.save(), before);
+    assert.ok(history.redo()); assert.deepEqual(w.save(), saved);
+    w.load(saved); assert.deepEqual(w.save(), saved);
+    const invalid = structuredClone(saved); invalid.edges.at(-1)!.tavern = 'missing';
+    assert.throws(() => w.load(invalid)); assert.deepEqual(w.save(), saved);
+    history.begin(); ops.removeProp(p.id); history.cancel(); assert.deepEqual(w.save(), saved);
+    assert.ok(ops.reviseProp(p.id, { x: 34, z: 34 }).ok);
+    assert.ok([...w.edges.values()].every(e => !e.tavern));
+    w.load(saved); ops.removeProp(p.id);
+    assert.ok([...w.edges.values()].every(e => e.rail && !e.tavern));
+    for (const n of w.nodes.values()) assert.ok(w.edgesOf(n.id).length);
+  });
+}
+
+test('bypass keeps the beach site independent; a later walk reaches its landing', () => {
+  const { w, ops, edge } = beach('deck', 19);
+  const result = ops.placeLandmark('hull', 20, 20, .34, { size: 0, annex: 'none' }, false, undefined, true);
+  assert.ok(result.ok); assert.equal(w.edges.size, 1);
+  const { landing } = hullAccess(w, result.value);
+  assert.deepEqual(tavernAt(w, landing.x, landing.z), landing);
+  assert.ok(ops.connectWalk(edge.b, { kind: 'new', ...landing, pad: 0 }, 'deck', .85).ok);
+  ops.removeProp(result.value.id); assert.equal(w.edges.size, 2);
+});
+
+test('a blocked approach cannot leave a speculative split behind', () => {
+  const { w, ops, edge } = beach();
+  ops.addProp('crates', 15.5, 19, 0, .2);
+  const before = w.save();
+  assert.equal(clearApproach(w, [{ x: 17, y: 1, z: 19 }], { x: 14, y: 1, z: 19 }, { kind: 'edge', id: edge.id, t: 5/12 }), false);
+  assert.equal(ops.placeLandmark('hull', -10, -10, .34).ok, false);
+  assert.deepEqual(w.save(), before);
+});

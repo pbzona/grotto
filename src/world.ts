@@ -65,7 +65,7 @@ export interface WalkNode {
   pad: number;
 }
 export type WalkStyle = "deck" | "rope" | "path";
-export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean }
+export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean; tavern?: string }
 
 // ---------- props ----------
 export type PropType =
@@ -214,7 +214,7 @@ export function landmarkSamples(p: Prop): [number, number][] {
       for (let lx = -hw; lx <= hw + 1e-6; lx += 0.7) add(lx, lz);
       add(-hw, lz); add(hw, lz);
     }
-    if (propOpt(p, "annex", HULL_OPTS.annex) !== "none") for (let lx = -wid / 2 - 2.4; lx < -wid / 2; lx += 0.6) for (let lz = -1.2; lz <= 1.8; lz += 0.6) add(lx, lz);
+    if (propOpt(p, "annex", HULL_OPTS.annex) !== "none") for (let lx = -wid / 2 - 2.4; lx < -wid / 2; lx += 0.6) for (let lz = 0.2; lz <= 3.21; lz += 0.6) add(lx, lz);
   } else if (p.type === "grotto") {
     const { a: R, D, T } = grottoDims(p);
     for (let lx = -R - T; lx <= R + T + 1e-6; lx += 0.7) for (let lz = -D - 0.3; lz <= 0.8; lz += 0.7) add(lx, lz);
@@ -646,6 +646,9 @@ function decodeWorldData(s: RecordData) {
       for (const cell of p.carved) { requireSave(Array.isArray(cell) && cell.length === 3); integer(cell[0], 0, N - 1); integer(cell[1], 0, N - 1); integer(cell[2], 0, MAX_LEVEL); const k = cell[1] * N + cell[0]; requireSave(!seen.has(k)); seen.add(k); }
     }
   });
+  for (const edge of edges.values()) if (edge.tavern !== undefined) {
+    text(edge.tavern); requireSave(props.get(edge.tavern)?.type === "hull");
+  }
   // v1 stored already-carved heights; recover the saved base before applying derived caps.
   if (s.v === 1) for (const p of props.values()) for (const [i, j, l] of p.carved ?? []) heights[j * N + i] = Math.max(heights[j * N + i], l);
   for (const p of props.values()) delete p.carved;
