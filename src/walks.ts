@@ -10,7 +10,7 @@ import { doorOf, type Light } from "./houses.ts";
  * water get bollards, a ladder and often a lantern.
  */
 
-import { bendKite, groundRopeJoint, jointHalf, jointOf, landingRadius, platformOutline, walkProfile } from "./walk-profile.ts";
+import { bendKite, clipOutline, groundRopeJoint, jointHalf, jointOf, landingRadius, platformOutline, walkProfile } from "./walk-profile.ts";
 export { decks, deckAt, deckHit, platformOutline, type Deck } from "./walk-profile.ts";
 export { junctionAngle, junctionTrim, jointOf, landingRadius, walkProfile, type Joint } from "./walk-profile.ts";
 import { WALK_W } from "./walkway-rules.ts";
@@ -40,6 +40,11 @@ export function buildWalkPreview(before: World, next: World, mb: MeshBuilder) {
     if (before.edges.get(e.id) === e && before.nodes.get(e.a) === a && before.nodes.get(e.b) === b) continue;
     edgeMesh(next, mb, e, a, b, out);
     affected.add(e.a); affected.add(e.b);
+  }
+  // Snapping a house onto an existing end changes its threshold without editing the graph.
+  if (next.houses.size > before.houses.size) for (const n of next.nodes.values()) {
+    const door = doorOf(next, n);
+    if (door && !before.houses.has(door.house.id)) affected.add(n.id);
   }
   for (const id of affected) nodeMesh(next, mb, next.nodes.get(id)!, out, SEAT);
 }
@@ -334,6 +339,46 @@ function landingRails(world: World, mb: MeshBuilder, n: WalkNode, es: WalkEdge[]
   }
 }
 
+/** Continue the approach's plank direction right up to the sill, including angled cuts. */
+function doorBoards(world: World, mb: MeshBuilder, n: WalkNode, pts: [number, number][], ux: number, uz: number, top: number, out: WalkBuild) {
+  const along = ([x, z]: [number, number]) => (x - n.x) * ux + (z - n.z) * uz;
+  const lo = Math.min(...pts.map(along)), hi = Math.max(...pts.map(along));
+  const count = Math.max(1, Math.round((hi - lo) / 0.21)), bw = (hi - lo) / count;
+  if (bw < 0.01) return;
+  for (let i = 0; i < count; i++) {
+    const start = lo + i * bw, end = start + bw;
+    const strip = clipOutline(pts, p => along(p) - start - (i ? 0.012 : 0));
+    const board = clipOutline(strip, p => end - along(p) - (i === count - 1 ? 0 : 0.012));
+    mb.paint(hexRGB(DECK, 0.8 + hsh(i * 4.3 + n.x * 2.1 + n.z) * 0.3), M.plank);
+    const upper = board.map(([x, z]): V3 => [x, top, z]);
+    const lower = board.map(([x, z]): V3 => [x, top - 0.06, z]);
+    for (let j = 1; j + 1 < board.length; j++) {
+      mb.tri([upper[0], upper[j], upper[j + 1]], [0, 1, 0]);
+      mb.tri([lower[0], lower[j], lower[j + 1]], [0, -1, 0]);
+    }
+    for (let j = 0; j < board.length; j++) {
+      const k = (j + 1) % board.length;
+      mb.quad([upper[j], upper[k], lower[k], lower[j]]);
+    }
+  }
+  // A diagonal can leave one long corner beyond the last pair of span posts.
+  const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
+  const cz = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
+  const supports: [number, number][] = [];
+  for (const [x, z] of pts) {
+    const px = x + (cx - x) * 0.2, pz = z + (cz - z) * 0.2;
+    if (supports.some(([a, b]) => Math.hypot(px - a, pz - b) < 0.36)) continue;
+    post(world, mb, px, pz, top - 0.06, out);
+    supports.push([px, pz]);
+  }
+  // Rim joists carry the intermediate boards between the piles.
+  mb.paint(hexRGB("#6b4a33"), M.plank);
+  for (let i = 0; i < supports.length && supports.length >= 3; i++) {
+    const [x, z] = supports[i], [xx, zz] = supports[(i + 1) % supports.length];
+    mb.beam([x, top - 0.11, z], [xx, top - 0.11, zz], [0, 1, 0], 0.05, 0.045);
+  }
+}
+
 function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat = 0) {
   const top = n.y - seat;   // the surface of this post's own decking; see `platformSeats`
   const es = world.edgesOf(n.id);
@@ -419,21 +464,14 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     const g = world.height(n.x, n.z);
     const ux = Math.cos(ang), uz = Math.sin(ang);
     const sx = -uz, sz = ux;
+    if (doorOf(world, n)) {
+      const pts = platformOutline(world, n);
+      if (pts) doorBoards(world, mb, n, pts, ux, uz, top, out);
+      return;
+    }
     // end posts
     for (const side of [-1, 1]) post(world, mb, n.x + sx * side * (w / 2 - 0.02) + ux * 0.1, n.z + sz * side * (w / 2 - 0.02) + uz * 0.1, n.y - 0.06, out);
-    const door = doorOf(world, n);
-    if (door) {
-      // a door: the deck runs on to the wall as a threshold
-      const [a, b, c, d] = platformOutline(world, n)!;
-      const [nx, nz] = door.line.n, length = Math.hypot(a[0] - d[0], a[1] - d[1]);
-      const nb = Math.max(1, Math.ceil(length / 0.21)), bw = length / nb;
-      const at = (p: number[], q: number[], t: number): V3 => [p[0] + (q[0] - p[0]) * t, top - 0.03, p[1] + (q[1] - p[1]) * t];
-      for (let i = 0; i < nb; i++) {
-        const t = (i + 0.5) / nb;
-        mb.paint(hexRGB(DECK, 0.8 + hsh(i * 4.3 + n.x * 2.1 + n.z) * 0.3), M.plank);
-        mb.beam(at(a, d, t), at(b, c, t), [nx, 0, nz], bw / 2 - 0.012, 0.03);
-      }
-    } else if (g < WATER_Y - 0.2) {
+    if (g < WATER_Y - 0.2) {
       // pier end: bollards, a ladder down to the water, often a lantern
       for (const side of [-1, 1]) {
         const x = n.x + sx * side * (w / 2 - 0.16) + ux * 0.18;
