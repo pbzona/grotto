@@ -6,7 +6,7 @@ import { makeHouse } from "../src/house-model.ts";
 import { fitLandmark, landmarkClash } from "../src/placement.ts";
 import { WorldOps } from "../src/world-ops.ts";
 
-for (const type of ["market", "boatyard", "bakery"] as ShopType[]) test(`${type} footprint, entrance, save and overlap`, () => {
+for (const type of Object.keys(SHOP_DIMS) as ShopType[]) test(`${type} footprint, entrance, save and overlap`, () => {
   const w = new World(); w.heights.fill(8);
   const p: Prop = { id: type, type, x: 24, z: 24, rot: Math.PI / 2, seed: 0.3 };
   const { w: width, d } = SHOP_DIMS[type], entry = shopEntrance(p), pts = landmarkSamples(p);
