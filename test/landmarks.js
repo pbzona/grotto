@@ -27,8 +27,6 @@
   a.undo(); a.update(0);
   const back = [...w.props.values()].find(p => p.id === land.id);
   ok('undo brings it back carved', !!back && w.level(ci, cj) < cl);
-  // houses can't be dropped into a landmark
-  ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
   const initial = w.save();
   // A flat sandbank with a parallel railed walk gives a repeatable branch.
   w.clear(); w.heights.fill(6);
@@ -47,5 +45,7 @@
   a.undo(); ok('undo restores unsplit walk', w.edges.size === 1 && !w.props.has(tavern.id));
   a.redo(); ok('redo restores the whole approach', w.edges.size === 4 && w.props.has(tavern.id));
   t.setTool('select'); w.load(initial); a.markAll(); a.update(0);
+  // houses can't be dropped into a landmark
+  ok('house blocked by hull', !w.footprintFree(hull.x - 0.5, hull.z - 0.5, hull.x + 0.5, hull.z + 0.5));
   return R.join('\n');
 })()
