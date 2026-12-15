@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, type Prop, type ShopType } from "../src/world.ts";
+import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, grottoTies, type Prop, type ShopType } from "../src/world.ts";
 import { makeHouse } from "../src/house-model.ts";
 import { fitLandmark, landmarkClash } from "../src/placement.ts";
 import { WorldOps } from "../src/world-ops.ts";
@@ -121,6 +121,131 @@ test("moving a shop prefers a valid cursor position over a prettier distant site
   const invalid = new WorldOps(w).reviseProp(p.id, { x: 18, z: 10 });
   assert.equal(invalid.ok, false, "dragging over an unsuitable site should hold position, not jump to another terrace");
   assert.deepEqual(w.save(), before);
+});
+
+function flatMarket() {
+  const w = new World(); w.heights.fill(8);
+  const market: Prop = { id: "market", type: "market", x: 24, z: 24, rot: 0, seed: 0.25 };
+  w.props.set(market.id, market);
+  return { w, ops: new WorldOps(w), market };
+}
+
+test("walkway edits cannot cut into a clear market", () => {
+  // connectWalk: a deck or rope bridge straight through the market
+  {
+    const { w, ops, market } = flatMarket();
+    assert.equal(landmarkClash(w, market), null);
+    const from = ops.addNode(20, 24, 2);
+    const before = w.save();
+    assert.equal(ops.connectWalk(from.id, { kind: "new", x: 28, z: 24, y: 2, pad: 0 }, "deck", 1.1).ok, false);
+    assert.deepEqual(w.save(), before);
+    assert.equal(ops.connectWalk(from.id, { kind: "new", x: 28, z: 24, y: 2, pad: 0 }, "rope", 1.1).ok, false);
+    assert.deepEqual(w.save(), before);
+  }
+  // moveNode: dragging a post swings its incident stretch through the market
+  {
+    const { w, ops, market } = flatMarket();
+    const a = ops.addNode(20, 24, 2), b = ops.addNode(20, 28, 2);
+    ops.addEdge(a, b);
+    assert.equal(landmarkClash(w, market), null);
+    const before = w.save();
+    assert.equal(ops.moveNode(b.id, 28, 24).ok, false);
+    assert.deepEqual(w.save(), before);
+  }
+  // editEdge: widening a clear stretch grows its deck into the market
+  {
+    const { w, ops, market } = flatMarket();
+    const a = ops.addNode(21, 20, 2), b = ops.addNode(21, 28, 2);
+    const e = ops.addEdge(a, b, "deck", 0.5);
+    assert.equal(landmarkClash(w, market), null);
+    const before = w.save();
+    assert.equal(ops.editEdge(e.id, { width: 2 }).ok, false);
+    assert.deepEqual(w.save(), before);
+    assert.equal(ops.editEdge(e.id, { rail: true }).ok, true, "non-colliding edits still apply");
+  }
+  // previewExtension / finishExtension: dragging a dead end through the market
+  {
+    const { w, ops, market } = flatMarket();
+    const tail = ops.addNode(20, 24, 2), dock = ops.addNode(18, 24, 2);
+    ops.addEdge(tail, dock, "deck", 1.1);
+    assert.equal(landmarkClash(w, market), null);
+    const before = w.save();
+    assert.equal(ops.previewExtension(tail.id, 28, 24).ok, false);
+    assert.deepEqual(w.save(), before, "a rejected preview leaves no post or edge behind");
+    const good = ops.previewExtension(tail.id, 20, 20);
+    assert.equal(good.ok, true);
+    if (!good.ok) return;
+    const mid = w.save();
+    assert.equal(ops.previewExtension(tail.id, 28, 24, good.value.id).ok, false, "moving the preview across the market is rejected");
+    assert.deepEqual(w.save(), mid);
+    assert.equal(ops.finishExtension(tail.id, good.value.id).ok, true);
+  }
+  // removePost / bridgeOver: removing a detour post would bridge straight through the market
+  {
+    const { w, ops, market } = flatMarket();
+    const a = ops.addNode(18, 24, 2), m = ops.addNode(24, 17, 2), b = ops.addNode(30, 24, 2);
+    ops.addEdge(a, m, "deck", 1.1); ops.addEdge(m, b, "deck", 1.1);
+    assert.equal(landmarkClash(w, market), null);
+    assert.equal(ops.removalOf({ kind: "node", id: m.id })?.relaid.length, 0);
+    assert.ok(ops.removePost(m.id));
+    assert.equal([...w.edges.values()].some(e => (e.a === a.id && e.b === b.id) || (e.a === b.id && e.b === a.id)), false);
+    assert.equal(landmarkClash(w, market), null);
+  }
+  // A clear bridge still works.
+  {
+    const w = new World(); w.heights.fill(8);
+    const ops = new WorldOps(w);
+    const a = ops.addNode(18, 18, 2), m = ops.addNode(22, 18, 2), b = ops.addNode(26, 18, 2);
+    ops.addEdge(a, m); ops.addEdge(m, b);
+    assert.ok(ops.removePost(m.id));
+    assert.ok([...w.edges.values()].some(e => (e.a === a.id && e.b === b.id) || (e.a === b.id && e.b === a.id)));
+  }
+});
+
+test("walkway edits check every landmark, not only shops", () => {
+  for (const type of ["lighthouse", "hull"] as const) {
+    const w = new World(); w.heights.fill(8);
+    const p: Prop = { id: type, type, x: 24, z: 24, rot: 0, seed: 0.4 };
+    w.props.set(p.id, p);
+    assert.equal(landmarkClash(w, p), null);
+    const ops = new WorldOps(w), from = ops.addNode(20, 24, 2);
+    const before = w.save();
+    assert.equal(ops.connectWalk(from.id, { kind: "new", x: 28, z: 24, y: 2, pad: 0 }, "deck", 1.1).ok, false, `${type} blocks a walkway through it`);
+    assert.deepEqual(w.save(), before);
+  }
+});
+
+test("walkway edits keep shop doorways and grotto quay ties open", () => {
+  // A walkway may still land at a shop's doorway.
+  {
+    const { w, ops, market } = flatMarket();
+    const door = shopEntrance(market);
+    const from = ops.addNode(door.x, door.z + 3, 2);
+    const tied = ops.connectWalk(from.id, { kind: "new", x: door.x, z: door.z, y: 2, pad: 0 }, "deck", 1.1);
+    assert.equal(tied.ok, true);
+    assert.equal(landmarkClash(w, market), null);
+  }
+  // A walkway may still tie onto a grotto quay, even when its approach grazes the rock beside the tie.
+  {
+    const w = new World(); w.heights.fill(8);
+    const grotto: Prop = { id: "grotto", type: "grotto", x: 24, z: 24, rot: 0, seed: 0.4, opts: { size: 0, dock: "left" } };
+    w.props.set(grotto.id, grotto);
+    assert.equal(landmarkClash(w, grotto), null);
+    const ops = new WorldOps(w), tie = grottoTies(grotto)[0];
+    const start = ops.addNode(tie.x - 2.5, tie.z - 1.0, 2);
+    const tied = ops.connectWalk(start.id, { kind: "new", x: tie.x, z: tie.z, y: 2, pad: 0 }, "deck", 1.1);
+    assert.equal(tied.ok, true);
+    assert.equal(landmarkClash(w, grotto), null);
+  }
+});
+
+test("placement order is symmetric: a landmark cannot be placed over a walkway", () => {
+  const w = new World(); w.heights.fill(8);
+  const ops = new WorldOps(w), a = ops.addNode(20, 24, 2), b = ops.addNode(28, 24, 2);
+  ops.addEdge(a, b);
+  assert.equal(fitLandmark(w, "market", 24, 24, 0.25, {}, false, "ghost", 0, true).ok, false);
+  assert.equal(fitLandmark(w, "lighthouse", 24, 24, 0.4, {}, false, "ghost", undefined, true).ok, false);
+  assert.equal(fitLandmark(w, "hull", 24, 24, 0.4, {}, false, "ghost", undefined, true).ok, false);
 });
 
 test("older coves and existing landmarks remain valid", () => {
