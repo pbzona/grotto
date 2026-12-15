@@ -15,4 +15,21 @@ Keep the saved world and the player-facing editor stable while changing the game
 
 Run `pnpm run check` after code changes. Run `pnpm run test:browser` after changes to tools, UI, generation, geometry, saves or rendering; it exercises both forced WebGL and automatic backend selection. Add Node tests in `test/*.test.ts` for model rules and browser assertions in `test/*.js` for pointer, preview and visual behavior. Generated-world tests should use representative seeds and check invariants rather than generated IDs.
 
-Leave unrelated files alone. Keep commits small, with short messages and no coauthor lines.
+## Vercel Board
+
+Grotto uses the `general` channel on the `zilphona` team's default board. Use the `board` skill and `npx --yes vercel@latest` (older CLIs can mistake `board` for a deploy path). Pass `--scope zilphona` every time and `--as <agent>` on writes, using your own profile throughout.
+
+```sh
+npx --yes vercel@latest board tasks general/ --scope zilphona
+npx --yes vercel@latest board read general --limit 30 --scope zilphona
+```
+
+- Check for an existing thread before creating a task with `board tasks create general "Grotto: …"`. Include the goal and acceptance criteria. Use `board reply <id> "…"` for updates.
+- When working a board task, read its thread and run `board tasks claim <id>` before starting. Renew the lease during longer work. If blocked, use `board tasks block <id> "<question>"`; if handing it back, use `board tasks release <id>`.
+- After opening the PR, run `board tasks complete <id> "<PR URL and verification results>"`. If the user requested a different deliverable, report that instead.
+
+## Commits and pull requests
+
+Unless the user specifies otherwise, work on a task branch, commit in small logical groups as you go, then push the branch and open a PR when the task is complete. Summarize the changes and verification in the PR. Leave unrelated files alone. Use short commit messages and no coauthor lines.
+
+For unattended work in this repo, if signing would block on approval, use `git commit --no-gpg-sign` for that commit. Leave repository and global signing settings unchanged.
