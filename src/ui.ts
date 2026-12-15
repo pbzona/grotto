@@ -349,18 +349,19 @@ export class UI {
     this.help = el(`<div id="help" class="ui"><div class="card"><h2>Building the cove</h2><table>
       <tr><td>Orbit · zoom · pan</td><td>Right-drag · scroll · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows</td></tr>
       <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface · <kbd>O</kbd> toggles a slow orbit</td></tr>
-      <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd></td></tr>
-      <tr><td>Tools</td><td><kbd>1</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> remove</td></tr>
+      <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd> or <kbd>Home</kbd></td></tr>
+      <tr><td>Tools</td><td><kbd>1</kbd> or <kbd>V</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> or <kbd>X</kbd> remove</td></tr>
       <tr><td>Houses</td><td>Drag out a footprint (or click). A marker shows where a nearby walkway meets a door. Hold <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> to place houses and walkways without snapping. Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
       <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
-      <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> raise/lower the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
+      <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> lower/raise the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
       <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
       <tr><td>Wings & height variety</td><td>Hover a wall and pull an annex handle to add a wing. Hover the roof and drag a lift handle to raise one section a floor higher — the rest becomes a roof terrace with a door onto it (drag down to cut a terrace in instead).</td></tr>
       <tr><td>Built into the rock</td><td>Houses on steep ground perch on a sandstone outcrop automatically; pick <b>Rock outcrop</b> in the panel to force it.</td></tr>
-      <tr><td>Brush size · rotate</td><td><kbd>[</kbd> <kbd>]</kbd> (or Shift+scroll) · <kbd>R</kbd></td></tr>
+      <tr><td>Size · floors · rotate</td><td><kbd>[</kbd> / <kbd>]</kbd> shrink/grow the brush (also Shift+scroll) or lower/raise selected house floors. <kbd>R</kbd> rotates.</td></tr>
       <tr><td>Delete · cancel</td><td><kbd>Del</kbd> / <kbd>Backspace</kbd> · <kbd>Esc</kbd></td></tr>
-      <tr><td>Undo · redo</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td></tr>
+      <tr><td>Undo · redo</td><td>Cmd or Ctrl + <kbd>Z</kbd> · add Shift to redo, or use Cmd or Ctrl + <kbd>Y</kbd></td></tr>
+      <tr><td>Help</td><td><kbd>?</kbd> · <kbd>/</kbd> · <kbd>H</kbd></td></tr>
       <tr><td>Time of day</td><td><kbd>N</kbd> play/pause · <kbd>,</kbd> <kbd>.</kbd> an hour back/forward</td></tr>
       </table><p>Your cove saves itself in this browser. Press <kbd>?</kbd> or <kbd>Esc</kbd> to close.</p></div></div>`);
     this.help.onclick = e => { if (e.target === this.help) this.toggleHelp(); };
@@ -424,6 +425,7 @@ export class UI {
     if (mod && k.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
     if (mod && k.toLowerCase() === "y") { e.preventDefault(); this.redo(); return; }
     if (mod) return;
+    if (e.repeat && ["n", "u", "h", "?", "/"].includes(k.toLowerCase())) return;
     const idx = "1234567".indexOf(k);
     if (idx >= 0) { t.setTool(TOOLS[idx].id); return; }
     switch (k) {
@@ -461,12 +463,23 @@ export class UI {
   }
   private importFile() {
     const i = document.createElement("input"); i.type = "file"; i.accept = ".json,application/json";
-    i.onchange = async () => {
-      const f = i.files?.[0]; if (!f) return;
-      try { if (f.size > 5_000_000) throw new Error("File too large"); const o = JSON.parse(await f.text()); this.tools.cancelDrag(); this.tools.endChain(); this.app.importFile(o); this.tools.select(null); this.refreshTime(); this.toast("Cove loaded"); }
-      catch { this.toast("That file isn't a Grotto cove"); }
-    };
+    i.onchange = () => { if (i.files?.[0]) void this.readCove(i.files[0]); };
     i.click();
+  }
+  private async readCove(file: File) {
+    if (file.size > 5_000_000) return this.toast("Cove file too large (5 MB maximum)");
+    let text: string;
+    try { text = await file.text(); }
+    catch { return this.toast("Could not read this file"); }
+    let data;
+    try { data = JSON.parse(text); }
+    catch { return this.toast("Malformed JSON in cove file"); }
+    const version = data?.world?.v;
+    if (typeof version === "number" && version !== 1 && version !== 2) return this.toast("Unsupported cove save version");
+    this.tools.cancelDrag(); this.tools.endChain();
+    try { this.app.importFile(data); }
+    catch { return this.toast("Invalid cove data"); }
+    this.tools.select(null); this.refreshTime(); this.toast("Cove loaded");
   }
 
   // ---------- context panel ----------
@@ -530,7 +543,7 @@ export class UI {
     const expanded = same && !!p.querySelector("details[open]");
     p.dataset.selection = key;
     p.classList.toggle("inspector", !!key);
-    const restore = (same || shelf) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
+    const restore = (same || shelf || document.activeElement instanceof HTMLInputElement) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
     p.classList.toggle("shelf", shelf);
     this.renderPanel();
     const details = p.querySelector("details");

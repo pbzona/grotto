@@ -295,5 +295,30 @@
     t.setTool('select');
     ok('leaving the remove tool clears the tint', !tint() && !t.eraseAim);
   }
+  {
+    const press = (key, repeat = false) => window.dispatchEvent(new KeyboardEvent('keydown', { key, repeat }));
+    const release = key => window.dispatchEvent(new KeyboardEvent('keyup', { key }));
+    const help = () => document.querySelector('#help').classList.contains('on');
+    for (const [key, read] of [['n', () => a.playing], ['u', () => document.body.classList.contains('noui')], ['h', help], ['?', help], ['/', help]]) {
+      const initial = read(); press(key); press(key, true);
+      ok(`${key} toggles only once while held`, read() !== initial);
+      release(key); press(key); release(key); ok(`${key} toggles again after release`, read() === initial);
+    }
+    t.setTool('terrain');
+    const input = document.querySelector('#panel input[type=range]'); input.focus();
+    const arrow = type => window.dispatchEvent(new KeyboardEvent(type, { code: 'ArrowUp', key: 'ArrowUp' }));
+    const start = g.controls.target.clone(); arrow('keydown'); t.panCamera(.1); input.blur(); t.panCamera(.1);
+    ok('slider arrow cannot latch across blur', start.distanceTo(g.controls.target) === 0);
+    arrow('keyup'); arrow('keydown'); t.panCamera(.1); arrow('keyup');
+    ok('arrow pans after leaving slider', start.distanceTo(g.controls.target) > .001);
+    t.setTool('select');
+    const saved = JSON.stringify(w.save()), hour = a.hour;
+    for (const [text, reason] of [[' '.repeat(5000001), 'too large'], ['{', 'Malformed JSON'], ['{"world":{"v":99}}', 'Unsupported'], ['{"world":{"v":2}}', 'Invalid cove data']]) {
+      await g.ui.readCove(new File([text], 'test.json'));
+      ok(`import: ${reason}`, document.querySelector('#toast').textContent.includes(reason) && JSON.stringify(w.save()) === saved && a.hour === hour);
+    }
+    await g.ui.readCove(new File([JSON.stringify({ world: w.save(), hour: 6 })], 'valid.json'));
+    ok('valid import restores hour', a.hour === 6 && document.querySelector('#toast').textContent === 'Cove loaded');
+  }
   return R.join('\n');
 })()
