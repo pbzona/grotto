@@ -1,4 +1,4 @@
-import { FLOOR_H, PLINTH, DECK_Y, WATER_Y, N, type World, type House, type Volume, type WalkNode } from "./world.ts";
+import { DOOR_REACH, nearWalls, FLOOR_H, PLINTH, DECK_Y, WATER_Y, N, type World, type House, type Volume, type WalkNode } from "./world.ts";
 import { rng, hsh } from "./random.ts";
 import type { Home } from "./villagers.ts";
 
@@ -128,12 +128,8 @@ export function walkDoors(world: World, h: House, base: number): Map<string, num
   return out;
 }
 /** How far out from a wall a walkway's post may stand and still open a door there (the deck runs on to the wall). */
-export const DOOR_REACH = 0.65;
-/** How far inside a wall a post may stand and still count as at it. */
+export { DOOR_REACH, nearWalls } from "./world.ts";
 const DOOR_INSET = 0.15;
-/** Whether (x,z) is within door reach of any of the house's walls (a cheap footprint test, no storey check). */
-export const nearWalls = (h: House, x: number, z: number, reach = DOOR_REACH) =>
-  h.volumes.some(v => x >= v.x0 - reach && x <= v.x1 + reach && z >= v.z0 - reach && z <= v.z1 + reach);
 /** The house wall a walkway post opens a door in, if any: the house, its floor height and the wall hit. */
 export function doorOf(world: World, n: WalkNode) {
   for (const h of world.houses.values()) {

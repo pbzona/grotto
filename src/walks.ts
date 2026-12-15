@@ -349,7 +349,11 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
     if (endAtLanding && !rail) continue;
     // where a walkway runs straight on, the first of its two edges carries the shared pair of posts
     const endNode = i === 0 ? A : i === np ? B : null;
-    if (endNode && (i === 0 ? tA : tB) < 0 && world.edgesOf(endNode.id)[0]?.id !== e.id) continue;
+    if (endNode && endNode.pad === 0 && jointOf(world, endNode) === "through") {
+      const edges = world.edgesOf(endNode.id);
+      const owner = edges.find(e => e.rail) ?? edges[0];
+      if (owner.id !== e.id) continue;
+    }
     const y = yAt(d);
     for (const side of [-1, 1]) {
       const p = P(d, side * railOffset, 0);

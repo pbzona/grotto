@@ -1,4 +1,4 @@
-import { N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
+import { N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
 
 export const WALK_W = 1.1;
 export const defaultDeckY = (world: World, x: number, z: number) => {
@@ -28,7 +28,7 @@ export const defaultPathY = (world: World, x: number, z: number) => world.uncutH
 
 type PathPoint = Pick<WalkNode, "x" | "y" | "z"> & { pad?: number };
 /** Shared by the ghost and model edits. Uphill ground may be cut away and the downhill
- * edge can be exposed, but the centre of a stone path still needs solid support. */
+ * edge can be exposed if the uphill side is bedded into the cliff. */
 export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: number): string | null {
   const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
   if (![length, width, a.y, b.y].every(Number.isFinite) || width < 0.1 || width > 5 || length < 0.1) return "Invalid path";
@@ -46,7 +46,12 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
     const t = i / count, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (b.y - a.y) * t;
     const ground = world.uncutHeight(x, z);
     if (ground <= WATER_Y || y <= WATER_Y) return "Use a dock to cross water";
-    if (y - ground > 1.5 + 1e-6) return "Too high above the ground for a stone path — use a deck";
+    if (y - ground > 1.5 + 1e-6) {
+      // A retaining wall can stand on the inside of a dry cliff lip, not span a ravine.
+      const k = width * 0.4 / length;
+      const support = Math.max(world.uncutHeight(x - dz * k, z + dx * k), world.uncutHeight(x + dz * k, z - dx * k));
+      if (y - support > 1.5 + 1e-6) return "Too high above the ground for a stone path — use a deck";
+    }
     const radius = i === 0 ? endReach(a) : i === count ? endReach(b) : reach;
     for (const h of world.houses.values()) for (const v of h.volumes) {
       const px = Math.max(v.x0, Math.min(v.x1, x)), pz = Math.max(v.z0, Math.min(v.z1, z));
@@ -62,8 +67,15 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
     for (const [x, z] of landmarkSamples(p)) {
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (length * length)));
       const d = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
-      const cut = d < reach && undermines(x, z, a.y + (b.y - a.y) * t);
-      const landing = (n: PathPoint) => Math.hypot(n.x - x, n.z - z) < endReach(n) && undermines(x, z, n.y);
+      // Only the feathered portion of a shoulder reaches a nearby foundation.
+      // The lighthouse has a buried stone skirt; exposing its side is not undercutting it.
+      const cutsBase = (distance: number, radius: number, y: number) => {
+        if (distance >= radius) return false;
+        const depth = world.uncutHeight(x, z) - y + PATH_CUT_DEPTH;
+        return depth * (1 - pathFade(radius - PATH_FEATHER, distance)) > (p.type === "lighthouse" ? 0.4 : 0.025);
+      };
+      const cut = cutsBase(d, reach, a.y + (b.y - a.y) * t);
+      const landing = (n: PathPoint) => cutsBase(Math.hypot(n.x - x, n.z - z), endReach(n), n.y);
       if (cut || landing(a) || landing(b)) return "That path would cut into a landmark";
       // Shop samples include the doorstep out in front of the facade.
       if (d < width / 2 && !(atDoor(a) && t * length < 0.5) && !(atDoor(b) && (1 - t) * length < 0.5)) return "A landmark is in the way";

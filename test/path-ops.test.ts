@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Edits } from "../src/edits.ts";
+import { seedStarter } from "../src/seed.ts";
+import { jointOf, walkProfile } from "../src/walk-profile.ts";
 import { defaultPathY } from "../src/walkway-rules.ts";
 import { World } from "../src/world.ts";
 import { WorldOps, type EditResult } from "../src/world-ops.ts";
@@ -215,4 +217,33 @@ test("preview settles a deck over a ridge without editing the live graph", () =>
     return [pos(e.a), pos(e.b), e.rail];
   });
   assert.deepEqual(spans(candidate.graph), spans(world));
+});
+
+
+test("lighthouse: a material seam is not a level landing, in either conversion order", () => {
+  for (const reverse of [false, true]) {
+    const world = new World(), ops = new WorldOps(world); seedStarter(ops);
+    const a = ops.addNode(3, 44.5, 6.7), m = ops.addNode(3, 45.5, 6.2), b = ops.addNode(3, 48, 4.4);
+    const edges = [ops.addEdge(a, m), ops.addEdge(m, b)];
+    if (reverse) edges.reverse();
+    for (const edge of edges) {
+      accepted(ops.editEdge(edge.id, { style: "path" }));
+      assert.equal(jointOf(world, m), "through");
+      const profile = walkProfile(world, world.edges.get(edge.id)!, m, edge.a === m.id ? b : a);
+      assert.equal(profile.s0, 0);
+    }
+    assert.equal(world.nodes.get(m.id), m);
+  }
+});
+
+test("lighthouse: allow a shallow shoulder and an uphill-supported lip, not a cut through the tower", () => {
+  const world = new World(), ops = new WorldOps(world); seedStarter(ops);
+  for (const [x, z, y, end] of [[2, 44, 7.1, 4.65], [3.8, 45, 6.5, 4.35]]) {
+    const edge = ops.addEdge(ops.addNode(x, z, y), ops.addNode(x, 48, end));
+    accepted(ops.editEdge(edge.id, { style: "path" }));
+  }
+  const blocked = ops.addEdge(ops.addNode(3.8, 43, 7), ops.addNode(3.8, 46, 5.5));
+  const result = ops.editEdge(blocked.id, { style: "path" });
+  assert.ok(!result.ok && /landmark/.test(result.why));
+  assert.equal(world.edges.get(blocked.id), blocked);
 });

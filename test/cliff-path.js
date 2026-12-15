@@ -60,5 +60,20 @@
   click(top); tools.endChain(); app.update(0);
   const climb = [...world.edges.values()].find(e => e.style === 'path' && Math.abs(world.nodes.get(e.a).y - world.nodes.get(e.b).y) > 2);
   ok('clicking the shelf end builds a connected stair', climb && [climb.a, climb.b].includes(edge.b));
+  // Recreate the timber flight by the starter lighthouse, including its old inline post.
+  tools.setTool('select'); app.starter(); app.update(0);
+  const a = app.ops.addNode(3, 44.5, 6.7), mid = app.ops.addNode(3, 45.5, 6.2), b = app.ops.addNode(3, 48, 4.4);
+  const upper = app.ops.addEdge(a, mid, 'deck', 1.1, true), lower = app.ops.addEdge(mid, b, 'deck', 1.1, true);
+  app.markAll(); app.update(0);
+  const { platformOutline } = await import('/src/walks.ts');
+  for (const e of [lower, upper]) {
+    tools.select({ kind: 'edge', id: e.id }); press('Cliff path'); app.update(0);
+    ok('converting the ' + (e === lower ? 'lower' : 'upper') + ' flight keeps rails and skips the inline platform',
+      world.edges.get(e.id)?.style === 'path' && world.edges.get(e.id)?.rail && !platformOutline(world, mid));
+  }
+  ui.undo(); app.update(0);
+  ok('undo affects only the last flight', world.edges.get(upper.id)?.style === 'deck' && world.edges.get(lower.id)?.style === 'path');
+  ui.redo(); app.update(0);
+  ok('redo restores the through stair', world.edges.get(upper.id)?.style === 'path' && !platformOutline(world, mid));
   return results.join('\n');
 })()

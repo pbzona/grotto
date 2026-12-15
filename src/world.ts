@@ -327,12 +327,31 @@ interface PathCut {
   invLengthSq: number; radius: number; start: number; end: number;
 }
 
+export const DOOR_REACH = 0.65;
+/** Whether (x,z) is within door reach of any of the house's walls (a cheap footprint test, no storey check). */
+export const nearWalls = (h: House, x: number, z: number, reach = DOOR_REACH) =>
+  h.volumes.some(v => x >= v.x0 - reach && x <= v.x1 + reach && z >= v.z0 - reach && z <= v.z1 + reach);
+/** Keep the full run across a material seam. Reserve level space at doors and turns. */
+export function throughPath(w: World, n: WalkNode, edges = w.edgesOf(n.id)) {
+  if (n.pad || edges.length !== 2 || edges.some(e => e.style === "rope")) return false;
+  const [a, b] = edges.map(e => w.nodes.get(e.a === n.id ? e.b : e.a));
+  if (!a || !b) return false;
+  const angle = Math.atan2(a.z - n.z, a.x - n.x) - Math.atan2(b.z - n.z, b.x - n.x);
+  if (Math.cos(angle) > -Math.cos(20 * Math.PI / 180)) return false;
+  for (const h of w.houses.values()) if (nearWalls(h, n.x, n.z)) return false;
+  return true;
+}
+
+export function pathFade(radius: number, distance: number) {
+  return sstep(radius, radius + PATH_FEATHER, distance);
+}
+
 export function pathInset(n: Pick<WalkNode, "pad">, width: number, length: number, junction: boolean) {
   return Math.min(length * 0.25, n.pad > 0 ? n.pad * 0.92 : junction ? width * 0.42 : 0);
 }
 /** Level approach shared by the walking surface and the cut beneath it. */
-export function pathTrim(w: World, n: WalkNode, width: number, length: number) {
-  return pathInset(n, width, length, w.edgesOf(n.id).length > 1);
+export function pathTrim(w: World, n: WalkNode, width: number, length: number, edges = w.edgesOf(n.id)) {
+  return pathInset(n, width, length, edges.length > 1 && !throughPath(w, n, edges));
 }
 
 export class World {
@@ -376,14 +395,14 @@ export class World {
       for (const { x0, z0, x1, z1 } of h.volumes) cuts.push({ x0, z0, x1, z1, y: h.benchY - PLINTH });
     }
     if (!paths.length && !cuts.length && !this.pathKey) return;
-    // Gather incident widths and degree once. The render-time pathTrim uses the same inset rule.
-    const joints = new Map<string, { half: number; degree: number }>();
+    // Gather incident widths and edges once. The render-time pathTrim uses the same inset rule.
+    const joints = new Map<string, { half: number; edges: WalkEdge[] }>();
     for (const e of paths) {
-      joints.set(e.a, { half: 0, degree: 0 }); joints.set(e.b, { half: 0, degree: 0 });
+      joints.set(e.a, { half: 0, edges: [] }); joints.set(e.b, { half: 0, edges: [] });
     }
     for (const e of this.edges.values()) for (const id of [e.a, e.b]) {
       const joint = joints.get(id);
-      if (joint) { joint.degree++; joint.half = Math.max(joint.half, e.width / 2); }
+      if (joint) { joint.edges.push(e); joint.half = Math.max(joint.half, e.width / 2); }
     }
     for (const e of paths) {
       let a = this.nodes.get(e.a), b = this.nodes.get(e.b);
@@ -392,7 +411,7 @@ export class World {
       if (a.x > b.x || (a.x === b.x && a.z > b.z)) [a, b] = [b, a];
       const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
       if (!length) continue;
-      const inset = (n: WalkNode) => pathInset(n, e.width, length, joints.get(n.id)!.degree > 1) / length;
+      const inset = (n: WalkNode) => pathTrim(this, n, e.width, length, joints.get(n.id)!.edges) / length;
       cuts.push({ x: a.x, z: a.z, y: a.y - PATH_CUT_DEPTH, dx, dz, dy: b.y - a.y, invLengthSq: 1 / (length * length),
         radius: e.width / 2 + PATH_SHOULDER, start: inset(a), end: 1 - inset(b) });
     }
@@ -482,7 +501,7 @@ export class World {
       const u = dx - t * c.dx, v = dz - t * c.dz, d2 = u * u + v * v;
       if (d2 <= c.radius * c.radius) y = cap;
       else if (d2 < (c.radius + PATH_FEATHER) ** 2) {
-        const fade = sstep(c.radius, c.radius + PATH_FEATHER, Math.sqrt(d2));
+        const fade = pathFade(c.radius, Math.sqrt(d2));
         y = Math.min(y, cap + fade * (surface - cap));
       }
     }

@@ -1,4 +1,4 @@
-import { grottoTieAt, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { doorOf } from "./house-model.ts";
 import { WALK_W, isStairs, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
 
@@ -35,7 +35,7 @@ export function jointOf(world: World, n: WalkNode): Joint {
   const straight = dirs.length === 2 && junctionAngle(world, n) >= Math.PI - THROUGH;
   // A house snapped beside a run needs a short level opening between its two rails.
   if (straight && doorOf(world, n)) return "threshold";
-  if (es.some(e => e.style === "path")) return "landing";
+  if (es.some(e => e.style === "path")) return throughPath(world, n, es) ? "through" : "landing";
   if (straight) return "through";
   const q = Math.PI / 2;
   const square = dirs.every(d => { const r = (((d - dirs[0]) % q) + q) % q; return Math.min(r, q - r) <= SQUARE; });
