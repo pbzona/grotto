@@ -1,3 +1,6 @@
+import { bathhouse } from "./bathhouse.ts";
+import { storehouse } from "./storehouse.ts";
+import { netYard } from "./net-yard.ts";
 import { type Prop, type World, SHOP_DIMS, BOATYARD_SLIP, WATER_Y, shopBase, type ShopType } from "./world.ts";
 import { MeshBuilder, M, hexRGB, hsh, rng } from "./mesh.ts";
 import type { Light } from "./houses.ts";
@@ -297,6 +300,43 @@ export function buildShop(m: MeshBuilder, world: World, p: Prop, lights: Light[]
   const { w, d } = SHOP_DIMS[type], c = Math.cos(p.rot), s = Math.sin(p.rot), base = shopBase(world, p);
   let low = base;
   for (const x of [-w / 2, w / 2]) for (const z of [-d / 2, d / 2]) low = Math.min(low, world.height(p.x + x * c - z * s, p.z + x * s + z * c));
+  if (type === "netYard" || type === "storehouse" || type === "bathhouse") {
+    const baths = type === "bathhouse", edge = d / 2;
+    if (baths) {
+      // A stone shelf above the low side of the bank, not a terrain edit.
+      for (let i = 0; i <= 12; i++) for (const side of [-1, 1]) {
+        const t = i / 12 - 0.5;
+        low = Math.min(low, base + localGround(world, p, base, w * t, side * edge),
+          base + localGround(world, p, base, side * w / 2, d * t));
+      }
+      color(m, stone, M.stone); m.box([-2, low - base - 0.15, -edge], [2, -0.09, edge]);
+      color(m, "#edc992", M.stone); m.box([-2.04, -0.09, -edge], [2.04, 0, edge + 0.04]);
+    } else {
+      for (const z of [-edge + 0.2, 0, edge - 0.2]) {
+        color(m, dark, M.plank);
+        for (const x of [-w / 2 + 0.21, 0, w / 2 - 0.21]) {
+          const foot = localGround(world, p, base, x, z);
+          if (foot < -0.12) m.cyl(x, z, foot - 0.12, -0.12, 0.115, 0.1, 7);
+        }
+        m.box([-w / 2 + 0.05, -0.27, z - 0.1], [w / 2 - 0.05, -0.12, z + 0.1]);
+      }
+    }
+    // All three have the same unobstructed approach to the walkway magnet.
+    color(m, baths ? "#dabc89" : plank, baths ? M.stone : M.plank);
+    for (let i = 0; i < 4; i++) {
+      const z = edge + (baths ? 0.04 : 0) + i * 0.18;
+      m.box([-0.55, -0.11, z], [0.55, 0, z + 0.175]);
+    }
+    for (const x of [-0.44, 0.44]) {
+      m.box([x - 0.05, -0.2, edge - 0.12], [x + 0.05, -0.1, edge + 0.72]);
+      const foot = localGround(world, p, base, x, edge + 0.55);
+      if (foot < -0.14) m.cyl(x, edge + 0.55, foot - 0.1, -0.14, 0.08, 0.075, 7);
+    }
+    if (baths) bathhouse(m, p, lights);
+    else if (type === "netYard") netYard(m, p, lights);
+    else storehouse(m, p, lights);
+    return;
+  }
   const drop = Math.max(0.18, base - low + 0.08), onWater = type === "market" && low < WATER_Y - 0.03;
   if (type === "bakery") {
     // Masonry quay, keyed into the land or reaching the seabed. It never rests on timber piles.

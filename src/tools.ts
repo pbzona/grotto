@@ -98,7 +98,7 @@ export class Tools {
   ghostOpts: Prop["opts"] = {};
   private fitCache: { key: string; fit: Fit } | null = null;
   fitAt(type: PropType, x: number, z: number, selfId = "ghost", seed = this.propSeed, opts = this.ghostOpts, flip = this.landFlip): Fit {
-    const key = [type, this.bypassSnap, type === "hull" ? x : Math.round(x * 4), type === "hull" ? z : Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
+    const key = [type, this.bypassSnap, type === "hull" || isShop(type) ? x : Math.round(x * 4), type === "hull" || isShop(type) ? z : Math.round(z * 4), selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
     if (this.fitCache?.key === key) return this.fitCache.fit;
     const fit = type === "hull" ? this.app.ops.planTavern(x, z, seed, opts, flip, this.bypassSnap, selfId)
       : fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
@@ -1442,7 +1442,7 @@ function landmarkOutline(p: Prop): [number, number][] {
     for (const [lx, lz] of [[-R - T, 0.8], [-R - 0.6, 0.8], [-R - 0.6, 5], [R + 0.6, 5], [R + 0.6, 0.8], [R + T, 0.8], [R + T, -D], [-R - T, -D]]) out.push(W(lx, lz));
   } else if (isShop(p.type)) {
     const { w, d } = SHOP_DIMS[p.type];
-    for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], ...(p.type === "bakery" ? [[w / 2 + 0.8, -d / 2], [w / 2 + 0.8, 0]] : []), [w / 2, d / 2], ...(p.type === "boatyard" ? [[0.85, d / 2], [0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2]] : p.type === "market" ? [[0.56, d / 2], [0.56, d / 2 + 0.75], [-0.56, d / 2 + 0.75], [-0.56, d / 2]] : [[w / 2 + 0.3, d / 2 + 0.76], [-w / 2 - 0.1, d / 2 + 0.76]]), [-w / 2, d / 2]]) out.push(W(x, z));
+    for (const [x, z] of [[-w / 2, -d / 2], [w / 2, -d / 2], ...(p.type === "bakery" ? [[w / 2 + 0.8, -d / 2], [w / 2 + 0.8, 0]] : []), [w / 2, d / 2], ...(p.type === "boatyard" ? [[0.85, d / 2], [0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2 + BOATYARD_SLIP], [-0.85, d / 2]] : p.type !== "bakery" ? [[0.56, d / 2], [0.56, d / 2 + 0.75], [-0.56, d / 2 + 0.75], [-0.56, d / 2]] : [[w / 2 + 0.3, d / 2 + 0.76], [-w / 2 - 0.1, d / 2 + 0.76]]), [-w / 2, d / 2]]) out.push(W(x, z));
   } else for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; out.push(W(Math.cos(a) * 1.25, Math.sin(a) * 1.25)); }
   return out;
 }

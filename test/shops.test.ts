@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, carveCove, newVolume, SHOP_DIMS, BOATYARD_SLIP, DECK_Y, bakeryDock, isShop, isBuildingProp, landmarkSamples, shopEntrance, shopBase, grottoTies, type Prop, type ShopType } from "../src/world.ts";
+import { villagerVisits } from "../src/villagers.ts";
 import { seedCove, seedStarter } from "../src/seed.ts";
 import { makeHouse } from "../src/house-model.ts";
 import { fitLandmark, landmarkClash } from "../src/placement.ts";
 import { WorldOps } from "../src/world-ops.ts";
 
-for (const type of ["market", "boatyard", "bakery"] as ShopType[]) test(`${type} footprint, entrance, save and overlap`, () => {
+for (const type of Object.keys(SHOP_DIMS) as ShopType[]) test(`${type} footprint, entrance, save and overlap`, () => {
   const w = new World(); w.heights.fill(8);
   const p: Prop = { id: type, type, x: 24, z: 24, rot: Math.PI / 2, seed: 0.3 };
   const { w: width, d } = SHOP_DIMS[type], entry = shopEntrance(p), pts = landmarkSamples(p);
@@ -293,4 +294,46 @@ test("older coves and existing landmarks remain valid", () => {
     w.props.set(type, { id: type, type, x: 20, z: 20, rot: 0, seed: 0.4 });
   }
   const copy = new World(); copy.load(w.save()); assert.equal(copy.props.size, 3);
+});
+
+for (const type of ["netYard", "bathhouse", "storehouse"] as const) {
+  test(`${type}: fit the shore, keep the threshold accessible in either build order`, () => {
+    const w = new World(), ops = new WorldOps(w);
+    w.heights.fill(6);
+    for (let x = 18; x <= 30; x++) for (let z = 17; z < 24; z++) w.setLevel(x, z, type === "bathhouse" ? 11 : 4);
+    const terrain = w.save().heights;
+    const placed = ops.placeLandmark(type, 24, 24, .34, {}, false, 0);
+    assert.ok(placed.ok);
+    const p = placed.value, entry = shopEntrance(p), y = shopBase(w, p);
+    const start = ops.addNode(entry.x, entry.z + 3, y);
+    assert.ok(ops.connectWalk(start.id, { kind: "new", ...entry, y, pad: 0 }, "deck", 1.1).ok);
+    assert.equal(landmarkClash(w, p), null);
+    const visits = villagerVisits(w);
+    assert.equal(visits.find(v => v.id === p.id)?.mode, type === "netYard" ? "linger" : "enter");
+    ops.removeProp(p.id);
+    assert.equal(w.save().heights, terrain);
+    assert.ok(fitLandmark(w, type, p.x, p.z, p.seed, {}, false, "ghost", 0, true).ok);
+    const n = ops.addNode(p.x + 1.6, p.z + 1.9, y, 1.5);
+    ops.addEdge(n, ops.addNode(n.x, n.z + 3, y));
+    assert.ok(landmarkClash(w, p));
+    assert.equal(fitLandmark(w, type, p.x, p.z, p.seed, {}, false, "ghost", 0, true).ok, false);
+    w.nodes.clear(); w.edges.clear(); w.props.set(p.id, p);
+    const away = ops.addNode(n.x, n.z + 3, y);
+    const saved = w.save();
+    assert.equal(ops.connectWalk(away.id, { kind: "new", x: n.x, z: n.z, y, pad: n.pad }, "deck", 1.1).ok, false);
+    assert.equal(ops.reviseProp(p.id, { x: -20, z: -20 }).ok, false);
+    assert.deepEqual(w.save(), saved);
+    w.load(saved);
+    assert.equal(shopBase(w, w.props.get(p.id)!), y);
+  });
+}
+
+test("harbour trades refuse unsuitable terrain without changing the cove", () => {
+  const w = new World(), ops = new WorldOps(w);
+  w.heights.fill(8);
+  for (const type of ["bathhouse", "storehouse"] as const) assert.equal(ops.placeLandmark(type, 24, 24, .5).ok, false);
+  assert.ok(fitLandmark(w, "netYard", 24, 24, .5, {}, false).ok);
+  w.heights.fill(0);
+  for (const type of ["netYard", "bathhouse", "storehouse"] as const) assert.equal(ops.placeLandmark(type, 24, 24, .5).ok, false);
+  assert.equal(w.props.size, 0);
 });

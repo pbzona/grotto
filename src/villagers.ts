@@ -52,7 +52,7 @@ export function villagerVisits(world: World): Visit[] {
       y = world.height(point.x, point.z) + 0.2; reach = 0.65;
     } else continue;
     const at = live.find(n => Math.hypot(n.x - point.x, n.z - point.z) < reach && Math.abs(n.y - y) < 0.45);
-    if (at) out.push({ id: p.id, node: at.id, mode: p.type === "market" || p.type === "lighthouse" ? "linger" : "enter" });
+    if (at) out.push({ id: p.id, node: at.id, mode: p.type === "market" || p.type === "netYard" || p.type === "lighthouse" ? "linger" : "enter" });
   }
   return out;
 }

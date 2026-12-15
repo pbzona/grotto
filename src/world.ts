@@ -71,7 +71,7 @@ export interface WalkEdge { id: string; a: string; b: string; width: number; sty
 export type PropType =
   | "palm" | "bougainvillea" | "scrub" | "rock" | "barrels" | "crates" | "lantern" | "nets" | "laundry"
   | "rowboat" | "sloop" | "hull" | "grotto" | "lighthouse" | "crane"
-  | "market" | "boatyard" | "bakery" | "fruitGarland" | "pennant";
+  | ShopType | "fruitGarland" | "pennant";
 export interface Prop {
   id: string; type: PropType; x: number; z: number; rot: number; seed: number; scale?: number;
   /** variant choices for landmarks (unset keys fall back to a seeded pick) */
@@ -227,17 +227,18 @@ export function landmarkSamples(p: Prop): [number, number][] {
     for (let x = -w / 2; x <= w / 2 + 0.01; x += 0.5) for (let z = -d / 2; z <= d / 2 + 0.01; z += 0.5) add(Math.min(x, w / 2), Math.min(z, d / 2));
     if (p.type === "bakery") for (let x = w / 2; x <= w / 2 + 0.8; x += 0.2) for (let z = -d / 2 + 0.15; z <= -d / 2 + 1.5; z += 0.35) add(x, z);
     if (p.type === "boatyard") for (let z = d / 2; z <= d / 2 + BOATYARD_SLIP + 0.01; z += 0.4) for (const x of [-0.85, -0.4, 0, 0.4, 0.85]) add(x, z);
-    if (p.type === "market") for (const x of [-0.55, 0, 0.55]) for (const z of [d / 2, d / 2 + 0.4, d / 2 + 0.75]) add(x, z);
+    if (p.type !== "boatyard" && p.type !== "bakery") for (const x of [-0.55, 0, 0.55]) for (const z of [d / 2, d / 2 + 0.4, d / 2 + 0.75]) add(x, z);
     if (p.type === "bakery") for (const x of [-w / 2, 0, w / 2 + 0.3]) for (const z of [d / 2 + 0.18, d / 2 + 0.55, d / 2 + 0.76]) add(x, z);
   } else add(0, 0);
   return out;
 }
-export type ShopType = "market" | "boatyard" | "bakery";
-export const isShop = (t: PropType): t is ShopType => t === "market" || t === "boatyard" || t === "bakery";
+export type ShopType = "market" | "boatyard" | "bakery" | "netYard" | "bathhouse" | "storehouse";
+export const isShop = (t: PropType): t is ShopType => Object.hasOwn(SHOP_DIMS, t);
 export const isGreenery = (t: string) => t === "palm" || t === "bougainvillea" || t === "scrub" || t === "rock";
 export const isBuildingProp = (t: PropType) => isShop(t) || t === "hull" || t === "lighthouse";
 export const BOATYARD_SLIP = 3.6;
 export const SHOP_DIMS: Record<ShopType, { w: number; d: number; h: number }> = {
+  netYard: { w: 4, d: 3, h: 2.5 }, bathhouse: { w: 4, d: 3, h: 2.75 }, storehouse: { w: 4.2, d: 3.2, h: 2.8 },
   market: { w: 4.2, d: 3.2, h: 2.4 }, boatyard: { w: 5.2, d: 3.8, h: 2.8 }, bakery: { w: 3.1, d: 3, h: 2.5 },
 };
 
@@ -299,12 +300,25 @@ export function shopDoorAt(w: World, x: number, z: number, reach = 0.8) {
   }
   return null;
 }
+/** Only the open forecourt sets the sill. The vaulted rear beds into the bank. */
+export function bathTerrace(w: World, p: Prop) {
+  const heights = (z: number) => [-1.65, -0.8, 0, 0.8, 1.65].map(x => {
+    const q = toWorld(p, x, z);
+    return w.height(q.x, q.z);
+  });
+  const front = [...heights(0.5), ...heights(1.45)];
+  const low = Math.min(...front), high = Math.max(...front);
+  const back = heights(-1.45);
+  return { low, high, base: Math.max(DECK_Y, Math.round((high + 0.18) * 20) / 20), rise: back[2] - high, peak: Math.max(...back) };
+}
+
 export function shopBase(w: World, p: Prop) {
   const { w: wid, d } = SHOP_DIMS[p.type as ShopType], c = Math.cos(p.rot), s = Math.sin(p.rot);
+  if (p.type === "bathhouse") return bathTerrace(w, p).base;
   let high = -Infinity;
   for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) high = Math.max(high, w.height(p.x + x * c - z * s, p.z + x * s + z * c));
   if (p.type === "bakery" && w.isWater(p.x, p.z)) return bakeryDock(w, p)?.y ?? DECK_Y;
-  return Math.round(Math.max(p.type === "market" ? DECK_Y : -Infinity, high + 0.18) * 20) / 20;
+  return Math.round(Math.max(p.type === "market" || p.type === "netYard" || p.type === "storehouse" ? DECK_Y : -Infinity, high + 0.18) * 20) / 20;
 }
 export const isLandmark = (t: PropType) => t === "hull" || t === "grotto" || t === "lighthouse" || isShop(t);
 export const WATER_PROPS: PropType[] = ["rowboat", "sloop"];
@@ -636,7 +650,7 @@ function decodeWorldData(s: RecordData) {
     num(e.width, 0.1, 5); choice(e.style, ["deck", "rope", "path"]); bool(e.rail);
   });
   const props = entries<Prop>(s.props, p => {
-    choice(p.type, ["palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry", "rowboat", "sloop", "hull", "grotto", "lighthouse", "crane", "market", "boatyard", "bakery", "fruitGarland", "pennant"]);
+    choice(p.type, ["palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry", "rowboat", "sloop", "hull", "grotto", "lighthouse", "crane", ...Object.keys(SHOP_DIMS), "fruitGarland", "pennant"]);
     num(p.x, 0, N); num(p.z, 0, N); num(p.rot); num(p.seed);
     if (p.scale !== undefined) num(p.scale, 0.1, 5);
     if (p.opts !== undefined) for (const [k, v] of Object.entries(record(p.opts))) { text(k); if (typeof v === "number") num(v); else text(v); }

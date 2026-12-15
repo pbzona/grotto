@@ -31,6 +31,15 @@ const plates: Record<string, string> = {
     + dot(17, 19, 2, tile) + dot(21, 18, 2, gold) + dot(30, 18, 2.2, leaf) + shape("M9 20l29-1v6l-28 1z", wood) + pen("M13 23l20-1"),
   boatyard: shape("M7 13l9-8 14 1 6 7-16 2z", sea) + post(9, 14) + post(29, 14)
     + pen("M15 14v6m10-6v4m0 4 14 5m-19-4 14 6") + shape("M16 19q11 2 25-4-4 10-17 9z", wood) + pen("M23 21l12-3"),
+  netYard: ripple + post(7, 9) + post(36, 5) + shape("M5 23l31-2 7 3-31 3z", wood)
+    + shape("M9 12Q21 25 37 9Q29 30 9 12z", sea) + pen("M14 15l5 6 3-3 4 3 4-6m-18 0 3-2")
+    + shape("M7 9Q24 14 37 5l4 6q-15 8-34 1z", chalk) + shape("M26 11l5-2 1 4-5 1z", tile) + dot(12, 16, 1.5, gold),
+  bathhouse: shape("M3 25L7 12l9-6 17 2 10 15z", sand) + shape("M7 25v-9l6-4h23l5 5v8z", chalk)
+    + shape("M19 25v-6a5 5 0 0 1 10 0v6z", sea) + shape("M10 23v-4a3 3 0 0 1 6 0v4zm22 0v-4a3 3 0 0 1 6 0v4z", gold)
+    + pen("M16 12q6-8 15 0M20 7q3-2 0-5m6 5q-2-2 1-5M5 26h38M17 29h13"),
+  storehouse: shape("M7 13h31v13H7z", wood) + shape("M4 14l8-7 20-1 9 7z", sea)
+    + shape("M13 26V15l16-.5V26z", tile) + pen("M21 15v11m-7-10 6 8m8-8-6 8M19 11l4-7h16v9")
+    + dot(38, 6, 2, sand) + shape("M36 14h6v6h-6z", gold),
   bakery: shape("M10 14l9-8 15 5 1 14-25 1z", chalk) + shape("M26 10V4h5v9z", wood)
     + shape("M7 15l11-10 11 4 9 6-19-5-9 7z", tile) + shape("M14 25v-4a5 5 0 0 1 10 0v4z", ink)
     + shape("M15 24q3-7 8-3l-.5 2z", gold) + pen("M27 17h5v4h-5zM28 2q4 1 6-.7"),

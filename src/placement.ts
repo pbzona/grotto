@@ -1,5 +1,5 @@
 import { hullAccess } from "./hull-access.ts";
-import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, bakeryDock, type World, type Prop, type PropType } from "./world.ts";
+import { WATER_Y, N, grottoDims, hullDims, landmarkSamples, quaySamples, grottoTies, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, bakeryDock, bathTerrace, type World, type Prop, type PropType } from "./world.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
@@ -115,6 +115,22 @@ function siteScore(w: World, p: Prop): { s: number; why?: string } {
     const { w: wid, d } = SHOP_DIMS[p.type], gs: number[] = [];
     for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) gs.push(G(x, z));
     const lo = Math.min(...gs), hi = Math.max(...gs);
+    if (p.type === "bathhouse") {
+      const terrace = bathTerrace(w, p), sill = G(0, d / 2 + 0.6);
+      if (terrace.rise < 1.15 || terrace.peak - terrace.high > 5 || terrace.high - terrace.low > 1.45)
+        return { s: -Infinity, why: "Find a shelf at the foot of a cliff" };
+      if (sill < WATER_Y - 1.3 || terrace.low < WATER_Y - 1.5 || Math.abs(sill - terrace.high) > 1.2)
+        return { s: -Infinity, why: "The baths need a gentle bank or shallows" };
+      return { s: -Math.abs(terrace.rise - 2.5) * 0.3 - (terrace.high - terrace.low) * 0.45 };
+    }
+    if (p.type === "netYard" || p.type === "storehouse") {
+      const front = G(0, d / 2 + 0.6), back = G(0, -d / 2 - 0.45);
+      if (p.type === "storehouse" && (back >= WATER_Y || front < WATER_Y || hi > WATER_Y + 1.5))
+        return { s: -Infinity, why: "Face the big doors inland and the back hatch toward the sea" };
+      if (lo < WATER_Y - 1.9 || hi - lo > (p.type === "netYard" ? 1.35 : 2.4) || Math.abs(front - hi) > 1.25)
+        return { s: -Infinity, why: "Try a gentler bank or shallower water" };
+      return { s: -(hi - lo) * 0.4 - Math.abs(front - hi) * 0.4 };
+    }
     if (p.type === "market") {
       if (lo < WATER_Y - 3.1 || hi - lo > 3.2 || G(0, d / 2 + 0.6) < WATER_Y - 3.1) return { s: -Infinity, why: "Too deep or steep for market stilts" };
       return { s: -(hi - lo) * 0.8 - Math.abs(hi - WATER_Y) * 0.05 };
@@ -158,7 +174,7 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
   const probe: Prop = { id: selfId, type, x: hx, z: hz, rot: 0, seed, opts };
   let best: Fit | null = null, bestS = -Infinity, why = "Won't fit here";
   const rots = type === "lighthouse" ? [0] : isShop(type) && heading !== undefined ? [heading] : Array.from({ length: isShop(type) ? 4 : 16 }, (_, i) => (i / (isShop(type) ? 4 : 16)) * Math.PI * 2);
-  const R = exact ? 0 : type === "boatyard" ? 3 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
+  const R = exact ? 0 : type === "bathhouse" ? 3.5 : type === "boatyard" ? 3 : type === "lighthouse" || isShop(type) ? 2.5 : 3;
   const consider = (x: number, z: number, rot: number) => {
     const d = Math.hypot(x - hx, z - hz); if (d > R + 1e-6) return;
     const px = Math.round(x * 10) / 10, pz = Math.round(z * 10) / 10;

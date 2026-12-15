@@ -39,7 +39,8 @@ const TOOLS: { id: ToolId; label: string; tab: string; key: string }[] = [
 type CatalogGroup = { name: string; items: [string, string][] };
 const BUILDINGS: CatalogGroup[] = [
   { name: "Homes", items: Object.entries(HOUSE_PRESETS).map(([id, p]) => [id, p.label]) },
-  { name: "Shops", items: [["market", "Market"], ["boatyard", "Boatyard"], ["bakery", "Bakery"]] },
+  { name: "Shops", items: [["market", "Market"], ["boatyard", "Boatyard"], ["bakery", "Bakery"],
+    ["netYard", "Net yard"], ["bathhouse", "Bathhouse"], ["storehouse", "Storehouse"]] },
   { name: "Landmarks", items: [["hull", "Hull tavern"], ["lighthouse", "Lighthouse"]] },
 ];
 const propGroup = (name: string, ids: PropType[]): CatalogGroup => ({ name, items: ids.map(id => [id, PROP_INFO[id].label]) });
@@ -352,7 +353,7 @@ export class UI {
       <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd> or <kbd>Home</kbd></td></tr>
       <tr><td>Tools</td><td><kbd>1</kbd> or <kbd>V</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> or <kbd>X</kbd> remove</td></tr>
       <tr><td>Houses</td><td>Drag out a footprint (or click). A marker shows where a nearby walkway meets a door. Hold <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> to place houses and walkways without snapping. Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
-      <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors.</td></tr>
+      <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns a building. Connect its entrance for visitors. Net yards sit on banks or shallows, baths back into cliffs, and storehouses need a waterside hatch.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
       <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> lower/raise the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
       <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
@@ -498,7 +499,11 @@ export class UI {
     const free = `hold ${k("Cmd")}/${k("Ctrl")} for no snap`;
     switch (t.tool) {
       case "select": return t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
-      case "house": return t.placingSpecial ? t.placingType === "boatyard" ? `click near shallow shore · ${k("R")} turn · entrance on land` : t.placingType === "bakery" ? `land or beside a dock · stone quay · ${k("R")} turn` : t.placingType === "market" ? `land or water · ${k("R")} turn · connect a walkway` : `click to place · ${k("R")} turn` : `click or drag · snaps to walks · ${k("R")} turn · ${free}`;
+      case "house":
+        if (t.placingType === "netYard") return `Net-Menders’ Yard · level ground or shallows · ${k("R")} turn`;
+        if (t.placingType === "bathhouse") return `Cliff Bathhouse · aim at the foot of a cliff · ${k("R")} turn`;
+        if (t.placingType === "storehouse") return `Smugglers’ Storehouse · place along the shore · ${k("R")} turn`;
+        return t.placingSpecial ? t.placingType === "boatyard" ? `click near shallow shore · ${k("R")} turn · entrance on land` : t.placingType === "bakery" ? `land or beside a dock · stone quay · ${k("R")} turn` : t.placingType === "market" ? `land or water · ${k("R")} turn · connect a walkway` : `click to place · ${k("R")} turn` : `click or drag · snaps to walks · ${k("R")} turn · ${free}`;
       case "walk": return t.chain ? `click to add · ${k("[")}${k("]")} height · ${k("Esc")} finish · ${free}`
         : t.walkStyle === "path" ? `drag or click on land · ${k("[")} cut deeper · ${k("]")} raise · ${free}` : `click or drag · snaps to docks & walls · ${free}`;
       case "terrain": case "paint": return `drag to ${t.tool === "paint" ? "paint" : t.terrainOp} · ${k("[")}${k("]")} size`;

@@ -11,6 +11,8 @@ export const PROP_INFO: Record<string, { label: string; water?: boolean; big?: b
   crane: { label: "Crane", r: 0.8 }, fruitGarland: { label: "Fruit garland", r: 0.9 }, pennant: { label: "Vendor pennant", r: 0.5 },
   rowboat: { label: "Rowboat", water: true, r: 1.0 }, sloop: { label: "Sloop", water: true, r: 1.9 },
   hull: { label: "Hull tavern", big: true, r: 4.2 }, grotto: { label: "Sea grotto", big: true, r: 3.4 }, lighthouse: { label: "Lighthouse", big: true, r: 1.4 },
+  netYard: { label: "Net-Menders’ Yard", big: true, r: 2.5 }, bathhouse: { label: "Cliff Bathhouse", big: true, r: 2.5 },
+  storehouse: { label: "Smugglers’ Storehouse", big: true, r: 2.65 },
   market: { label: "Covered market", big: true, r: 2.7 }, boatyard: { label: "Boatyard", big: true, r: 3.3 }, bakery: { label: "Bakery", big: true, r: 2.4 },
 };
 

@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, SHOP_DIMS, type World, type GrottoDims } from "./world.ts";
+import { N, WATER_Y, fbm, BASE_Y, levelY, grottoDims, grottoDome, hullDims, isShop, SHOP_DIMS, type World, type GrottoDims } from "./world.ts";
 import { PALETTES } from "./house-model.ts";
 
 export const RES = 4;              // mesh subdivisions per cell
@@ -225,9 +225,9 @@ export class Terrain {
       stamp((a.x + b.x) / 2, (a.z + b.z) / 2, Math.atan2(dz, dx), Math.hypot(dx, dz), e.width, wood, 130);
     }
     for (const p of w.props.values()) {
-      if (p.type === "bakery" || p.type === "market" || p.type === "boatyard") {
+      if (isShop(p.type)) {
         const { w, d } = SHOP_DIMS[p.type];
-        stamp(p.x, p.z, p.rot, w, d, new THREE.Color(p.type === "boatyard" ? "#ac7455" : "#edac72"), 210);
+        stamp(p.x, p.z, p.rot, w, d, new THREE.Color(p.type === "boatyard" || p.type === "storehouse" || p.type === "netYard" ? "#ac7455" : "#edac72"), 210);
       } else if (p.type === "hull") {
         const { len, wid } = hullDims(p);
         stamp(p.x, p.z, p.rot, wid, len, wood, 235);
