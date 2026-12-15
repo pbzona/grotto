@@ -20,8 +20,10 @@
   }
   app.markAll(); app.update(0);
   camera.position.set(20, 24, 26); controls.target.set(20, 2, 22); controls.update(); camera.updateMatrixWorld();
-  tools.setTool('walk'); press('Cliff path'); press('Level');
-  ui.panel.querySelector('input[type=checkbox]').click();
+  document.querySelector('#toolbar [aria-label=Walkways]').click();
+  ok('Walkways opens the shared tool', tools.tool === 'walk' && ui.panel.querySelector('h2').textContent === 'Walkways');
+  press('Cliff path'); press('Level');
+  press('Rope rail');
   ok('level cut and rails are armed together', tools.walkLevel && tools.walkRail && tools.walkStyle === 'path');
   const start = aim(15, 20.5), end = aim(23, 20.5), hill = world.height(22, 20.5);
   const drag = () => { pointer('pointermove', start); pointer('pointerdown', start); pointer('pointermove', end); };
@@ -60,6 +62,14 @@
   click(top); tools.endChain(); app.update(0);
   const climb = [...world.edges.values()].find(e => e.style === 'path' && Math.abs(world.nodes.get(e.a).y - world.nodes.get(e.b).y) > 2);
   ok('clicking the shelf end builds a connected stair', climb && [climb.a, climb.b].includes(edge.b));
+  tools.setTool('select'); tools.select({kind: 'edge', id: climb.id});
+  const revision = world.pathRevision;
+  press('None'); app.update(0);
+  ok('the path inspector removes rails without recutting the hillside', !world.edges.get(climb.id).rail && world.pathRevision === revision);
+  ui.undo(); app.update(0);
+  ok('undo restores the stair rails', world.edges.get(climb.id).rail);
+  ui.redo(); app.update(0);
+  ok('redo removes only the stair rails', !world.edges.get(climb.id).rail && world.edges.get(edge.id).rail);
   // Recreate the timber flight by the starter lighthouse, including its old inline post.
   tools.setTool('select'); app.starter(); app.update(0);
   const a = app.ops.addNode(3, 44.5, 6.7), mid = app.ops.addNode(3, 45.5, 6.2), b = app.ops.addNode(3, 48, 4.4);

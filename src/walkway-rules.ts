@@ -1,13 +1,20 @@
-import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode } from "./world.ts";
+import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, isLandmark, isShop, shopEntrance, landmarkSamples, type World, type WalkNode, type WalkStyle } from "./world.ts";
 
-export const WALK_W = 1.1;
+export { WALK_W } from "./world.ts";
 export const defaultDeckY = (world: World, x: number, z: number) => {
   const g = world.height(Math.min(N, Math.max(0, x)), Math.min(N, Math.max(0, z)));
   return g < WATER_Y + 0.3 ? DECK_Y : Math.round((g + 0.2) * 20) / 20;
 };
 /** Rise over run of the stretch between two posts. */
 export const slopeOf = (a: WalkNode, b: WalkNode) => Math.abs(b.y - a.y) / Math.max(0.1, Math.hypot(b.x - a.x, b.z - a.z));
-export const isStairs = (a: WalkNode, b: WalkNode) => slopeOf(a, b) > 0.42;
+/** Sandstone needs treads sooner than a timber ramp. Ignore tiny grading seams. */
+export function needsSteps(style: WalkStyle, rise: number, run: number) {
+  if (style === "rope") return false;
+  if (style === "path") return rise > 0.12 && rise > run * 0.2 + 1e-6;
+  return rise > run * 0.42;
+}
+export const isStairs = (a: WalkNode, b: WalkNode, style: WalkStyle = "deck") =>
+  needsSteps(style, Math.abs(b.y - a.y), Math.max(0.1, Math.hypot(b.x - a.x, b.z - a.z)));
 /** A rope bridge keeps the lowest point of its deck this far above the sea. */
 export const ROPE_CLEAR = 0.3;
 /**

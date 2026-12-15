@@ -1,7 +1,7 @@
 import { tavernTie } from "./hull-access.ts";
-import { grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
+import { landingAngle, squareDock, grottoTieAt, throughPath, pathTrim, type World, type WalkEdge, type WalkNode } from "./world.ts";
 import { doorOf, houseLayout } from "./house-model.ts";
-import { WALK_W, isStairs, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
+import { WALK_W, needsSteps, ropeSag, MAX_STAIR } from "./walkway-rules.ts";
 
 const OCT = Math.cos(Math.PI / 8);
 /** Smallest angle (radians) between the walkways meeting at a post; π when fewer than two meet. */
@@ -25,7 +25,7 @@ export function junctionTrim(world: World, n: WalkNode) {
  * "square" when they meet at right angles (a plain square of decking), "landing" for anything else.
  */
 export type Joint = "end" | "through" | "threshold" | "square" | "bend" | "landing";
-const THROUGH = (20 * Math.PI) / 180, SQUARE = (8 * Math.PI) / 180, BEND = (110 * Math.PI) / 180;
+const THROUGH = (20 * Math.PI) / 180, BEND = (110 * Math.PI) / 180;
 export function jointOf(world: World, n: WalkNode): Joint {
   const es = world.edgesOf(n.id);
   if (es.length < 2) return "end";
@@ -36,11 +36,12 @@ export function jointOf(world: World, n: WalkNode): Joint {
   const straight = dirs.length === 2 && junctionAngle(world, n) >= Math.PI - THROUGH;
   // A house snapped beside a run needs a short level opening between its two rails.
   if (straight && doorOf(world, n)) return "threshold";
-  if (es.some(e => e.style === "path")) return throughPath(world, n, es) ? "through" : "landing";
+  if (es.some(e => e.style === "path")) {
+    if (throughPath(world, n, es)) return "through";
+    return es.some(e => e.style === "deck") && squareDock(world, n, es) ? "square" : "landing";
+  }
   if (straight) return "through";
-  const q = Math.PI / 2;
-  const square = dirs.every(d => { const r = (((d - dirs[0]) % q) + q) % q; return Math.min(r, q - r) <= SQUARE; });
-  if (square) return "square";
+  if (squareDock(world, n, es)) return "square";
   // a gentle turn gets a mitred corner; anything sharper, or several walkways at odd angles, meet on a landing
   return dirs.length === 2 && junctionAngle(world, n) >= BEND ? "bend" : "landing";
 }
@@ -188,7 +189,7 @@ export function walkProfile(world: World, e: WalkEdge, A: WalkNode, B: WalkNode)
   // Two close corners must still leave space for the flight between them.
   const scale = ta + tb > L * 0.7 ? L * 0.7 / (ta + tb) : 1;
   const s0 = ta * scale, s1 = L - tb * scale, rise = B.y - A.y;
-  const stairs = e.style !== "rope" && (isStairs(A, B) || Math.abs(rise) > (s1 - s0) * 0.42);
+  const stairs = needsSteps(e.style, Math.abs(rise), Math.min(L, s1 - s0));
   const steps = stairs ? Math.max(2, Math.ceil(Math.abs(rise) / 0.21)) : 0;
   const crossing = e.style === "rope" ? ropeCrossing(world, A, B, e.width, s0, s1) : null;
   const sag = crossing?.sag ?? (e.style === "rope" ? ropeSag(s1 - s0, A.y, B.y) : 0);
@@ -257,8 +258,7 @@ export function platformOutline(world: World, n: WalkNode): [number, number][] |
   if (tie) return turned(tie.x, tie.z, tie.half, Math.cos(tie.rot), Math.sin(tie.rot));
   const tavern = tavernTie(world, n.x, n.z);
   if (tavern) return turned(n.x, n.z, 0.4, Math.cos(tavern.rot), Math.sin(tavern.rot));
-  const o = es.map(e => world.nodes.get(e.a === n.id ? e.b : e.a)).find(Boolean);
-  const ang = o ? Math.atan2(o.z - n.z, o.x - n.x) : 0, c = Math.cos(ang), s = Math.sin(ang);
+  const ang = landingAngle(world, n, es), c = Math.cos(ang), s = Math.sin(ang);
   if (n.pad > 0) return turned(n.x, n.z, n.pad, c, s);
   if (groundRopeJoint(world, n)) return null;
   const joint = jointOf(world, n);

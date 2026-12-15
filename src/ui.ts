@@ -29,7 +29,7 @@ const svg = (k: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="current
 const TOOLS: { id: ToolId; label: string; tab: string; key: string }[] = [
   { id: "select", label: "Select & edit", tab: "Select", key: "1" },
   { id: "house", label: "Buildings", tab: "Buildings", key: "2" },
-  { id: "walk", label: "Docks & walkways", tab: "Docks", key: "3" },
+  { id: "walk", label: "Walkways", tab: "Walkways", key: "3" },
   { id: "terrain", label: "Shape terrain", tab: "Land", key: "4" },
   { id: "paint", label: "Paint ground", tab: "Paint", key: "5" },
   { id: "prop", label: "Props & boats", tab: "Props", key: "6" },
@@ -355,7 +355,7 @@ export class UI {
       <tr><td>Houses</td><td>Drag out a footprint (or click). A marker shows where a nearby walkway meets a door. Hold <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> to place houses and walkways without snapping. Select one: pull the <b>arrows</b> to stretch, <b>Shift-drag</b> an arrow for a new wing, drag the <b>four-way arrow</b> to move, or drag the <b>stacked storeys</b> up or down to change floors. Click a wall to cycle window / wall / door.</td></tr>
       <tr><td>Shops</td><td>The market stands on land or timber stilts over water. Reroll it for fish, fruit, or flower stalls. Props has hanging fruit and pennants to dress the cove. The bakery needs land or a live dock for its stone quay; the boatyard needs a gentle coast with shallow water. <kbd>R</kbd> turns homes and shops by 15°. Shift reverses the turn. Auto follows the shore or dock. Connect its entrance for visitors. Net yards sit on banks or shallows, baths back into cliffs, and storehouses need a waterside hatch.</td></tr>
       <tr><td>Stilts</td><td>Houses over water or on slopes stand on stilts at deck height automatically — the panel can force stilts or key a house into the slope.</td></tr>
-      <tr><td>Docks & walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> lower/raise the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf into land; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Decks and paths can have rails. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
+      <tr><td>Walkways</td><td>Click to lay posts, or drag a segment. Start or end on a walkway to branch, on a house wall for a door. <kbd>[</kbd> <kbd>]</kbd> lower/raise the next post — steep runs become stairs. Rope makes sagging bridges. Cliff path cuts a sandstone shelf with steps on grades over 20%; lower it with <kbd>[</kbd> to cut deeper. Choose Level to continue at the last point’s height. Choose Rope rail on decks or cliff paths. Double-click, right-click or <kbd>Esc</kbd> to finish.</td></tr>
       <tr><td>Edit a walkway</td><td>Drag any post — including the far end of a pier — to move it. The vertical arrows set its height; a dead end's cream arrow pulls out a new stretch.</td></tr>
       <tr><td>Wings & height variety</td><td>Hover a wall and pull an annex handle to add a wing. Hover the roof and drag a lift handle to raise one section a floor higher — the rest becomes a roof terrace with a door onto it (drag down to cut a terrace in instead).</td></tr>
       <tr><td>Built into the rock</td><td>Houses on steep ground perch on a sandstone outcrop automatically; pick <b>Rock outcrop</b> in the panel to force it.</td></tr>
@@ -592,10 +592,9 @@ export class UI {
       seg(styles, [["deck", "Deck"], ["rope", "Rope"], ["path", "Cliff path", "Cut a sandstone shelf into the cliff"]], style, v => choose(v as WalkStyle));
     };
     const rail = (checked: boolean, change: (v: boolean) => void) => {
-      const label = document.createElement("label"), box = document.createElement("input");
-      box.type = "checkbox"; box.checked = checked; box.style.accentColor = "var(--ink)";
-      box.onchange = () => change(box.checked);
-      label.append(box, " Add rails"); row("Rail").appendChild(label);
+      seg(row("Railing"), [["off", "None"], ["on", "Rope rail", "Timber posts and rope along both sides"]], checked ? "on" : "off", v => {
+        if (checked !== (v === "on")) change(v === "on");
+      });
     };
     const slider = (host: HTMLElement, min: number, max: number, step: number, val: number, fn: (v: number) => void) => {
       const i = document.createElement("input"); i.type = "range"; i.min = String(min); i.max = String(max); i.step = String(step); i.value = String(val);
@@ -763,13 +762,13 @@ export class UI {
         break;
       }
       case "walk":
-        title("Docks & walkways");
+        title("Walkways");
         walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); this.refresh(); });
         if (t.walkStyle === "path") seg(row("Grade"), [["terrain", "Terrain", "Start each point at ground height"], ["level", "Level", "Continue at the previous point’s height"]], t.walkLevel ? "level" : "terrain", v => {
           t.walkLevel = v === "level"; if (t.chain) t.walkLift = 0;
           t.updateGhost(); this.refresh();
         });
-        if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); });
+        if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); this.refresh(); });
         stepper(row("Height"), `${t.walkLift >= 0 ? "+" : ""}${t.walkLift.toFixed(2)}`, () => t.nudgeLift(-1), () => t.nudgeLift(1));
         chip(row("Landing"), t.walkPad ? "On" : "Off", t.walkPad, () => { t.walkPad = !t.walkPad; t.updateGhost(); this.refresh(); });
         if (t.chain) actions([["Finish", () => t.endChain()]]);
