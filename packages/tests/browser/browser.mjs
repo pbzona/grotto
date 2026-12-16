@@ -97,7 +97,7 @@ try {
       if (viewport) browser(['set', 'viewport', ...viewport.map(String)]);
       console.log(`${mode} (${backend}) ${file}\n${result}`);
       if (typeof result !== 'string' || /(^|\n)FAIL\b/.test(result) || !result.includes('PASS ')) throw new Error(`${file} failed`);
-      const rendered = evaluate('(async () => { const image = await window.__grotto.snap(); return image.startsWith("data:image/png") && image.length > 1000; })()');
+      const rendered = await runSuite(`${file} render`, '(async () => { const image = await window.__grotto.snap(); return image.startsWith("data:image/png") && image.length > 1000; })()');
       if (!rendered) throw new Error('Render smoke check failed');
       if (file === 'regressions.js') {
         const snapshot = 'JSON.stringify({ world: window.__grotto.world.save(), hour: window.__grotto.app.hour, cove: window.__grotto.app.cove })';
