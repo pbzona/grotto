@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node --test model/*.test.ts",
     "test:browser": "node browser/browser.mjs",
-    "test:browser:ci": "npx --yes --package=agent-browser@0.31.1 -c 'agent-browser install --with-deps && node browser/browser.mjs'"
+    "test:browser:ci": "npx --yes playwright@1.66.0 install-deps chromium && npx --yes --package=agent-browser@0.31.1 -c 'agent-browser install && node browser/browser.mjs'"
   },
   "devDependencies": {
     "@grotto/game": "workspace:*",
