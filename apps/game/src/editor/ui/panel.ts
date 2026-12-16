@@ -1,3 +1,4 @@
+import { villagerProfile } from "../../model/villagers.ts";
 import { catalogArt } from "./catalog-art.ts";
 import type { App } from "../app.ts";
 import { HOUSE_PRESETS, type Tools } from "../tools/tools.ts";
@@ -61,9 +62,21 @@ export function renderPanel(host: PanelHost) {
   t.onAutoBearing = undefined;
   p.innerHTML = "";
   const s = t.sel;
-  const show = !(t.tool === "erase" || (t.tool === "select" && !s));
+  const show = !(t.tool === "erase" || (t.tool === "select" && !s && !t.resident));
   p.style.display = show ? "" : "none";
   if (!show) return;
+  if (t.resident) {
+    const resident = t.resident;
+    const { name, age, job } = villagerProfile(resident.seed);
+    p.innerHTML = `<div class="resident"><div><h2>${name}</h2>${job} · Age ${age}</div>
+      <button class="chip" title="Street view" aria-label="Street view">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>
+        </svg>
+      </button></div>`;
+    p.querySelector("button")!.onclick = () => t.onFollow?.(resident);
+    return;
+  }
 
   const title = (text: string, legend?: [string, string][]) => {
     const h = document.createElement("div"); h.className = "ph";

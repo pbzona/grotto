@@ -170,3 +170,13 @@ kbd { font: 700 12px/1 var(--body); background: rgba(255,250,235,.7); border: 1p
   #time .t b { font-size: 16px; }
   #brand span { display: none; }
 }
+
+.resident { display: flex; align-items: center; justify-content: space-between; color: var(--dim); font: 15px/1.5 var(--body); }
+.resident h2 { color: var(--ink); }
+.resident .chip { display: grid; place-items: center; width: 44px; height: 44px; background: var(--sea); color: var(--acc-ink); border-radius: 5px; }
+.resident .chip:hover { background: var(--acc); }
+body.walking .ui { display: none !important; }
+#street-view { position: fixed; inset: 0; z-index: 20; touch-action: none; cursor: grab; }
+#street-view:active { cursor: grabbing; }
+#street-view .card { position: absolute; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 6px 4px 12px; cursor: default; font-size: 14px; }
+#street-view .chip { color: var(--sea); margin-left: 6px; font-weight: 700; }

@@ -61,6 +61,8 @@ path height; removing the house or changing its foundation releases the cut.
 
 Leave at least 60° between branches, or 80° if either is a stair. Landings take up part of the run. A turn can raise the lower stair post a little and put a new free end on taller stilts. For larger climbs, give the stairs more length. Rails wrap around the outside of turns between railed decks. To double back, use two right-angle turns with a short level stretch between.
 
+**Street view:** With Select, click a villager to see their name, age and trade. Click the camera icon to follow at eye level. Drag to look around and release to face forward again. Press `Esc` or choose Back to map to restore your view. The camera also returns when the villager goes indoors.
+
 Camera: right-drag to orbit, scroll to zoom, WASD or the arrow keys to pan, Q/E to turn, +/- to zoom, F or Home to reset.
 O toggles a slow orbit; U hides the interface. N plays the day, and `,` `.` step the hour. Open help with `?`, `/` or `H`.
 

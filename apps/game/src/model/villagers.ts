@@ -140,6 +140,17 @@ function rand(seed: number) {
   return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 
+const GIVEN = ["Alba", "Bram", "Cora", "Dario", "Elio", "Fern", "Gilda", "Hugo", "Inez", "Joss", "Luca", "Mara", "Nico", "Orla", "Pietro", "Rosa"];
+const FAMILY = ["Reed", "Bass", "Vale", "Costa", "Finch", "Sands", "Marin", "Riva", "Pike", "West", "Grey", "Rook", "Shaw", "Flint", "Cruz", "Bell"];
+const TRADES = ["Fisher", "Baker", "Boatbuilder", "Merchant", "Net mender", "Sailmaker", "Cooper", "Fishmonger", "Dockhand", "Carpenter"];
+
+/** Independent of the route RNG, so inspection never changes a walk. */
+export function villagerProfile(seed: number) {
+  const r = rand(seed);
+  const pick = (list: string[]) => list[Math.floor(r() * list.length)];
+  return { name: `${pick(GIVEN)} ${pick(FAMILY)}`, age: 18 + Math.floor(r() * 60), job: pick(TRADES) };
+}
+
 export class Villagers {
   people: Villager[] = [];
   private homes = new Map<string, Home>();

@@ -1,3 +1,4 @@
+import { StreetView } from "./editor/street-view.ts";
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { inject, track } from "@vercel/analytics";
@@ -199,7 +200,12 @@ async function boot() {
       harbour.plan(world, villagers.people, schools, id => app.chimney(id));
     }
     villagers.update(paths, dt);
-    people.update(villagers.people, app.time);
+    const resident = tools.resident;
+    if (resident && (resident.gone || !resident.vis || !villagers.people.includes(resident))) {
+      street.exit(); tools.select(null);
+    }
+    street.update(dt);
+    people.update(villagers.people, app.time, street.following);
     smuggling.update(app.hour, app.time);
     sloop.update(app.hour, app.time);
   }
@@ -223,7 +229,12 @@ async function boot() {
     }
     sound.update(dt, heard);
   }
-  const tools = new Tools(app, renderer.domElement);
+  const street = new StreetView(camera, controls);
+  const tools = new Tools(app, renderer.domElement, villagers);
+  tools.onFollow = resident => {
+    orbitPending = zoomPending = 0; resetAnim = null;
+    street.enter(resident);
+  };
   const customEvents = import.meta.env.PROD && !params.has("test") && import.meta.env.VITE_CUSTOM_EVENTS !== "false";
   const analytics = createAnalytics(customEvents ? track : undefined);
   tools.onPlacement = analytics.placement;
@@ -256,15 +267,14 @@ async function boot() {
     renderStep(step);
   }
   function renderStep(step: number) {
-    tools.panCamera(step); updateCamera(step);
+    if (!street.following) { tools.panCamera(step); updateCamera(step); }
     app.update(step);
     applySky(app.hour);
     gulls.update(app.time, U.night.value);
     fish.update(app.time, U.night.value);
     updateVillagers(step);
     updateSound(step);
-    controls.update(step);
-    keepAboveGround();
+    if (!street.following) { controls.update(step); keepAboveGround(); }
     harbour.update(app.time, U.night.value, camera);
     tools.frame();
     applyShading();
@@ -274,6 +284,7 @@ async function boot() {
     // Read the editor as a player sees it, without serializing the entire saved cove.
     (window as any).render_game_to_text = () => JSON.stringify({
       axes: "x east, y up, z south", tool: tools.tool, selection: tools.sel,
+      resident: tools.resident?.id ?? null, streetView: !!street.following,
       category: ui.panel.querySelector("[data-group][aria-pressed=true]")?.textContent ?? null,
       piece: ui.panel.querySelector<HTMLElement>("[data-item][aria-pressed=true]")?.dataset.item ?? null,
       grid: N, houses: world.houses.size, props: world.props.size,
@@ -284,7 +295,8 @@ async function boot() {
     };
     (window as any).__grotto.snap = async (hour?: number) => {
       if (hour !== undefined) { app.hour = hour; ui.refreshTime(); }
-      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value); controls.update(0); keepAboveGround();
+      app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value);
+      if (!street.following) { controls.update(0); keepAboveGround(); }
       harbour.update(app.time + 3, U.night.value, camera); tools.frame(); applyShading();
       await renderer.compileAsync(scene, camera).catch(() => {});
       pipeline.render();
