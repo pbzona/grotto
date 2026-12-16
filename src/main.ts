@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { inject } from "@vercel/analytics";
+import { injectSpeedInsights } from "@vercel/speed-insights";
 import { World, N, WATER_Y } from "./model/world.ts";
 import { walkProfile } from "./model/walk-profile.ts";
 import { Terrain } from "./scene/terrain.ts";
@@ -21,8 +22,9 @@ import { Ambience } from "./editor/sound.ts";
 import { ambienceMix } from "./model/ambience.ts";
 
 async function boot() {
-  // Initialize Vercel Web Analytics
+  // Initialize Vercel Web Analytics and Speed Insights
   inject();
+  injectSpeedInsights();
   const loading = document.createElement("div");
   loading.id = "loading"; loading.textContent = "Carving the cove…";
   document.body.appendChild(loading);
