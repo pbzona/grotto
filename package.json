@@ -5,23 +5,14 @@
   "type": "module",
   "private": true,
   "license": "MIT",
+  "packageManager": "pnpm@11.12.0",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc -p .",
-    "test": "node --test test/model/*.test.ts",
-    "test:browser": "node test/browser/browser.mjs",
+    "dev": "pnpm --filter @grotto/game run dev",
+    "build": "pnpm --filter @grotto/game run build",
+    "preview": "pnpm --filter @grotto/game run preview",
+    "typecheck": "pnpm --filter @grotto/game run typecheck",
+    "test": "pnpm --filter @grotto/tests run test",
+    "test:browser": "pnpm --filter @grotto/tests run test:browser",
     "check": "pnpm run typecheck && pnpm test && pnpm run build"
-  },
-  "dependencies": {
-    "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.1.1",
-    "three": "^0.186.1"
-  },
-  "devDependencies": {
-    "@types/three": "^0.186.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.1"
   }
 }

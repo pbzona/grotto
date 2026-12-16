@@ -23,7 +23,7 @@ saved cove and loads the starter village.
 
 Production builds send one `Object Placed` [Vercel Web Analytics custom event](https://vercel.com/docs/analytics/custom-events) per successful player placement. Filter by `category` (`home`, `shop`, `landmark`, `prop`, `boat`) and `type` (e.g. `townhouse`, `bakery`, `grotto`, `palm`, `rowboat`). Previews, edits, undo/redo, generated coves, loads, development and `?test` sessions do not count.
 
-To stop all custom events, set `VITE_CUSTOM_EVENTS=false` in the Vercel project environment and redeploy. Page views are independent. Define new events in `src/analytics.ts`. To switch providers, replace `track` in the `createAnalytics` call in `src/main.ts` with a sender accepting `(name, properties)`. No editor changes are needed.
+To stop all custom events, set `VITE_CUSTOM_EVENTS=false` in the Vercel project environment and redeploy. Page views are independent. Define new events in `apps/game/src/analytics.ts`. To switch providers, replace `track` in the `createAnalytics` call in `apps/game/src/main.ts` with a sender accepting `(name, properties)`. No editor changes are needed.
 
 ## Building
 
@@ -59,7 +59,7 @@ O toggles a slow orbit; U hides the interface. N plays the day, and `,` `.` step
 
 ## Model and editing
 
-`src/model/` owns plain world data, terrain queries, save validation (`world.ts`, `schema.ts`, `save.ts`, `coves.ts`, `grotto.ts`, `shop-rules.ts`), and renderer-free rules (`house-model.ts`, `house-ops.ts`, `walkway-rules.ts`, `placement.ts`, `world-ops.ts`). Player edits replace individual records after validation; rendering buffers and world generation can still mutate their working data. `src/model/seed.ts` builds starter and generated coves through `WorldOps`; it also runs in Node without `App`. `src/geometry/` (`houses.ts`, `walks.ts`, `landmarks.ts`, `props.ts`, `boats.ts`, `scatter.ts`, `shops/`) builds geometry from those rules. `src/model/edits.ts` owns provisional edits, cancellation, undo and redo. Tools and panel controls (`src/editor/tools/`, `src/editor/ui/`) begin an edit, preview changes, and commit once at the end of the gesture. Escape and pointer cancellation restore the pre-edit world; no-op edits preserve redo. For walkway clicks, `Tools` resolves a pointer to a `WalkTarget`; `WorldOps` owns pending posts, splits, settling, and atomic rejection of invalid connections. `src/editor/app.ts` connects accepted model changes to saving and generated geometry. Dirty flags accumulate until a rebuild; painting also invalidates scatter.
+`apps/game/src/model/` owns plain world data, terrain queries, save validation (`world.ts`, `schema.ts`, `save.ts`, `coves.ts`, `grotto.ts`, `shop-rules.ts`), and renderer-free rules (`house-model.ts`, `house-ops.ts`, `walkway-rules.ts`, `placement.ts`, `world-ops.ts`). Player edits replace individual records after validation; rendering buffers and world generation can still mutate their working data. `apps/game/src/model/seed.ts` builds starter and generated coves through `WorldOps`; it also runs in Node without `App`. `apps/game/src/geometry/` (`houses.ts`, `walks.ts`, `landmarks.ts`, `props.ts`, `boats.ts`, `scatter.ts`, `shops/`) builds geometry from those rules. `apps/game/src/model/edits.ts` owns provisional edits, cancellation, undo and redo. Tools and panel controls (`apps/game/src/editor/tools/`, `apps/game/src/editor/ui/`) begin an edit, preview changes, and commit once at the end of the gesture. Escape and pointer cancellation restore the pre-edit world; no-op edits preserve redo. For walkway clicks, `Tools` resolves a pointer to a `WalkTarget`; `WorldOps` owns pending posts, splits, settling, and atomic rejection of invalid connections. `apps/game/src/editor/app.ts` connects accepted model changes to saving and generated geometry. Dirty flags accumulate until a rebuild; painting also invalidates scatter.
 
 The height array stores editable **base terrain**. Cliff paths cut the rendered surface and `height()` after terracing; `uncutHeight()` ignores just the paths. Moving or deleting a path exposes the underlying rock, including any terrain edits. Only the walkway graph is saved, not the cut. Grotto caps are derived from the current
 props: `level()` and `height()` return the carved surface, while `baseLevel()` and
@@ -104,11 +104,11 @@ renders an on-demand frame after each suite. Any failed assertion exits nonzero.
 names the actual backend (automatic selection can fall back to WebGL) and reports warmed
 structure-rebuild timings. These timings are diagnostics, not a hardware-independent budget.
 
-`test/browser/regressions.js` covers cancellation, abandoned walkway splits, paint invalidation,
+`packages/tests/browser/regressions.js` covers cancellation, abandoned walkway splits, paint invalidation,
 grotto terrain preservation, import failures, storage errors, autosave and page reload.
-The older suites in `test/browser/` cover house handles, placement, erase and shortcuts. They project world points
-and dispatch pointer events; `test/tools/ab-lib.sh` also provides real mouse-input helpers.
-`test/tools/ab-shot.sh` renders an on-demand frame (`?test`) and screenshots it. Set
+The older suites in `packages/tests/browser/` cover house handles, placement, erase and shortcuts. They project world points
+and dispatch pointer events; `packages/tests/tools/ab-lib.sh` also provides real mouse-input helpers.
+`packages/tests/tools/ab-shot.sh` renders an on-demand frame (`?test`) and screenshots it. Set
 `AGENT_BROWSER_EXECUTABLE_PATH` when you need a specific browser executable.
 
 MIT licensed.

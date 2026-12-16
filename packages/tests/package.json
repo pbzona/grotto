@@ -1,0 +1,13 @@
+{
+  "name": "@grotto/tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test model/*.test.ts",
+    "test:browser": "node browser/browser.mjs"
+  },
+  "devDependencies": {
+    "@grotto/game": "workspace:*",
+    "three": "^0.186.1"
+  }
+}

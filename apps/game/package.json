@@ -1,0 +1,28 @@
+{
+  "name": "@grotto/game",
+  "version": "0.1.0",
+  "description": "Grotto — a stylized cove fishing-village builder in Three.js (WebGPU with WebGL fallback, TSL shading)",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.1"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./*": "./src/*"
+  }
+}
