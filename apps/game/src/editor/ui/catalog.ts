@@ -50,7 +50,7 @@ export function hintText(t: Tools) {
   const k = (x: string) => `<kbd>${x}</kbd>`;
   const free = `hold ${k("Cmd")}/${k("Ctrl")} for no snap`;
   switch (t.tool) {
-    case "select": return t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
+    case "select": return t.resident ? `camera for street view · ${k("Esc")} done` : t.sel?.kind === "house" ? `hover a wall to add a wing, the roof to lift · ${k("Esc")} done` : t.sel ? `${k("Del")} remove · ${k("Esc")} done` : `click to edit · right-drag to orbit · ${k("?")} help`;
     case "house":
       if (t.placingType === "hull") return `aim near a pier · turquoise ring joins the stairs · ${k("R")} flip · ${free}`;
       if (t.placingType === "netYard" || t.placingType === "bathhouse" || t.placingType === "storehouse")
@@ -66,6 +66,7 @@ export function hintText(t: Tools) {
 
 export const HELP_HTML = `<div id="help" class="ui"><div class="card"><h2>Building the cove</h2><table>
   <tr><td>Orbit · zoom · pan</td><td>Right-drag · scroll · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows</td></tr>
+  <tr><td>Street view</td><td>Select a villager and click the camera. Drag to look around, release to face forward, or press <kbd>Esc</kbd> to return.</td></tr>
   <tr><td>Low, upward shots</td><td>Right-drag down to tip the view up · scroll toward a subject · <kbd>U</kbd> hides the interface · <kbd>O</kbd> toggles a slow orbit</td></tr>
   <tr><td>Turn the view · zoom · reset</td><td><kbd>Q</kbd> <kbd>E</kbd> · <kbd>+</kbd> <kbd>−</kbd> · <kbd>F</kbd> or <kbd>Home</kbd></td></tr>
   <tr><td>Tools</td><td><kbd>1</kbd> or <kbd>V</kbd> select · <kbd>2</kbd> buildings · <kbd>3</kbd> docks · <kbd>4</kbd> terrain · <kbd>5</kbd> paint · <kbd>6</kbd> props · <kbd>7</kbd> or <kbd>X</kbd> remove</td></tr>

@@ -58,3 +58,5 @@ Placement analytics: provider-independent sender, Vercel adapter and VITE_CUSTOM
 Front-wing passages: a straight deck or path split at a snapped front door stays open under a room wing. Verified a real centre-handle drag from street level, connected doors, rotated houses, cancellation, undo/redo and reload. pnpm run check passed 231 tests plus build; pnpm run test:browser passed 1,252 checks.
 
 Villager street view: derive stable profiles from existing seeds, inspect visible residents with Select, follow at eye height with drag-to-look and restore map framing on exit. No saved state. Profile tests passed (9 villager tests).
+
+Implemented Select picking, the resident inspector and drag-to-look camera with Escape and touch exit. Verified real mouse selection, street-level framing, free look, recentering and restoration in Chromium; pnpm run check passed 232 tests and build.

@@ -1,3 +1,5 @@
+import type { Villager, Villagers } from "../../model/villagers.ts";
+import { EYE_HEIGHT, figureScale } from "../../scene/life.ts";
 import type { PlacementCategory } from "../../analytics.ts";
 import { hullAccess, tavernAt } from "../../model/hull-access.ts";
 import * as THREE from "three/webgpu";
@@ -33,6 +35,8 @@ import { GhostView, drawSnapMarker, portalMarkers, removalGeometry } from "./gho
 export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
 
 export class Tools {
+  resident: Villager | null = null;
+  onFollow?: (resident: Villager) => void;
   tool: ToolId = "select";
   brush = 2;
   terrainOp: TerrainOp = "raise";
@@ -96,7 +100,7 @@ export class Tools {
 
   onPlacement?: (category: PlacementCategory, type: string) => void;
 
-  constructor(private app: App, private dom: HTMLElement) {
+  constructor(private app: App, private dom: HTMLElement, private villagers: Villagers) {
     const m = app.d.mats;
     this.ghosts = new GhostView(app);
     this.layer = new HandleLayer(m.handle, m.handleHot, m.handleLine, m.handleWash);
@@ -155,7 +159,8 @@ export class Tools {
     if (t !== "select") this.select(null);
     this.updateGhost(); this.onChange?.();
   }
-  select(s: Selection | null) {
+  select(s: Selection | null, resident: Villager | null = null) {
+    this.resident = resident;
     const same = JSON.stringify(s) === JSON.stringify(this.sel);
     this.sel = s;
     if (!same) { clearTimeout(this.revealTimer); this.revealTimer = 0; this.reveal = null; }
@@ -225,6 +230,25 @@ export class Tools {
     }
     return null;
   }
+  /** A few pixels of tolerance keep distant, moving figures clickable. */
+  private pickResident(obstacle?: THREE.Vector3) {
+    const ray = this.ray.ray, camera = this.app.d.camera;
+    const pixel = 2 * Math.tan(camera.fov * Math.PI / 360) / this.dom.clientHeight;
+    const foot = new THREE.Vector3(), head = new THREE.Vector3(), hit = new THREE.Vector3();
+    let nearest = (obstacle ?? this.ground())?.distanceTo(ray.origin) ?? Infinity;
+    let found: Villager | null = null;
+    for (const v of this.villagers.people) {
+      if (v.gone || v.vis < 0.5) continue;
+      foot.set(v.x, v.y + 0.12, v.z);
+      head.set(v.x, v.y + EYE_HEIGHT * figureScale(v.seed) * v.vis, v.z);
+      const d2 = ray.distanceSqToSegment(foot, head, hit);
+      const distance = hit.distanceTo(ray.origin);
+      if (distance < nearest && d2 < (0.13 + Math.min(0.16, pixel * distance * 3)) ** 2) {
+        nearest = distance; found = v;
+      }
+    }
+    return found;
+  }
   private ownerToSel(owner: string): Selection | null {
     const [k, a, b] = owner.split(":");
     if (k === "h") return { kind: "house", id: a, vi: +b || 0 };
@@ -260,6 +284,8 @@ export class Tools {
     switch (this.tool) {
       case "select": {
         const p = this.pick();
+        const resident = this.pickResident(p?.point);
+        if (resident) { this.select(null, resident); return; }
         const s = p ? this.ownerToSel(p.owner) : null;
         // a click on a wall of the selected house toggles a window there
         if (s && s.kind === "house" && this.sel?.kind === "house" && this.sel.id === s.id && p) {
@@ -562,7 +588,7 @@ export class Tools {
   escape() {
     if (this.drag) { this.cancelDrag(); return; }
     if (this.chain) { this.endChain(); return; }
-    if (this.sel) this.select(null); else if (this.tool !== "select") this.setTool("select");
+    if (this.sel || this.resident) this.select(null); else if (this.tool !== "select") this.setTool("select");
   }
   endChain() { this.app.cancel(); this.chain = null; this.chainTemp = null; this.walkLift = 0; this.updateGhost(); this.onChange?.(); }
 
