@@ -5,3 +5,5 @@ packages/tests/out
 *.log
 docs/plans
 .turbo
+.vercel
+.env*
