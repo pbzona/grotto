@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -25,6 +27,30 @@ function evaluate(code) {
   const response = JSON.parse(browser(['eval', '--stdin', '--json'], code));
   if (!response.success) throw new Error(JSON.stringify(response.error));
   return response.data.result;
+}
+// Software rendering can keep Chrome busy longer than one CDP evaluation.
+// Wait for a loopback notification instead of polling the busy page over CDP.
+async function runSuite(file, source) {
+  const done = createServer((req, res) => {
+    res.writeHead(204).end();
+    if (req.method === 'POST' && req.headers.origin === origin) done.emit('complete');
+  });
+  done.listen(0, '127.0.0.1');
+  await once(done, 'listening');
+  try {
+    const url = `http://127.0.0.1:${done.address().port}/`;
+    evaluate(`setTimeout(async () => {
+      try { window.__suite = { result: await (${source.trim()}) }; }
+      catch (error) { window.__suite = { error: String(error.stack || error) }; }
+      finally { await fetch('${url}', { method: 'POST', mode: 'no-cors' }); }
+    }, 0); true`);
+    await once(done, 'complete', { signal: AbortSignal.timeout(240000) });
+    const suite = evaluate('window.__suite');
+    if (suite.error) throw new Error(`${file}: ${suite.error}`);
+    return suite.result;
+  } finally {
+    done.close();
+  }
 }
 try {
   let ready = false;
@@ -64,21 +90,7 @@ try {
         }
         continue;
       }
-      // Software rendering on Linux can take longer than a single CDP call.
-      // Let long suites run in the page, then collect either their output or error.
-      evaluate(`window.__suite = null; Promise.resolve().then(() => { return ${source.trim()}\n }).then(
-        result => { window.__suite = { result }; },
-        error => { window.__suite = { error: String(error.stack || error) }; }
-      ); true`);
-      const seconds = file === 'coves.js' ? 240 : 120;
-      const deadline = Date.now() + seconds * 1000;
-      let suite;
-      while (!(suite = evaluate('window.__suite'))) {
-        if (Date.now() > deadline) throw new Error(`${file} exceeded ${seconds} seconds`);
-        await new Promise(resolve => setTimeout(resolve, 500));
-      }
-      if (suite.error) throw new Error(`${file}: ${suite.error}`);
-      const result = suite.result;
+      const result = await runSuite(file, source);
       if (viewport) browser(['set', 'viewport', ...viewport.map(String)]);
       console.log(`${mode} (${backend}) ${file}\n${result}`);
       if (typeof result !== 'string' || /(^|\n)FAIL\b/.test(result) || !result.includes('PASS ')) throw new Error(`${file} failed`);
