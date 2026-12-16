@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { inject } from "@vercel/analytics";
+import { inject, track } from "@vercel/analytics";
+import { createAnalytics } from "./analytics.ts";
 import { World, N, WATER_Y } from "./model/world.ts";
 import { walkProfile } from "./model/walk-profile.ts";
 import { Terrain } from "./scene/terrain.ts";
@@ -221,6 +222,9 @@ async function boot() {
     sound.update(dt, heard);
   }
   const tools = new Tools(app, renderer.domElement);
+  const customEvents = import.meta.env.PROD && !params.has("test") && import.meta.env.VITE_CUSTOM_EVENTS !== "false";
+  const analytics = createAnalytics(customEvents ? track : undefined);
+  tools.onPlacement = analytics.placement;
   const ui = new UI(app, tools, cam, sound);
   app.onSaveError = message => ui.toast(message);
   if (app.saveError) ui.toast(app.saveError);

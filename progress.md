@@ -52,3 +52,5 @@ Decorative props now have only Small/Large buttons on the shelf and inspector. P
 Relaxed storehouse, bathhouse and net yard siting. Verified all three side by side on high flat land using mouse clicks, plus inland rotation, shallow-water moves and undo. pnpm run check passed 227 tests and production build; pnpm run test:browser passed 1,178 checks.
 
 Compact inspectors: moved Randomize to a labeled dice icon in object and placement headers, removed Turn/Remove footers, and kept R and Delete shortcuts. Checked desktop and narrow screenshots, randomize undo and keyboard edits. pnpm run check passed 227 tests and the build; pnpm run test:browser passed 1,192 checks.
+
+Placement analytics: provider-independent sender, Vercel adapter and VITE_CUSTOM_EVENTS=false build switch. Verified all five categories, rejection, history, repeat placements and generation. Production SDK interception captured one rock event enabled and none disabled. pnpm run check (227 tests) and pnpm run test:browser passed.
