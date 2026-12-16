@@ -19,6 +19,8 @@
   const gentle = () => [...w.edges.values()].every(e => slopeOf(w.nodes.get(e.a), w.nodes.get(e.b)) <= MAX_STAIR + 1e-6 && Math.hypot(w.nodes.get(e.a).x - w.nodes.get(e.b).x, w.nodes.get(e.a).z - w.nodes.get(e.b).z) >= 0.3);
   let sloops = 0;
   for (const kind of ['classic', 'fjord', 'islets', 'estuary']) for (let s = 1; s <= 12; s++) {
+    // Give headless Chrome time to service CDP between batches of world rebuilds.
+    if (s % 4 === 1) await new Promise(resolve => setTimeout(resolve, 0));
     a.newCove(kind, s);
     if (shops().length) throw new Error(`${kind} ${s}: expected no prebuilt shops`);
     if (!gentle() || villagerHomes(w).length !== w.houses.size || w.houses.size !== 3) throw new Error(`${kind} ${s}: expected three connected houses with climbable stairs`);

@@ -70,10 +70,11 @@ try {
         result => { window.__suite = { result }; },
         error => { window.__suite = { error: String(error.stack || error) }; }
       ); true`);
-      const deadline = Date.now() + 120000;
+      const seconds = file === 'coves.js' ? 240 : 120;
+      const deadline = Date.now() + seconds * 1000;
       let suite;
       while (!(suite = evaluate('window.__suite'))) {
-        if (Date.now() > deadline) throw new Error(`${file} exceeded 120 seconds`);
+        if (Date.now() > deadline) throw new Error(`${file} exceeded ${seconds} seconds`);
         await new Promise(resolve => setTimeout(resolve, 500));
       }
       if (suite.error) throw new Error(`${file}: ${suite.error}`);
