@@ -24,8 +24,8 @@ saved cove and loads the starter village.
 Run commands from the repository root. `apps/game` (`@grotto/game`) contains the Vite app and writes the production build to the root `dist/`. Keep the Vercel project root at the repository root. `packages/tests` (`@grotto/tests`) depends on the game through `workspace:*` and imports TypeScript directly, not from `dist/`.
 
 - `pnpm run check` preserves the sequential checks. `pnpm run check:turbo` runs those same three checks in parallel with caching.
-- `pnpm exec turbo run build typecheck test test:browser:ci --affected --dry` previews affected tasks against `main`. The `source` entry is a hash-only dependency: changing the game invalidates both test suites without making them build the game. Each suite ignores the other suite’s files.
-- `turbo.json` tags build, typecheck, model tests and browser tests for [Vercel CI](https://vercel.com/docs/ci). The Ubuntu browser task installs its own Chrome and dependencies; use `pnpm run test:browser` with your local browser for development. Vite dev and preview servers are not CI tasks.
+- `pnpm exec turbo run build typecheck test test:browser:webgl test:browser:auto --affected --dry` previews affected tasks against `main`. The `source` entry is a hash-only dependency: changing the game invalidates both test suites without making them build the game. Each suite ignores the other suite’s files.
+- `turbo.json` tags build, typecheck, model tests and browser tests for [Vercel CI](https://vercel.com/docs/ci). WebGL and automatic backend selection run in separate Ubuntu jobs to stay within the 15-minute task limit. Each installs Chrome and its dependencies; use `pnpm run test:browser` with your local browser for development. Vite dev and preview servers are not CI tasks.
 - The fallback GitHub workflow remains in `.github/workflows/check.yml`. Use `gh workflow enable check.yml` to reactivate it if disabled.
 
 ## Placement analytics

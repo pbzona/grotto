@@ -5,6 +5,8 @@
   "scripts": {
     "test": "node --test model/*.test.ts",
     "test:browser": "node browser/browser.mjs",
+    "test:browser:webgl": "GROTTO_BROWSER_MODE=webgl pnpm run test:browser:ci",
+    "test:browser:auto": "GROTTO_BROWSER_MODE=auto pnpm run test:browser:ci",
     "test:browser:ci": "npx --yes playwright@1.66.0 install-deps chromium && npx --yes --package=agent-browser@0.31.1 -c 'agent-browser install && node browser/browser.mjs'"
   },
   "devDependencies": {

@@ -13,7 +13,12 @@
       "dependsOn": ["^source"],
       "inputs": ["$TURBO_DEFAULT$", "!browser/**", "!tools/**"]
     },
-    "@grotto/tests#test:browser:ci": {
+    "@grotto/tests#test:browser:webgl": {
+      "tags": ["ci", "ci:os:ubuntu"],
+      "dependsOn": ["^source"],
+      "inputs": ["$TURBO_DEFAULT$", "!model/**", "!tools/**"]
+    },
+    "@grotto/tests#test:browser:auto": {
       "tags": ["ci", "ci:os:ubuntu"],
       "dependsOn": ["^source"],
       "inputs": ["$TURBO_DEFAULT$", "!model/**", "!tools/**"]

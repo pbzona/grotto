@@ -39,12 +39,13 @@ async function runSuite(file, source) {
   await once(done, 'listening');
   try {
     const url = `http://127.0.0.1:${done.address().port}/`;
+    const completed = once(done, 'complete', { signal: AbortSignal.timeout(240000) });
     evaluate(`setTimeout(async () => {
       try { window.__suite = { result: await (${source.trim()}) }; }
       catch (error) { window.__suite = { error: String(error.stack || error) }; }
       finally { await fetch('${url}', { method: 'POST', mode: 'no-cors' }); }
     }, 0); true`);
-    await once(done, 'complete', { signal: AbortSignal.timeout(240000) });
+    await completed;
     const suite = evaluate('window.__suite');
     if (suite.error) throw new Error(`${file}: ${suite.error}`);
     return suite.result;
@@ -60,7 +61,9 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   if (!ready) throw new Error('Vite startup timed out');
-  for (const mode of ['webgl', 'auto']) {
+  const selected = process.env.GROTTO_BROWSER_MODE;
+  for (const mode of selected ? [selected] : ['webgl', 'auto']) {
+    if (mode !== 'webgl' && mode !== 'auto') throw new Error(`Unknown browser mode: ${mode}`);
     for (const file of process.argv[2] ? [process.argv[2]] : ['sweep.js', 'analytics.js', 'features.js', 'landmarks.js', 'shops.js', 'drag-plane.js', 'regressions.js', 'preferences.js', 'coves.js', 'trees.js', 'rope-ground.js', 'cliff-path.js', 'acute.js', 'house-snap.js', 'passages.js', 'editor-shelf.js']) {
       browser(['open', `${origin}/?test&fresh${mode === 'webgl' ? '&webgl' : ''}`]);
       browser(['wait', '--fn', '!!window.__grotto']);
