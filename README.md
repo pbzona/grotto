@@ -19,6 +19,12 @@ warm lanterns against a teal night.
 URL flags: `?webgl` forces the WebGL backend, `?dpr=1` caps the pixel ratio, `?fresh` ignores the
 saved cove and loads the starter village.
 
+## Placement analytics
+
+Production builds send one `Object Placed` [Vercel Web Analytics custom event](https://vercel.com/docs/analytics/custom-events) per successful player placement. Filter by `category` (`home`, `shop`, `landmark`, `prop`, `boat`) and `type` (e.g. `townhouse`, `bakery`, `grotto`, `palm`, `rowboat`). Previews, edits, undo/redo, generated coves, loads, development and `?test` sessions do not count.
+
+To stop all custom events, set `VITE_CUSTOM_EVENTS=false` in the Vercel project environment and redeploy. Page views are independent. Define new events in `src/analytics.ts`. To switch providers, replace `track` in the `createAnalytics` call in `src/main.ts` with a sender accepting `(name, properties)`. No editor changes are needed.
+
 ## Building
 
 Buildings and Props open an illustrated shelf above the toolbar. Choose a category and a piece, then click in the cove to place it. The shelf stays open for repeated placement; switch to Select (`1`) to edit what you built.

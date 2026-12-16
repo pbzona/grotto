@@ -1,3 +1,4 @@
+import type { PlacementCategory } from "../../analytics.ts";
 import { hullAccess, tavernAt } from "../../model/hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
@@ -92,6 +93,8 @@ export class Tools {
   private keys = new Set<string>();
   shift = false;
   private bypassSnap = false;
+
+  onPlacement?: (category: PlacementCategory, type: string) => void;
 
   constructor(private app: App, private dom: HTMLElement) {
     const m = app.d.mats;
@@ -602,6 +605,7 @@ export class Tools {
     if (!result.ok) { this.app.cancel(); this.toast(result.why); this.updateGhost(); return; }
     this.ghostSeed = Math.random();
     this.app.recordChange(result.change);
+    this.onPlacement?.("home", this.preset);
     this.updateGhost(); this.onChange?.();
   }
   private toggleBay(id: string, point: THREE.Vector3, normal: THREE.Vector3) {
@@ -987,6 +991,7 @@ export class Tools {
       if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
       this.propSeed = Math.random(); // keep any explicitly chosen variants for the next site
       this.app.recordChange(result.change);
+      this.onPlacement?.(isShop(type) ? "shop" : "landmark", type);
       this.updateGhost(); this.onChange?.();
       return;
     }
@@ -998,6 +1003,7 @@ export class Tools {
     this.app.addProp(type, x, z, chk.prop.rot, this.propSeed, chk.prop.scale);
     this.propSeed = Math.random();
     this.app.changed({ structures: true });
+    this.onPlacement?.(PROP_INFO[type].water ? "boat" : "prop", type);
     this.updateGhost();
   }
   /** What the remove tool is pointing at: the same pick a click uses. */
