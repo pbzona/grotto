@@ -64,7 +64,20 @@ try {
         }
         continue;
       }
-      const result = evaluate(source);
+      // Software rendering on Linux can take longer than a single CDP call.
+      // Let long suites run in the page, then collect either their output or error.
+      evaluate(`window.__suite = null; Promise.resolve().then(() => { return ${source.trim()}\n }).then(
+        result => { window.__suite = { result }; },
+        error => { window.__suite = { error: String(error.stack || error) }; }
+      ); true`);
+      const deadline = Date.now() + 120000;
+      let suite;
+      while (!(suite = evaluate('window.__suite'))) {
+        if (Date.now() > deadline) throw new Error(`${file} exceeded 120 seconds`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      if (suite.error) throw new Error(`${file}: ${suite.error}`);
+      const result = suite.result;
       if (viewport) browser(['set', 'viewport', ...viewport.map(String)]);
       console.log(`${mode} (${backend}) ${file}\n${result}`);
       if (typeof result !== 'string' || /(^|\n)FAIL\b/.test(result) || !result.includes('PASS ')) throw new Error(`${file} failed`);
