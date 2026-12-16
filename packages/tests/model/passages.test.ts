@@ -117,3 +117,44 @@ test("v2 wing identity is validated; old projections are recognized but split ro
   const lifted = { ...house(), volumes: split.volumes.slice(0, 3) };
   assert.ok(lifted.volumes.every(v => !isWing(lifted, v)));
 });
+
+for (const style of ["path", "deck"] as const) for (const rot of [0, 0.42]) {
+  test(`${style}: a front wing spans the snapped threshold at angle ${rot}`, () => {
+    const w = new World(), ops = new WorldOps(w);
+    w.heights.fill(8);
+    const h = makeHouse("front", .42, [newVolume(20.5, 16, 23.5, 19, 2)]);
+    h.frame = { x: 22, z: 17.5, rot };
+    const y = style === "path" ? 1.62 : 1.7;
+    const post = (x: number) => {
+      const q = housePoint(h, x, 19.6);
+      return ops.addNode(q.x, q.z, y);
+    };
+    const a = post(16), b = post(28);
+    ops.addEdge(b, a, style, 1.1); w.rebuildCarving();
+    const placed = ops.placeHouse(h, true);
+    assert.ok(placed.ok);
+    const parent = placed.value, door = [...w.nodes.values()].find(n => doorOf(w, n))!;
+    assert.equal(w.edgesOf(door.id).length, 2);
+    const before = w.save();
+    for (const x of [20.5, 21.5, 22.5]) {
+      const wing = { ...newVolume(x, 19, x + 1, 21, 2), wing: true };
+      const extended = ops.replaceHouse(parent.id, { ...parent, volumes: [...parent.volumes, wing] });
+      assert.ok(extended.ok);
+      const layout = houseLayout(w, extended.value);
+      assert.equal(layout.passages.get(1)?.threshold, door.id);
+      assert.ok(layout.bays.some(bay => bay.vi === 0 && bay.kind === "door" && bay.side === 0));
+      assert.equal(villagerHomes(w)[0]?.node, door.id);
+      assert.equal(doorOf(w, door)?.hit.vi, 0);
+      assert.ok(ops.editEdge(w.edgesOf(door.id)[0].id, { rail: true }).ok);
+      assert.ok(ops.editEdge(w.edgesOf(door.id)[0].id, { rail: false }).ok);
+      assert.deepEqual(w.save().edges, before.edges);
+      assert.deepEqual(w.save().nodes, before.nodes);
+      assert.ok(route(walkGraph(w), a.id, b.id));
+    }
+    const saved = w.save();
+    assert.equal(ops.connectWalk(door.id, { kind: "new", ...housePoint(h, 22, 25), y, pad: 0 }, style, 1.1).ok, false);
+    assert.deepEqual(w.save(), saved);
+    w.load(saved);
+    assert.equal(passages(w, w.houses.get(parent.id)!).get(1)?.threshold, door.id);
+  });
+}

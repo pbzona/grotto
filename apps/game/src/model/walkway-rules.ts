@@ -105,7 +105,7 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
   // Exempt only the traversed wing. The parent and adjacent foundations still
   // need the normal shoulder/undercut checks, even for a side-open passage.
   const obstacles = [...world.houses.values()].flatMap(h => h.volumes
-    .filter(v => !wingCrossing(h, v, a, b, width))
+    .filter(v => !wingCrossing(world, h, v, a, b, width))
     .map(v => ({ h, v })));
   const count = Math.ceil(length / 0.2);
   for (let i = 0; i <= count; i++) {

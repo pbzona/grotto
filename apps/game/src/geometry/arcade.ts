@@ -25,7 +25,9 @@ export function arcadeWalls(out: HouseBuild, h: House, openings: Map<number, Pas
       const top = base + Math.min(v.floors, other.floors) * FLOOR_H + passageLift(p, base);
       out.mb.setOwner(`h:${h.id}:${i}`);
       out.mb.paint(wall, M.plaster);
-      out.mb.quad([at(from, face, base - 0.06), at(to, face, base - 0.06), at(to, face, top), at(from, face, top)], at(0, sign, 0));
+      // Leave the ground-floor door and its bays on the parent wall.
+      const bottom = p.threshold ? base + FLOOR_H : base - 0.06;
+      out.mb.quad([at(from, face, bottom), at(to, face, bottom), at(to, face, top), at(from, face, top)], at(0, sign, 0));
       // Compress only projecting details, instead of flattening them all onto one plane.
       const axis = p.alongX ? 2 : 0, stop = edge + sign * (margin - 0.055);
       const list = limits.get(i) ?? [];

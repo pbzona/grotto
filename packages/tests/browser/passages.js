@@ -133,5 +133,38 @@
   opening('redone wing');
   w.load(JSON.parse(save())); app.markAll(); draw();
   opening('reloaded wing');
+  // A front-door snap splits the straight walk into two spans. Pull the
+  // centre handle across the actual door, not a detached span beside the house.
+  for (const style of ['path', 'deck']) {
+    reset(2, false); w.houses.clear();
+    const y = style === 'path' ? 1.62 : 1.7;
+    app.ops.addEdge(app.addNode(16, 19.6, y), app.addNode(28, 19.6, y), style, 1.1);
+    w.rebuildCarving();
+    const placed = app.ops.placeHouse(makeHouse('front', .42, [newVolume(20.5, 16, 23.5, 19, 2)]), true);
+    if (!placed.ok) throw new Error(placed.why);
+    const id = placed.value.id;
+    app.markAll(); draw();
+    const snapped = save();
+    const pull = end => {
+      tools.select({ kind: 'house', id, vi: 0 }); tools.revealFor(0);
+      const { x, y, z } = tools.handles.children.find(m => m.userData.handle?.t === 'seg' && m.userData.handle.a === 21.5).position;
+      pointer('pointermove', x, y, z); pointer('pointerdown', x, y, z);
+      for (const depth of [.5, 1, 1.5, 2]) pointer('pointermove', x, y, 19 + depth);
+      draw();
+      ok(`${style}: front wing previews both halves of the doorway`, !!passages(w, w.houses.get(id)).get(1)?.threshold);
+      pointer(end, x, y, 21); draw();
+    };
+    pull('pointercancel'); ok(`${style}: cancelling preserves the snap`, save() === snapped);
+    pull('pointerup');
+    const checkGate = label => {
+      const cut = passages(w, w.houses.get(id)).get(1);
+      ok(`${style}: ${label} keeps the threshold and both spans`, cut?.threshold && w.edgesOf(cut.threshold).length === 2 && w.nodes.size === 3);
+      ok(`${style}: ${label} leaves the lane clear`, !intersects(`h:${id}:`, [21.41, y + .01, 19.05], [22.59, y + 1.31, 20.15]));
+      ok(`${style}: ${label} has a roof over the entrance`, intersects(`h:${id}:1`, [21.5, y + 1.32, 19.3], [22.5, y + 3, 20]));
+    };
+    checkGate('release'); app.undo(); draw(); ok(`${style}: undo restores snapped house`, save() === snapped);
+    app.redo(); draw(); checkGate('redo');
+    w.load(JSON.parse(save())); app.markAll(); draw(); checkGate('reload');
+  }
   return results.join('\n');
 })()

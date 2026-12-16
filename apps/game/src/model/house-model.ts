@@ -139,6 +139,12 @@ export function doorOf(world: World, n: WalkNode) {
   }
   return null;
 }
+/** A snapped front door still opens onto the lane beneath the projecting room. */
+function wallCovered(h: House, vi: number, floor: number, x: number, z: number, openings?: Map<number, Passage>) {
+  return h.volumes.some((other, i) => i !== vi && other.floors > floor && inside(other, x, z) &&
+    !(floor === 0 && openings?.get(i)?.threshold));
+}
+
 export function nodeWall(h: House, n: WalkNode, base: number, openings?: Map<number, Passage>) {
   if (h.frame) n = { ...n, ...houseLocal(h, n.x, n.z) };
   let best: { vi: number; side: number; floor: number; t: number; d: number } | null = null;
@@ -156,7 +162,7 @@ export function nodeWall(h: House, n: WalkNode, base: number, openings?: Map<num
       if (f < 0 || f >= v.floors || Math.abs(n.y - (base + f * FLOOR_H)) > 0.5) continue;
       // not if that stretch of wall is inside another volume
       const px = L.a[0] + tx / len * t + L.n[0] * 0.05, pz = L.a[1] + tz / len * t + L.n[1] * 0.05;
-      if (h.volumes.some((o, oi) => oi !== vi && o.floors > f && inside(o, px, pz))) continue;
+      if (wallCovered(h, vi, f, px, pz, openings)) continue;
       if (!best || out < best.d) best = { vi, side: s, floor: f, t, d: out };
     }
   });
@@ -215,7 +221,7 @@ export function houseLayout(world: World, h: House, local = false): Layout {
       for (let k = 0; k < ns; k++) {
         const c = (k + 0.5) * seg;
         const px = L.a[0] + ux * c + L.n[0] * 0.05, pz = L.a[1] + uz * c + L.n[1] * 0.05;
-        open.push(!h.volumes.some((o, oi) => oi !== vi && o.floors > f && inside(o, px, pz)));
+        open.push(!wallCovered(h, vi, f, px, pz, openings));
       }
       let k = 0;
       while (k < ns) {
