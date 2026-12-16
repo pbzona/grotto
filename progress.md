@@ -60,3 +60,5 @@ Front-wing passages: a straight deck or path split at a snapped front door stays
 Villager street view: derive stable profiles from existing seeds, inspect visible residents with Select, follow at eye height with drag-to-look and restore map framing on exit. No saved state. Profile tests passed (9 villager tests).
 
 Implemented Select picking, the resident inspector and drag-to-look camera with Escape and touch exit. Verified real mouse selection, street-level framing, free look, recentering and restoration in Chromium; pnpm run check passed 232 tests and build.
+
+Street-view browser regression uses a close map angle and mouse pointer IDs to avoid occluded walkers and invalid synthetic captures. Both WebGL and WebGPU passed all ten new checks. Final pnpm run check passed 232 tests and production build; pnpm run test:browser passed 1,272 checks. No outstanding work.
