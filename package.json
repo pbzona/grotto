@@ -13,6 +13,10 @@
     "typecheck": "pnpm --filter @grotto/game run typecheck",
     "test": "pnpm --filter @grotto/tests run test",
     "test:browser": "pnpm --filter @grotto/tests run test:browser",
-    "check": "pnpm run typecheck && pnpm test && pnpm run build"
+    "check": "pnpm run typecheck && pnpm test && pnpm run build",
+    "check:turbo": "turbo run typecheck test build"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.14"
   }
 }

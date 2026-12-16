@@ -1,0 +1,22 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "@grotto/game#build": {
+      "tags": ["ci"],
+      "env": ["VITE_CUSTOM_EVENTS"],
+      "outputs": ["$TURBO_ROOT$/dist/**"]
+    },
+    "@grotto/game#typecheck": { "tags": ["ci"], "env": ["!VITE_*"] },
+    "@grotto/game#source": { "env": ["!VITE_*"] },
+    "@grotto/tests#test": {
+      "tags": ["ci"],
+      "dependsOn": ["^source"],
+      "inputs": ["$TURBO_DEFAULT$", "!browser/**", "!tools/**"]
+    },
+    "@grotto/tests#test:browser:ci": {
+      "tags": ["ci", "ci:os:ubuntu"],
+      "dependsOn": ["^source"],
+      "inputs": ["$TURBO_DEFAULT$", "!model/**", "!tools/**"]
+    }
+  }
+}

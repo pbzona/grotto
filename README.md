@@ -19,6 +19,15 @@ warm lanterns against a teal night.
 URL flags: `?webgl` forces the WebGL backend, `?dpr=1` caps the pixel ratio, `?fresh` ignores the
 saved cove and loads the starter village.
 
+## Workspace and CI
+
+Run commands from the repository root. `apps/game` (`@grotto/game`) contains the Vite app and writes the production build to the root `dist/`. Keep the Vercel project root at the repository root. `packages/tests` (`@grotto/tests`) depends on the game through `workspace:*` and imports TypeScript directly, not from `dist/`.
+
+- `pnpm run check` preserves the sequential checks. `pnpm run check:turbo` runs those same three checks in parallel with caching.
+- `pnpm exec turbo run build typecheck test test:browser:ci --affected --dry` previews affected tasks against `main`. The `source` entry is a hash-only dependency: changing the game invalidates both test suites without making them build the game. Each suite ignores the other suite’s files.
+- `turbo.json` tags build, typecheck, model tests and browser tests for [Vercel CI](https://vercel.com/docs/ci). The Ubuntu browser task installs its own Chrome and dependencies; use `pnpm run test:browser` with your local browser for development. Vite dev and preview servers are not CI tasks.
+- The fallback GitHub workflow remains in `.github/workflows/check.yml`. Use `gh workflow enable check.yml` to reactivate it if disabled.
+
 ## Placement analytics
 
 Production builds send one `Object Placed` [Vercel Web Analytics custom event](https://vercel.com/docs/analytics/custom-events) per successful player placement. Filter by `category` (`home`, `shop`, `landmark`, `prop`, `boat`) and `type` (e.g. `townhouse`, `bakery`, `grotto`, `palm`, `rowboat`). Previews, edits, undo/redo, generated coves, loads, development and `?test` sessions do not count.
