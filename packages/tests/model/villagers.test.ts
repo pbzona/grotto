@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World } from "@grotto/game/model/world.ts";
-import { Villagers, headcount, route, walkGraph, villagerVisits, MAX_VILLAGERS, type Home } from "@grotto/game/model/villagers.ts";
+import { Villagers, villagerProfile, headcount, route, walkGraph, villagerVisits, MAX_VILLAGERS, type Home } from "@grotto/game/model/villagers.ts";
+
+test("resident profiles repeat across reloads and vary between residents", () => {
+  const seeds = [0, 0.123, 0.89, 0.99999];
+  const profiles = seeds.map(villagerProfile);
+  assert.deepEqual(seeds.map(villagerProfile), profiles);
+  assert.ok(new Set(profiles.map(p => p.name)).size > 1);
+  assert.ok(new Set(profiles.map(p => p.job)).size > 1);
+  assert.ok(profiles.every(p => Number.isInteger(p.age) && p.age >= 18 && p.age < 78));
+});
 
 function line(w: World, ids: string[], y = 1) {
   ids.forEach((id, i) => w.nodes.set(id, { id, x: 10 + i * 2, z: 10, y, pad: 0 }));

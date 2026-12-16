@@ -56,3 +56,5 @@ Compact inspectors: moved Randomize to a labeled dice icon in object and placeme
 Placement analytics: provider-independent sender, Vercel adapter and VITE_CUSTOM_EVENTS=false build switch. Verified all five categories, rejection, history, repeat placements and generation. Production SDK interception captured one rock event enabled and none disabled. pnpm run check (227 tests) and pnpm run test:browser passed.
 
 Front-wing passages: a straight deck or path split at a snapped front door stays open under a room wing. Verified a real centre-handle drag from street level, connected doors, rotated houses, cancellation, undo/redo and reload. pnpm run check passed 231 tests plus build; pnpm run test:browser passed 1,252 checks.
+
+Villager street view: derive stable profiles from existing seeds, inspect visible residents with Select, follow at eye height with drag-to-look and restore map framing on exit. No saved state. Profile tests passed (9 villager tests).
