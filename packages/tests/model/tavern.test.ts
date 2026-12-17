@@ -113,3 +113,53 @@ test('close the last metre to an existing tavern without a stub or duplicate pos
   assert.ok(edits.undo()); assert.deepEqual(w.save(), before);
   assert.ok(edits.redo()); assert.equal(w.nodes.size, 2);
 });
+
+test('revising a tavern variant or rotation keeps its boarding walk attached', () => {
+  const { w, ops } = beach();
+  const opts = { size: 0, annex: 'none' };
+  const placed = ops.placeLandmark('hull', 20, 20, .34, opts);
+  assert.ok(placed.ok);
+  const id = placed.value.id;
+  const spur = () => [...w.edges.values()].filter(e => e.tavern === id);
+  assert.ok(spur().length > 0, 'placement builds an automatic boarding spur');
+  const check = (p: typeof placed.value) => {
+    const landing = hullAccess(w, p).landing;
+    assert.ok(spur().length > 0, 'a boarding spur remains');
+    assert.ok(spur().some(e => {
+      const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
+      return Math.hypot(a.x - landing.x, a.y - landing.y, a.z - landing.z) < 1e-6 ||
+        Math.hypot(b.x - landing.x, b.y - landing.y, b.z - landing.z) < 1e-6;
+    }), 'the spur meets the new landing');
+    assert.ok(villagerVisits(w).some(v => v.id === id), 'villagers still visit the tavern');
+    assert.equal(landmarkClash(w, p), null);
+  };
+  let p = placed.value;
+  check(p);
+  for (const patch of [
+    { opts: { ...opts, size: 1 } },
+    { opts: { ...opts, size: 1, cabin: 'tall' } },
+    { opts: { ...opts, size: 1, cabin: 'tall', annex: 'deck' } },
+    { rot: p.rot + Math.PI },
+  ]) {
+    const revised = ops.reviseProp(id, patch);
+    assert.ok(revised.ok, JSON.stringify(patch));
+    p = revised.value;
+    check(p);
+  }
+});
+
+test('a tavern revision that cannot reconnect its spur is rejected without detaching it', () => {
+  const { w, ops } = beach();
+  const opts = { size: 0, annex: 'none' };
+  const placed = ops.placeLandmark('hull', 20, 20, .34, opts);
+  assert.ok(placed.ok);
+  const id = placed.value.id;
+  // Leave only the tavern's own spur: no player walk remains to board from.
+  for (const e of [...w.edges.values()]) if (!e.tavern) w.edges.delete(e.id);
+  for (const n of [...w.nodes.values()]) if (!w.edgesOf(n.id).length && !n.pad) w.nodes.delete(n.id);
+  assert.ok([...w.edges.values()].some(e => e.tavern === id));
+  const saved = w.save();
+  const revised = ops.reviseProp(id, { opts: { ...opts, size: 1 } });
+  assert.equal(revised.ok, false);
+  assert.deepEqual(w.save(), saved, 'the old spur and hull stay untouched');
+});

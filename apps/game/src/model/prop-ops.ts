@@ -121,6 +121,35 @@ export function placeLandmarkOp(world: World, type: PropType, x: number, z: numb
   return { ok: true, value: p, change: fit.boarding ? { structures: true, terrain: true } : propChange(type) };
 }
 
+/** Rebuild a hull's boarding spur from its current landing to nearby walkways.
+ * `base` already has the old spur detached and the hull prop removed. */
+function reboardTavern(base: World, id: string, p: Prop): World | null {
+  const clear = clearLandmarks(base), { landing } = hullAccess(base, p);
+  // An existing walkway tip already under the landing needs no spur.
+  for (const n of base.nodes.values()) {
+    if (base.edgesOf(n.id).length !== 1) continue;
+    if (Math.hypot(n.x - landing.x, n.z - landing.z) < 0.06 && Math.abs(n.y - landing.y) < 0.45) {
+      const graph = previewWorld(base);
+      graph.props.set(id, p);
+      if (!landmarkClash(graph, p) && !walkwayClash(graph, clear)) return graph;
+      return null;
+    }
+  }
+  for (const { points, target, join } of boardingRoutes(base, p)) {
+    if (!clearApproach(base, points, join, target)) continue;
+    const graph = previewWorld(base);
+    graph.props.set(id, p);
+    const junction = resolveWalkTarget(graph, target);
+    if (!junction) continue;
+    const nodes = points.map(q => addWalkNode(graph, q.x, q.z, q.y));
+    nodes.push(junction);
+    for (let i = 1; i < nodes.length; i++) addWalkEdge(graph, nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
+    if (junctionProblem(graph, nodes.map(n => n.id), base) || landmarkClash(graph, p) || walkwayClash(graph, clear) || passageChangeProblem(base, graph)) continue;
+    return graph;
+  }
+  return null;
+}
+
 /** A rejected revision leaves the live prop untouched, including its grotto carving. */
 export function revisePropOp(world: World, id: string, patch: Partial<Pick<Prop, "x" | "z" | "rot" | "seed" | "scale" | "opts">>, bypass = false): EditResult<Prop> {
   const current = world.props.get(id);
@@ -164,14 +193,20 @@ export function revisePropOp(world: World, id: string, patch: Partial<Pick<Prop,
     const why = propProblem(world, candidate);
     if (why) return { ok: false, why };
   }
+  let change: WorldChange = propChange(candidate.type);
   if (scratch) {
     if (landmarkClash(scratch, candidate)) return { ok: false, why: "That approach is blocked" };
     const a = hullAccess(world, current).landing, b = hullAccess(scratch, candidate).landing;
-    if (Math.hypot(a.x - b.x, a.z - b.z) > 0.01) {
-      world.nodes = scratch.nodes; world.edges = scratch.edges;
+    if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.01) {
+      scratch.props.delete(id);
+      const graph = reboardTavern(scratch, id, candidate);
+      if (!graph) return { ok: false, why: "That change would disconnect the boarding walk" };
+      world.nodes = graph.nodes; world.edges = graph.edges;
+      world.rebuildCarving();
+      change = { structures: true, terrain: true };
     } else if (landmarkClash(world, candidate)) return { ok: false, why: "That change would block the boarding walk" };
   }
   world.props.set(id, candidate);
   if (candidate.type === "grotto") world.rebuildCarving();
-  return { ok: true, value: candidate, change: propChange(candidate.type) };
+  return { ok: true, value: candidate, change };
 }
