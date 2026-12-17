@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, newVolume, DECK_Y } from "@grotto/game/model/world.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
-import { houseLayout, makeHouse } from "@grotto/game/model/house-model.ts";
+import { houseLayout, makeHouse, doorOf } from "@grotto/game/model/house-model.ts";
 import { deckAt, deckHit, platformOutline, walkProfile } from "@grotto/game/model/walk-profile.ts";
 
 function dock(x = 12, gap = 0.6) {
@@ -55,4 +55,38 @@ test("a doorway on a split run fills exactly the gap between both trimmed mouths
   assert.ok(pts.every(([x, z]) => Math.abs(x - n.x) <= 1.1 * 0.42 + 1e-6 && z >= 14));
   assert.equal(deckAt(world, n.x, n.z + 0.53), n.y);
   assert.equal(deckAt(world, n.x, 14.01), n.y);
+});
+
+test("two walkway ends on the same wall and floor open two door bays", () => {
+  const world = new World(), ops = new WorldOps(world);
+  world.heights.fill(8);
+  const h = makeHouse("long", 0.5, [newVolume(10, 10, 14, 14)]);
+  world.houses.set(h.id, h);
+  const base = houseLayout(world, h).base;
+  const n1 = ops.addNode(11, 14.6, base), n2 = ops.addNode(13, 14.6, base);
+  ops.addEdge(n1, ops.addNode(11, 17, base), "deck", 1.1);
+  ops.addEdge(n2, ops.addNode(13, 17, base), "deck", 1.1);
+  const d1 = doorOf(world, n1), d2 = doorOf(world, n2);
+  assert.ok(d1 && d2, "both wall-ending posts satisfy doorOf");
+  const bays = houseLayout(world, h).bays.filter(b => b.kind === "door");
+  assert.equal(bays.length, 2, "each wall-ending walkway opens a door bay");
+  for (const [n, d] of [[n1, d1!], [n2, d2!]] as const) {
+    const bay = bays.find(b => b.vi === d.hit.vi && b.side === d.hit.side && b.floor === d.hit.floor &&
+      Math.min(b.a[0], b.b[0]) - 1e-6 <= n.x && n.x <= Math.max(b.a[0], b.b[0]) + 1e-6);
+    assert.ok(bay, `a door bay matches nodeWall for the post at x=${n.x}`);
+  }
+});
+
+test("a straight span splitting at one threshold still opens one centred door", () => {
+  const world = new World(), ops = new WorldOps(world);
+  world.heights.fill(8);
+  const h = makeHouse("wide", 0.5, [newVolume(10, 10, 15, 14)]);
+  world.houses.set(h.id, h);
+  const base = houseLayout(world, h).base;
+  const n = ops.addNode(12.5, 14.6, base);
+  ops.addEdge(n, ops.addNode(8, 14.6, base), "deck", 1.1, true);
+  ops.addEdge(n, ops.addNode(17, 14.6, base), "deck", 1.1, true);
+  const bays = houseLayout(world, h).bays.filter(b => b.kind === "door");
+  assert.equal(bays.length, 1, "one threshold opens one door");
+  assert.ok(Math.abs((bays[0].a[0] + bays[0].b[0]) / 2 - n.x) < 1e-6, "the door bay is centred on the post");
 });

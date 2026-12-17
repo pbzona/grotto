@@ -116,13 +116,15 @@ export function siteDrop(world: World, h: House) {
   return gmax - Math.max(gmin, WATER_Y);
 }
 
-/** Doors forced by walkways ending against a wall: returns `vi:side:floor` → the point along the wall. */
-export function walkDoors(world: World, h: House, base: number, openings = passages(world, h)): Map<string, number> {
-  const out = new Map<string, number>();
+/** Doors forced by walkways ending against a wall: returns `vi:side:floor` → the points along the wall. */
+export function walkDoors(world: World, h: House, base: number, openings = passages(world, h)): Map<string, number[]> {
+  const out = new Map<string, number[]>();
   for (const n of world.nodes.values()) {
     if (!world.edgesOf(n.id).length) continue;
     const hit = nodeWall(h, n, base, openings);
-    if (hit) out.set(`${hit.vi}:${hit.side}:${hit.floor}`, hit.t);
+    if (!hit) continue;
+    const key = `${hit.vi}:${hit.side}:${hit.floor}`, list = out.get(key);
+    if (list) list.push(hit.t); else out.set(key, [hit.t]);
   }
   return out;
 }
@@ -228,20 +230,20 @@ export function houseLayout(world: World, h: House, local = false): Layout {
         if (!open[k]) { k++; continue; }
         let e = k; while (e < ns && open[e]) e++;
         const r0 = k * seg, r1 = e * seg, rl = r1 - r0;
-        const forced = doors.get(`${vi}:${s}:${f}`);
+        const forced = (doors.get(`${vi}:${s}:${f}`) ?? []).filter(t => t >= r0 && t <= r1);
         let nb = Math.max(1, Math.round(rl / 1.15));
         // A centred path snap must open one central door, not two flanking the post.
-        if (forced !== undefined && Math.abs(forced - (r0 + r1) / 2) < 1e-5 && nb % 2 === 0) {
+        if (forced.some(t => Math.abs(t - (r0 + r1) / 2) < 1e-5) && nb % 2 === 0) {
           nb += rl / (nb + 1) >= 0.8 ? 1 : -1;
         }
         const bw = rl / nb;
-        const doorBay = forced === undefined || forced < r0 || forced > r1 ? -1 : Math.min(nb - 1, Math.floor((forced - r0) / bw));
+        const doorBays = new Set(forced.map(t => Math.min(nb - 1, Math.floor((t - r0) / bw))));
         for (let b = 0; b < nb; b++) {
           const t0 = r0 + b * bw, t1 = t0 + bw;
           const slot = Math.round((t0 + t1));
           const key = `${s}:${f}:${slot}`;
           let kind2: Bay["kind"] = bw < 0.7 || vkind(v) === "tower" && f === 0 ? "wall" : hsh(h.seed * 13.1 + vi * 7.7 + s * 3.3 + f * 1.9 + slot * 0.71) < 0.64 ? "window" : "wall";
-          if (b === doorBay) kind2 = "door";
+          if (doorBays.has(b)) kind2 = "door";
           const o = v.openings?.[key];
           if (o) kind2 = o;
           bays.push({
