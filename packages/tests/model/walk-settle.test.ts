@@ -86,3 +86,18 @@ test("fairStairs and mergeInline leave a shop entrance in a through walkway alon
   assert.ok(straight.w.nodes.has(mid.id), "mergeInline keeps the shop entrance post");
   assert.equal(straight.w.edgesOf(mid.id).length, 2, "both through edges remain");
 });
+
+test("connecting a walkway over a ridge beside a shop keeps the sill and lays the walk", () => {
+  const { w, ops, shop } = shopOnLand();
+  const door = shopEntrance(shop), base = shopBase(w, shop);
+  // Raise the ground just beyond the threshold so settling steps up beside the fixed landing.
+  for (let x = 22; x <= 26; x++) for (let z = 26; z <= 28; z++) w.setLevel(x, z, 9);
+  const start = ops.startWalk({ kind: "new", x: door.x, z: door.z, y: base, pad: 0 });
+  assert.equal(start.ok, true);
+  if (!start.ok) return;
+  const joined = ops.connectWalk(start.value.node.id, { kind: "new", x: door.x, z: door.z + 2, y: base, pad: 0 }, "deck", 1.1, start.value.pending);
+  assert.equal(joined.ok, true);
+  const post = w.nodes.get(start.value.node.id);
+  assert.ok(post && Math.abs(post.y - base) < 1e-6, "the shop sill stays at its height");
+  assert.ok(villagerVisits(w).some(v => v.id === shop.id));
+});

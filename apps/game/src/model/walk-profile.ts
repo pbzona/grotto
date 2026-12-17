@@ -375,7 +375,7 @@ export function deckHit(world: World, o: { x: number; y: number; z: number }, di
 
 /** A narrow fork makes the inner boards overlap. Flights need nearly a right angle,
  * and must fit the actual rise between the two level landings, not the post centres. */
-export function junctionProblem(world: World, ids: Iterable<string>, before?: World): string | null {
+export function junctionProblem(world: World, ids: Iterable<string>, before?: World, skipRise?: (e: WalkEdge, a: WalkNode, b: WalkNode) => boolean): string | null {
   // Older or generated flights may already be steep. Allow repairs, not a worse grade.
   const previousGrade = (e: WalkEdge) => {
     const old = before?.edges.get(e.id);
@@ -408,7 +408,7 @@ export function junctionProblem(world: World, ids: Iterable<string>, before?: Wo
       const run = Math.min(length, profile.s1 - profile.s0);
       if (length < 0.3 - 1e-6) return "Posts too close — leave more room";
       const rise = Math.abs(n.y - other.y);
-      if (profile.stairs && rise > MAX_STAIR * run + 1e-6 && rise > previousGrade(e) * run + 1e-6)
+      if (profile.stairs && rise > MAX_STAIR * run + 1e-6 && rise > previousGrade(e) * run + 1e-6 && !skipRise?.(e, n, other))
         return "Too steep between landings — lengthen the stairs or lower the high end";
     }
   }

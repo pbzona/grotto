@@ -173,9 +173,16 @@ export class WorldOps {
     for (const e of this.world.edges.values()) {
       if (edges.has(e.id)) continue;
       const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b);
-      if (a && b && slopeOf(a, b) > MAX_STAIR + 1e-6) return reject("Too steep for stairs — start them further out, or lift the post with [ ]");
+      if (!a || !b || slopeOf(a, b) <= MAX_STAIR + 1e-6) continue;
+      // Settling over a ridge beside a fixed landing can leave a steep first segment: the landing may not rise.
+      const direct = (a.id === fromId && b.id === next.id) || (a.id === next.id && b.id === fromId);
+      if (!direct && (fixedLanding(this.world, a) || fixedLanding(this.world, b))) continue;
+      return reject("Too steep for stairs — start them further out, or lift the post with [ ]");
     }
-    const invalid = junctionProblem(this.world, affected, previous);
+    const invalid = junctionProblem(this.world, affected, previous, (e, a, b) => {
+      const direct = (a.id === fromId && b.id === next.id) || (a.id === next.id && b.id === fromId);
+      return !direct && (fixedLanding(this.world, a) || fixedLanding(this.world, b));
+    });
     if (invalid) return reject(invalid);
     const path = onPath(this.world, fromId) || onPath(this.world, next.id);
     const clash = walkwayClash(this.world, clear) ?? passageChangeProblem(previous, path ? previewWorld(this.world) : this.world);
