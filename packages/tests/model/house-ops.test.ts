@@ -4,7 +4,7 @@ import { World, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/wor
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
 import { editHouse, liftVolumes } from "@grotto/game/model/house-ops.ts";
 import { Edits } from "@grotto/game/model/edits.ts";
-import { makeHouse } from "@grotto/game/model/house-model.ts";
+import { doorOf, houseLayout, makeHouse, villagerHomes } from "@grotto/game/model/house-model.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
 const withinCap = (h: House) => h.volumes.every(v => Number.isInteger(v.floors) && v.floors >= 1 && v.floors <= MAX_FLOORS);
@@ -74,4 +74,45 @@ test("replaceHouse rejects out-of-range volumes before mutating, and accepted ed
   assert.equal(edits.redo(), true);
   assert.equal(world.houses.get(h.id)!.volumes.reduce((m, v) => Math.max(m, v.floors), 0), MAX_FLOORS);
   assert.deepEqual(world.save(), saved);
+});
+
+test("changing a foundation carries walkway doors and villagers to the new base", () => {
+  const { world, ops } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23)]);
+  world.houses.set(h.id, h);
+  const base = houseLayout(world, h).base;
+  assert.equal(base, 1.7);
+  const door = ops.addNode(21.5, 23.6, base), far = ops.addNode(21.5, 26, base);
+  ops.addEdge(door, far, "deck", 1.1);
+  assert.ok(doorOf(world, door));
+  assert.equal(villagerHomes(world)[0]?.node, door.id);
+
+  const edited = ops.editHouse(h.id, 0, { kind: "foundation", value: "stilts" });
+  assert.equal(edited.ok, true);
+  const raised = world.houses.get(h.id)!;
+  assert.equal(houseLayout(world, raised).base, 2.3);
+  const moved = world.nodes.get(door.id)!;
+  assert.deepEqual([moved.x, moved.z], [door.x, door.z]);
+  assert.equal(moved.y, 2.3);
+  assert.ok(doorOf(world, moved), "the door stays on the wall at its new sill");
+  assert.equal(villagerHomes(world)[0]?.node, door.id, "the house keeps its villagers");
+  assert.equal(world.nodes.get(far.id)!.y, base, "other posts stay put");
+
+  const back = ops.editHouse(h.id, 0, { kind: "foundation", value: "auto" });
+  assert.equal(back.ok, true);
+  assert.equal(world.nodes.get(door.id)!.y, base);
+  assert.ok(doorOf(world, world.nodes.get(door.id)!));
+  assert.equal(villagerHomes(world)[0]?.node, door.id);
+});
+
+test("a foundation change that would break its walkway connection is rejected whole", () => {
+  const { world, ops } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23)]);
+  world.houses.set(h.id, h);
+  const base = houseLayout(world, h).base;
+  const door = ops.addNode(21.5, 23.6, base), near = ops.addNode(21.5, 24.2, base);
+  ops.addEdge(door, near, "deck", 1.1);
+  const before = world.save();
+  assert.equal(ops.editHouse(h.id, 0, { kind: "foundation", value: "stilts" }).ok, false);
+  assert.deepEqual(world.save(), before);
 });

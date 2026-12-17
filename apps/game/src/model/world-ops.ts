@@ -6,7 +6,7 @@ import { deckRunY, defaultDeckY, defaultPathY, houseWalkProblem, pathProblem, wa
 import { houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
 import type { Fit } from "./placement.ts";
-import { editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
+import { doorEnds, editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
 import {
   addWalkEdge, addWalkNode, bridgeOver, clearLandmarks, easeStairs, fairStairs, fixedLanding,
@@ -464,17 +464,37 @@ export class WorldOps {
       const why = benchProblem(this.world, result.house);
       if (why) return { ok: false, why };
     }
+    // Changing the foundation moves the floor; carry existing walkway doors onto the new sill.
+    const moved = edit.kind === "foundation" ? followedDoors(this.world, result.house, current, doorEnds(this.world, current)) : [];
     const carves = current.benchY !== undefined && (edit.kind === "wing" || edit.kind === "foundation");
-    if (["wing", "kind", "floors", "foundation"].includes(edit.kind)) {
-      const preview = carves ? previewWorld(this.world) : this.world;
-      if (carves) {
-        preview.houses.set(id, result.house);
-        preview.rebuildCarving();
+    const preview: World | null = ["wing", "kind", "floors", "foundation"].includes(edit.kind) || moved.length
+      ? (carves ? previewWorld(this.world) : Object.create(this.world) as World)
+      : null;
+    if (preview) {
+      preview.houses = new Map(this.world.houses).set(id, result.house);
+      if (moved.length) {
+        if (!carves) preview.nodes = new Map(this.world.nodes);
+        for (const n of moved) preview.nodes.set(n.id, n);
       }
+      if (carves) preview.rebuildCarving();
+    }
+    if (preview && ["wing", "kind", "floors", "foundation"].includes(edit.kind)) {
       const why = passageProblem(preview, result.house) ?? (carves && passageChangeProblem(this.world, preview));
       if (why) return { ok: false, why };
     }
+    if (preview && moved.length) {
+      const affected = new Set(moved.map(n => n.id));
+      for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
+      const invalid = junctionProblem(preview, affected, this.world);
+      if (invalid) return { ok: false, why: invalid };
+      const ops = new WorldOps(preview);
+      for (const n of moved) if (onPath(preview, n.id)) {
+        const why = ops.pathMoveProblem(n);
+        if (why) return { ok: false, why };
+      }
+    }
     this.world.houses.set(id, result.house);
+    for (const n of moved) this.world.nodes.set(n.id, n);
     return { ok: true, value: result, change: this.structureChange(carves) };
   }
 
