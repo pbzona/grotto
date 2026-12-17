@@ -1,6 +1,7 @@
+import { benchProblem } from "./house-snap.ts";
 import { passageProblem } from "./passages.ts";
 import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
-import { houseLayout, nearWalls, nodeWall, sideLine, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
+import { houseLayout, nearWalls, nodeWall, sideLine } from "./house-model.ts";
 
 /** Player-facing edits create new records. The world is changed only after a valid candidate exists. */
 export type HouseEdit =
@@ -33,13 +34,23 @@ export function editHouse(world: World, house: House, vi: number, edit: HouseEdi
     case "kind": if (edit.value !== "room" && edit.value !== "tower" && edit.value !== "lookout") return null; v.kind = edit.value === "room" ? undefined : edit.value; break;
     case "wing": {
       if (!["room", "tower", "lookout", "shed"].includes(edit.value)) return null;
-      const wing = findWing(world, house, vi, edit.value);
+      anchorExtension(world, house, next);
+      const wing = findWing(world, next, vi, edit.value);
       if (!wing) return null;
       next.volumes.push(wing);
       vi = next.volumes.length - 1;
     }
   }
   return { house: next, vi };
+}
+
+/** Keep the first site through repeated previews and later additions, not the last drag sample. */
+export function anchorExtension(world: World, origin: House, next: House) {
+  if (origin.benchY !== undefined || origin.extension) return;
+  next.extension = {
+    y: houseLayout(world, origin).base,
+    site: origin.volumes.map(({ x0, x1, z0, z1 }) => ({ x0, x1, z0, z1 })),
+  };
 }
 
 function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "lookout" | "shed"): Volume | null {
@@ -59,7 +70,7 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
       const floors = kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : Math.min(MAX_FLOORS, main.floors + 1);
       const v = newVolume(r.x0, r.z0, r.x1, r.z1, floors, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
       v.wing = true;
-      if (siteDrop(world, { ...h, volumes: [...h.volumes, v] }) > Math.max(MAX_SITE_DROP, siteDrop(world, h)) + 1e-6) continue;
+      if (benchProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;
       if (kind === "shed") v.ridgeX = !alongX;
       if (kind === "tower" || kind === "lookout") v.kind = kind;
       if (passageProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;

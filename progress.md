@@ -66,3 +66,5 @@ Street-view browser regression uses a close map angle and mouse pointer IDs to a
 Level house extensions: preserve floors and carve uphill additions rather than lifting connected walks. Plan in docs/plans/2026-12-17-level-extensions-design.md.
 
 Derived feathered cuts from the added footprint only. Save validation, local clearance and restoration checks passed (5 house tests); typecheck passed.
+
+Routed wall pulls, wing drags and menu wings through the anchored site. Seven focused model tests pass, including repeated edits, moving, cancellation and undo/redo.

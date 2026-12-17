@@ -1,12 +1,13 @@
+import { cutFootprints } from "./schema.ts";
 import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
-import { World, N, uid, WATER_Y, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
+import { World, N, uid, WATER_Y, validVolume, type House, type Volume, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { isGreenery, houseRoofReach } from "./shop-rules.ts";
 import { deckRunY, defaultDeckY, defaultPathY, houseWalkProblem, pathProblem, walkwayHouseProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
 import { houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
 import type { Fit } from "./placement.ts";
-import { doorEnds, editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
+import { anchorExtension, doorEnds, editHouse as nextHouse, followedDoors, type DoorEnd, type HouseEdit } from "./house-ops.ts";
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
 import {
   addWalkEdge, addWalkNode, bridgeOver, clearLandmarks, easeStairs, fairStairs, fixedLanding,
@@ -15,6 +16,17 @@ import {
 } from "./walk-settle.ts";
 import { applyPaintDisc, applyTerrainStroke, type TerrainOp } from "./terrain-ops.ts";
 import { detachTavern, placeLandmarkOp, planTavern, propChange, revisePropOp } from "./prop-ops.ts";
+
+function carvesHouse(h: House) { return h.benchY !== undefined || h.extension !== undefined; }
+
+/** Re-site against the hillside that will be exposed when the old cut goes away. */
+function withoutExtension(world: World, h: House) {
+  if (!h.extension) return world;
+  const site = previewWorld(world);
+  site.houses.delete(h.id);
+  site.rebuildCarving();
+  return site;
+}
 
 export type { TerrainOp, WalkTarget };
 export type WorldChange = { terrain?: true; paint?: true; structures?: true };
@@ -463,18 +475,17 @@ export class WorldOps {
         !result.house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), result.house)))
       return { ok: false, why: "That roof would overlap another building" };
     if (edit.kind === "wing") {
-      const why = houseWalkProblem(this.world, result.house);
-      if (why) return { ok: false, why };
+      const added = this.replaceHouse(id, result.house);
+      return added.ok ? { ok: true, value: result, change: added.change } : added;
     }
-    if (edit.kind === "foundation") delete result.house.benchY;
-    if (edit.kind === "wing" && result.house.benchY !== undefined) {
-      const why = benchProblem(this.world, result.house);
-      if (why) return { ok: false, why };
+    if (edit.kind === "foundation") {
+      delete result.house.benchY;
+      delete result.house.extension;
     }
     // Changing the foundation moves the floor; carry existing walkway doors onto the new sill.
-    const moved = edit.kind === "foundation" ? followedDoors(this.world, result.house, current, doorEnds(this.world, current)) : [];
-    const carves = current.benchY !== undefined && (edit.kind === "wing" || edit.kind === "foundation");
-    const preview: World | null = ["wing", "kind", "floors", "foundation"].includes(edit.kind) || moved.length
+    const moved = edit.kind === "foundation" ? followedDoors(withoutExtension(this.world, current), result.house, current, doorEnds(this.world, current)) : [];
+    const carves = carvesHouse(current) && edit.kind === "foundation";
+    const preview: World | null = ["kind", "floors", "foundation"].includes(edit.kind) || moved.length
       ? (carves ? previewWorld(this.world) : Object.create(this.world) as World)
       : null;
     if (preview) {
@@ -485,7 +496,7 @@ export class WorldOps {
       }
       if (carves) preview.rebuildCarving();
     }
-    if (preview && ["wing", "kind", "floors", "foundation"].includes(edit.kind)) {
+    if (preview && ["kind", "floors", "foundation"].includes(edit.kind)) {
       const why = passageProblem(preview, result.house) ?? (carves && passageChangeProblem(this.world, preview));
       if (why) return { ok: false, why };
     }
@@ -505,14 +516,23 @@ export class WorldOps {
     return { ok: true, value: result, change: this.structureChange(carves) };
   }
 
-  replaceHouse(id: string, candidate: House, from?: { origin: House; doors: DoorEnd[] }): EditResult<House> {
+  reshapeHouse(origin: House, volumes: Volume[], doors?: DoorEnd[]): EditResult<House> {
+    const next = { ...origin, volumes };
+    anchorExtension(this.world, origin, next);
+    if (next.extension && !cutFootprints(next).length) delete next.extension;
+    return this.replaceHouse(origin.id, next, doors ? { origin, doors, resize: true } : undefined);
+  }
+
+  replaceHouse(id: string, candidate: House, from?: { origin: House; doors: DoorEnd[]; resize?: boolean }): EditResult<House> {
     const current = this.world.houses.get(id);
     if (!current) return { ok: false, why: "House no longer exists" };
+    const next = structuredClone(candidate);
+    if (from && !from.resize) delete next.extension;
+    const site = current.extension && !next.extension ? withoutExtension(this.world, current) : this.world;
     if (!candidate.volumes.length || !candidate.volumes.every(validVolume) ||
         !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), candidate)) ||
-        candidate.benchY === undefined && siteDrop(this.world, candidate) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
-    const next = structuredClone(candidate);
-    const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];
+        !carvesHouse(next) && siteDrop(site, next) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
+    const moved = from ? followedDoors(site, next, from.origin, from.doors) : [];
     const houseCheck = moved.length
       ? Object.assign(Object.create(this.world), { nodes: new Map(this.world.nodes) }) as World
       : this.world;
@@ -520,14 +540,14 @@ export class WorldOps {
     const houseWhy = houseWalkProblem(houseCheck, next);
     if (houseWhy) return { ok: false, why: houseWhy };
     const path = moved.some(n => onPath(this.world, n.id));
-    const carves = path || current.benchY !== undefined || next.benchY !== undefined;
+    const carves = path || carvesHouse(current) || carvesHouse(next);
     if (moved.length || carves || next.volumes.some(v => isWing(next, v))) {
       // Check the moved door and foundation together, without publishing either first.
       const preview: World = carves ? previewWorld(this.world) : Object.create(this.world);
       preview.houses = new Map(this.world.houses).set(id, next);
       preview.nodes = new Map(this.world.nodes);
       for (const n of moved) preview.nodes.set(n.id, n);
-      if (next.benchY !== undefined) {
+      if (carvesHouse(next)) {
         const why = benchProblem(preview, next);
         if (why) return { ok: false, why };
       }
@@ -639,9 +659,12 @@ export class WorldOps {
   removeHouse(id: string, vi = 0): WorldChange | null {
     const h = this.world.houses.get(id);
     if (!h) return null;
-    if (vi > 0 && h.volumes.length > 1) this.world.houses.set(id, { ...h, volumes: h.volumes.filter((_, i) => i !== vi) });
-    else this.world.houses.delete(id);
-    return this.structureChange(h.benchY !== undefined);
+    if (vi > 0 && h.volumes.length > 1) {
+      const next = { ...h, volumes: h.volumes.filter((_, i) => i !== vi) };
+      if (next.extension && !cutFootprints(next).length) delete next.extension;
+      this.world.houses.set(id, next);
+    } else this.world.houses.delete(id);
+    return this.structureChange(carvesHouse(h));
   }
 
   removeProp(id: string): WorldChange | null {
@@ -655,7 +678,7 @@ export class WorldOps {
 
   clearBuildings() {
     const w = this.world;
-    const carved = [...w.houses.values()].some(h => h.benchY !== undefined) || [...w.props.values()].some(p => p.type === "grotto") || [...w.edges.values()].some(e => e.style === "path");
+    const carved = [...w.houses.values()].some(carvesHouse) || [...w.props.values()].some(p => p.type === "grotto") || [...w.edges.values()].some(e => e.style === "path");
     w.houses.clear(); w.nodes.clear(); w.edges.clear();
     for (const p of [...w.props.values()]) if (!isGreenery(p.type)) w.props.delete(p.id);
     if (carved) w.rebuildCarving();
