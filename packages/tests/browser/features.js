@@ -55,10 +55,20 @@
     }
     t.layer.setHot(null);
   }
+  const { houseLayout: layout, doorOf } = await import('/src/model/house-model.ts');
+  const originalTerrain = w.heights.slice();
+  for (let z = 26; z < 30; z++) for (let x = 30; x < 35; x++) w.setLevel(x, z, 10);
+  const sill = layout(w, h).base;
+  const landing = [...w.nodes.values()].find(n => doorOf(w, n)?.house.id === h.id);
   const nv = h.volumes.length;
   drag(scr(sg.position.x, sg.position.y, sg.position.z), scr(sg.position.x, sg.position.y, sg.position.z + 1.6)); a.update(0);
   const edited = w.houses.get(h.id);
   ok('segment extruded into a wing', edited.volumes.length === nv + 1, JSON.stringify(edited.volumes.at(-1) && [edited.volumes.at(-1).x0, edited.volumes.at(-1).z0, edited.volumes.at(-1).x1, edited.volumes.at(-1).z1]));
+  const addition = edited.volumes[nv];
+  const tip = addition && [(addition.x0 + addition.x1) / 2, addition.z1 - 0.1];
+  ok('uphill wing cuts the bank without lifting the original floor', tip && w.uncutHeight(...tip) > sill && w.height(...tip) < sill && layout(w, edited).base === sill);
+  ok('pier still ends at the same door after extrusion', landing && w.nodes.get(landing.id).y === landing.y && doorOf(w, landing)?.house.id === h.id);
+  w.heights.set(originalTerrain);
   // --- lift part of the longhouse-like main volume
   const L = [...w.houses.values()].find(h => h.volumes[0].x0 === 19.5 && h.volumes[0].z0 === 11);
   t.select({ kind: 'house', id: L.id, vi: 0 }); a.update(0); t.revealFor('roof');

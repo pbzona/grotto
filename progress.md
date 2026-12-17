@@ -68,3 +68,5 @@ Level house extensions: preserve floors and carve uphill additions rather than l
 Derived feathered cuts from the added footprint only. Save validation, local clearance and restoration checks passed (5 house tests); typecheck passed.
 
 Routed wall pulls, wing drags and menu wings through the anchored site. Seven focused model tests pass, including repeated edits, moving, cancellation and undo/redo.
+
+Real mouse extrusion on a raised bank kept the stilt home at 0.95 and the pier connected. pnpm run check passed (257 tests and build); pnpm run test:browser passed (1,286 checks). The synthetic pointer suite logs pointer capture warnings; the real mouse check did not.
