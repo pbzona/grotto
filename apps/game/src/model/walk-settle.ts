@@ -1,7 +1,7 @@
 import { N, WALK_W, uid, World, type Prop, type WalkEdge, type WalkNode } from "./world.ts";
 import { grottoTieAt } from "./grotto.ts";
 import { isLandmark, shopDoorAt } from "./shop-rules.ts";
-import { defaultDeckY, isStairs, MAX_STAIR, pathProblem, slopeOf } from "./walkway-rules.ts";
+import { defaultDeckY, isStairs, MAX_STAIR, pathProblem, slopeOf, walkwayHouseProblem } from "./walkway-rules.ts";
 import { junctionProblem, walkProfile } from "./walk-profile.ts";
 import { doorOf } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
@@ -250,6 +250,7 @@ export function bridgeOver(w: World, id: string) {
   candidate.edges = new Map(w.edges);
   candidate.edges.delete(e2.id);
   candidate.edges.set(e1.id, { ...e1, a, b });
+  if (walkwayHouseProblem(candidate, A, B, e1.style, e1.width)) return null;
   if (junctionProblem(candidate, [a, b], w) || passageChangeProblem(w, candidate)) return null;
   for (const p of clearLandmarks(w)) if (landmarkClash(candidate, p)) return null;
   return { keep: e1, drop: e2, a, b };
