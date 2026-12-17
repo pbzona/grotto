@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/world.ts";
+import { World, N, PLINTH, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/world.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
 import { editHouse, liftVolumes } from "@grotto/game/model/house-ops.ts";
 import { Edits } from "@grotto/game/model/edits.ts";
@@ -115,4 +115,26 @@ test("a foundation change that would break its walkway connection is rejected wh
   const before = world.save();
   assert.equal(ops.editHouse(h.id, 0, { kind: "foundation", value: "stilts" }).ok, false);
   assert.deepEqual(world.save(), before);
+});
+
+
+test("extension cuts are local, derived from the saved site and validated before loading", () => {
+  const { world } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 26, 23)]);
+  h.extension = { y: 1, site: [{ x0: 20, z0: 20, x1: 23, z1: 23 }] };
+  world.houses.set(h.id, h);
+  const saved = world.save();
+  const loaded = new World(); loaded.load(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(loaded.save(), saved);
+  assert.equal(loaded.height(21, 21), 1.5, "original room stays bedded in the slope");
+  assert.equal(loaded.height(25, 21), 1 - PLINTH);
+  assert.equal(loaded.height(26.1, 21), 1 - PLINTH, "clearance outside the new wall");
+  assert.equal(loaded.height(27, 21), 1.5);
+  assert.equal(loaded.uncutHeight(25, 21), 1.5);
+  for (const invalid of [{ y: NaN }, { y: 13 }, { site: [] }, { site: [{ x0: 0, x1: N + 1, z0: 1, z1: 2 }] }]) {
+    const bad = structuredClone(saved);
+    Object.assign(bad.houses[0].extension!, invalid);
+    assert.throws(() => loaded.load(bad));
+    assert.deepEqual(loaded.save(), saved);
+  }
 });

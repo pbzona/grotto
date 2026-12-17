@@ -36,6 +36,11 @@ export function decodeWorld(input: unknown) {
   return decodeWorldData(s);
 }
 
+function validateRect(v: RecordData) {
+  for (const k of ["x0", "z0", "x1", "z1"]) num(v[k], 0, N);
+  requireSave((v.x1 as number) > (v.x0 as number) && (v.z1 as number) > (v.z0 as number));
+}
+
 function decodeWorldData(s: RecordData) {
   requireSave(typeof s.heights === "string" && typeof s.paint === "string");
   requireSave(s.heights.length === Math.ceil(N * N / 3) * 4 && s.paint.length === Math.ceil(N * N * 4 / 3) * 4);
@@ -45,12 +50,17 @@ function decodeWorldData(s: RecordData) {
     requireSave(validFrame(h as Framed));
     num(h.seed); integer(h.palette, 0, 7); choice(h.style, ["plaster", "plank", "stone"]); choice(h.foundation, ["auto", "stilts", "keyed", "rock"]);
     if (h.benchY !== undefined) num(h.benchY, WATER_Y + 0.05, 12);
+    if (h.extension !== undefined) {
+      const { y, site } = record(h.extension);
+      num(y, WATER_Y, 12);
+      requireSave(h.benchY === undefined && Array.isArray(site) && site.length > 0 && site.length <= 128);
+      for (const item of site) validateRect(record(item));
+    }
     bool(h.shutters); bool(h.boxes); bool(h.awning);
     requireSave(Array.isArray(h.volumes) && h.volumes.length > 0 && h.volumes.length <= 128);
     for (const item of h.volumes) {
       const v = record(item);
-      for (const k of ["x0", "z0", "x1", "z1"]) num(v[k], 0, N);
-      requireSave((v.x1 as number) > (v.x0 as number) && (v.z1 as number) > (v.z0 as number));
+      validateRect(v);
       integer(v.floors, 1, MAX_FLOORS); choice(v.roof, ["gable", "hip", "flat", "shed"]); choice(v.ridgeX, [null, true, false]);
       num(v.pitch, 0.5, 1.6); num(v.curve, -1, 1); num(v.overhang, 0.05, 0.45);
       if (v.wing !== undefined) bool(v.wing);

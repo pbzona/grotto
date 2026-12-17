@@ -1,3 +1,4 @@
+import { cutFootprints, type Rect } from "./schema.ts";
 import { crosses } from "./passages.ts";
 import { BENCH_REACH, FLOOR_H, PLINTH, WATER_Y, houseLocal, housePoint, type House, type Volume, type WalkEdge, type WalkNode, type World } from "./world.ts";
 import { grottoTieAt } from "./grotto.ts";
@@ -52,7 +53,7 @@ export function nearestWallDock(world: World, p: Point, want: (base: number) => 
 
 /** Clip the neighbour in bench coordinates. Include the clipped vertices so even a
  * corner narrower than the terrain sample spacing is checked. */
-function* benchOverlap(h: House, v: Volume, other: House, o: Volume) {
+function* benchOverlap(h: House, v: Rect, other: House, o: Volume) {
   let points = [0, 1, 2, 3].map(side => {
     const [x, z] = sideLine(o, side, other).a;
     return houseLocal(h, x, z);
@@ -88,21 +89,22 @@ function* benchOverlap(h: House, v: Volume, other: House, o: Volume) {
 /** A bench is a local cut into a hillside, not an elevated platform. Always assess the
  * original hillside so that moving an existing bench cannot use its old cut as support. */
 export function benchProblem(world: World, h: House): string | null {
-  const y = h.benchY;
+  const y = h.benchY ?? h.extension?.y;
   if (y === undefined) return null;
   if (!Number.isFinite(y) || y < WATER_Y + 0.05 || y > 12) return "Invalid bench height";
   const cap = y - PLINTH;
-  for (const v of h.volumes) {
+  for (const v of cutFootprints(h)) {
     const nx = Math.ceil((v.x1 - v.x0) / 0.4), nz = Math.ceil((v.z1 - v.z0) / 0.4);
     let supported = 0;
     for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
       const point = housePoint(h, v.x0 + (v.x1 - v.x0) * i / nx, v.z0 + (v.z1 - v.z0) * j / nz);
       const ground = world.uncutHeight(point.x, point.z);
       if (ground - y > 3.5) return "Too much cliff to cut away";
+      if (h.extension) continue; // Extensions may stand on stilts over water.
       if (y - ground > 1.5) return "Too far above the ground for a stone bench";
       if (ground > WATER_Y && ground >= cap - 0.5) supported++;
     }
-    if (supported * 2 < (nx + 1) * (nz + 1)) return "Not enough hillside to support the house";
+    if (!h.extension && supported * 2 < (nx + 1) * (nz + 1)) return "Not enough hillside to support the house";
 
     // Match the square falloff of the bench cutter, including its feather outside the walls.
     for (const other of world.houses.values()) {
