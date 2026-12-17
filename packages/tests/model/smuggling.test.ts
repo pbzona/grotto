@@ -67,6 +67,16 @@ test("a run to a pier: signal, boat in and out, crates carried home and used up 
   assert.deepEqual(planRun(w, LOOK, homes).path, plan.path, "deterministic");
 });
 
+test("rowboat navigation accounts for rope bridge sag under long spans", () => {
+  const w = new World(); w.heights.fill(0);
+  w.nodes.set("a", { id: "a", x: 20, z: 27, y: 1.6, pad: 0 });
+  w.nodes.set("b", { id: "b", x: 34, z: 27, y: 1.6, pad: 0 });
+  w.edges.set("r", { id: "r", a: "a", b: "b", width: 0.9, style: "rope", rail: true });
+  assert.equal(isFree(navGrid(w, false), 27, 27), false, "a 14-unit rope sags below the rowboat headroom");
+  w.nodes.get("a")!.y = 2.8; w.nodes.get("b")!.y = 2.8;
+  assert.equal(isFree(navGrid(w, false), 27, 27), true, "a high rope still clears a rowboat");
+});
+
 test("carriers crossing a grounded rope edge stay above the ground", () => {
   const w = coast();
   for (let j = 0; j < 32; j++) for (let i = 0; i < N; i++) w.setLevel(i, j, 7);

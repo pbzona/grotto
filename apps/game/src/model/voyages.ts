@@ -7,6 +7,7 @@
 import { World, N, WATER_Y, type Prop, type WalkNode } from "./world.ts";
 import { quaySamples, grottoDims } from "./grotto.ts";
 import { isLandmark, landmarkSamples } from "./shop-rules.ts";
+import { ropeSag } from "./walkway-rules.ts";
 
 const RES = 2;                 // grid cells per unit
 const G = N * RES;
@@ -44,7 +45,8 @@ export function navGrid(world: World, big: boolean, skip?: string): NavGrid {
   for (const e of world.edges.values()) {
     const a = world.nodes.get(e.a), b = world.nodes.get(e.b);
     if (!a || !b) continue;
-    if (!big && passable(e.style, Math.min(a.y, b.y))) continue;
+    const sag = e.style === "rope" ? Math.max(0.35, ropeSag(Math.hypot(b.x - a.x, b.z - a.z), a.y, b.y)) : 0;
+    if (!big && passable(e.style, Math.min(a.y, b.y), sag)) continue;
     capsule(a.x, a.z, b.x, b.z, e.width / 2 + 0.1);
   }
   for (const n of world.nodes.values()) {
@@ -87,8 +89,8 @@ export function navGrid(world: World, big: boolean, skip?: string): NavGrid {
 }
 
 /** Can a rowboat pass under this walkway? Needs headroom, and tall decks carry X bracing between posts. */
-export function passable(style: string, deckY: number) {
-  const c = deckY - WATER_Y - (style === "rope" ? 0.35 : 0);
+export function passable(style: string, deckY: number, ropeDrop = 0.35) {
+  const c = deckY - WATER_Y - (style === "rope" ? ropeDrop : 0);
   return c >= UNDER_DECK && (style === "rope" || c <= BRACED);
 }
 
