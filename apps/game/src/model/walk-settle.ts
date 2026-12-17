@@ -169,9 +169,7 @@ export function easeStairs(w: World, from?: Set<string>) {
       const L = Math.hypot(B.x - A.x, B.z - A.z);
       if (slopeOf(A, B) <= MAX_STAIR + 1e-6) continue;
       const [lo, hi] = A.y < B.y ? [A, B] : [B, A];
-      if (onPath(w, lo.id)) continue;
-      if (w.edgesOf(lo.id).length === 1 && doorOf(w, lo)) continue; // a door: the floor sets it
-      if (grottoTieAt(w, lo.x, lo.z) || tavernTie(w, lo.x, lo.z, 0.06)) continue; // a grotto quay sits at deck height
+      if (onPath(w, lo.id) || fixedLanding(w, lo)) continue; // doors, pads and shop quays set their own height
       w.nodes.set(lo.id, { ...lo, y: Math.ceil((hi.y - MAX_STAIR * L) * 20 - 1e-6) / 20 });
       next.add(lo.id);
     }
@@ -188,9 +186,8 @@ export function fairStairs(w: World, only?: Iterable<string>): boolean {
   let changed = false;
   const ids = only ? [...only] : [...w.nodes.keys()];
   for (let pass = 0; pass < 3; pass++) for (const id of ids) {
-    const n = w.nodes.get(id); if (!n || n.pad > 0) continue;
+    const n = w.nodes.get(id); if (!n || fixedLanding(w, n)) continue;
     const es = w.edgesOf(id); if (es.length !== 2 || es.some(e => e.style !== "deck")) continue;
-    if (doorOf(w, n) || grottoTieAt(w, n.x, n.z) || tavernTie(w, n.x, n.z, 0.06)) continue;
     const A = w.nodes.get(es[0].a === id ? es[0].b : es[0].a)!, B = w.nodes.get(es[1].a === id ? es[1].b : es[1].a)!;
     const la = Math.hypot(n.x - A.x, n.z - A.z), lb = Math.hypot(n.x - B.x, n.z - B.z);
     const stub = (o: WalkNode, l: number) => l < 1.6 && isStairs(n, o);
@@ -214,14 +211,13 @@ export function fairStairs(w: World, only?: Iterable<string>): boolean {
 export function mergeInline(w: World, only?: Iterable<string>): boolean {
   let changed = fairStairs(w, only);
   for (const id of only ? [...only] : [...w.nodes.keys()]) {
-    const n = w.nodes.get(id); if (!n || n.pad > 0) continue;
+    const n = w.nodes.get(id); if (!n || fixedLanding(w, n)) continue;
     const es = w.edgesOf(id); if (es.length !== 2) continue;
     const [e1, e2] = es;
     if (e1.tavern || e2.tavern) continue;
     if (e1.style !== e2.style || e1.style !== "deck" || Math.abs(e1.width - e2.width) > 1e-3 || e1.rail !== e2.rail) continue;
     const A = w.nodes.get(e1.a === id ? e1.b : e1.a)!, B = w.nodes.get(e2.a === id ? e2.b : e2.a)!;
     if (A === B || w.edgesOf(A.id).some(e => e.a === B.id || e.b === B.id)) continue;
-    if (doorOf(w, n) || grottoTieAt(w, n.x, n.z) || tavernTie(w, n.x, n.z, 0.06)) continue;
     const L = Math.hypot(B.x - A.x, B.z - A.z), la = Math.hypot(n.x - A.x, n.z - A.z);
     if (L > 14 || L < 0.1) continue;
     // in line: n sits within a few centimetres of the straight run from A to B
