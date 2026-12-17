@@ -8,7 +8,7 @@
 //   lookout, no landing (or no way in from the sea): its lantern gutters and goes out at dusk
 //   landing, no walkway from it to a house:           the boat comes in, waits, leaves still loaded
 //   landing, no lookout:                               nobody comes
-import { World, WATER_Y, DECK_Y, type Prop } from "./world.ts";
+import { World, WATER_Y, DECK_Y, landingAngle, type Prop, type WalkNode } from "./world.ts";
 import { grottoDims, grottoDocks, grottoTieAt } from "./grotto.ts";
 import { seaRoute } from "./voyages.ts";
 import { route, edgeBetween, walkGraph, walkingHeight, type Home, type Paths } from "./villagers.ts";
@@ -73,13 +73,21 @@ const segDist = (px: number, pz: number, ax: number, az: number, bx: number, bz:
   const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(px - ax - dx * t, pz - az - dz * t);
 };
+/** Hull clearance from a platform: the rowboat is ~1.9 long and 0.8 wide, so its half-diagonal is ~1.03. */
+const BERTH_CLEAR = 1.1;
+/** Distance from a point to a pad's rotated square footprint (0 when inside). */
+function padGap(world: World, n: WalkNode, x: number, z: number) {
+  const a = landingAngle(world, n, world.edgesOf(n.id)), c = Math.cos(a), s = Math.sin(a), dx = x - n.x, dz = z - n.z;
+  return Math.hypot(Math.max(Math.abs(dx * c + dz * s) - n.pad, 0), Math.max(Math.abs(-dx * s + dz * c) - n.pad, 0));
+}
 /** Open water alongside a pier head: clear of every deck (never tucked underneath), of houses and of
  *  moored boats; the deepest such spot around the pad. */
-function pierBerth(world: World, x: number, z: number, pad: number, moored: Pt[]): Pt | null {
-  const r = pad * 0.71 + 0.75;
+function pierBerth(world: World, pad: WalkNode, moored: Pt[]): Pt | null {
+  // A ring around the full rotated square platform plus the rowboat hull keeps every pad size clear.
+  const x = pad.x, z = pad.z, r = pad.pad * Math.SQRT2 + BERTH_CLEAR;
   let best: Pt | null = null, deep = Infinity;
-  for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * Math.PI * 2, bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r;
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2, bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r;
     const h = world.height(bx, bz);
     if (h > WATER_Y - 0.3 || world.houseAt(bx, bz, 0.4)) continue;
     let ok = true;
@@ -87,9 +95,9 @@ function pierBerth(world: World, x: number, z: number, pad: number, moored: Pt[]
       const A = world.nodes.get(e.a), B = world.nodes.get(e.b);
       if (A && B && segDist(bx, bz, A.x, A.z, B.x, B.z) < e.width / 2 + 0.55) { ok = false; break; }
     }
-    for (const n of world.nodes.values()) if (n.pad > 0 && Math.abs(bx - n.x) < n.pad / 2 + 0.55 && Math.abs(bz - n.z) < n.pad / 2 + 0.55) ok = false;
-    for (const p of world.props.values()) if ((p.type === "rowboat" || p.type === "sloop") && Math.hypot(p.x - bx, p.z - bz) < (p.type === "sloop" ? 2.4 : 1.7)) ok = false;
-    for (const [mx, mz] of moored) if (Math.hypot(mx - bx, mz - bz) < 2.4) ok = false;
+    if (ok) for (const n of world.nodes.values()) if (n.pad > 0 && padGap(world, n, bx, bz) < BERTH_CLEAR - 1e-6) { ok = false; break; }
+    if (ok) for (const p of world.props.values()) if ((p.type === "rowboat" || p.type === "sloop") && Math.hypot(p.x - bx, p.z - bz) < (p.type === "sloop" ? 2.4 : 1.7)) { ok = false; break; }
+    if (ok) for (const [mx, mz] of moored) if (Math.hypot(mx - bx, mz - bz) < 2.4) { ok = false; break; }
     if (ok && h < deep) { deep = h; best = [bx, bz]; }
   }
   return best;
@@ -136,7 +144,7 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
     const pads = [...world.nodes.values()].filter(n => n.pad > 0 && world.edgesOf(n.id).length && n.y < DECK_Y + 0.6).sort((a, b) => (a.id < b.id ? -1 : 1));
     for (const n of pads) {
       if (world.height(n.x, n.z) > WATER_Y - 0.4) continue;
-      const b = pierBerth(world, n.x, n.z, n.pad, moored);
+      const b = pierBerth(world, n, moored);
       const path = b && seaRoute(world, false, b[0], b[1], [], 1.5);
       if (path) tries.push({ landing: { kind: "pier", id: n.id, node: n.id, x: b![0], z: b![1] }, path });
     }

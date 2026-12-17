@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, N, DECK_Y } from "@grotto/game/model/world.ts";
+import { World, N, DECK_Y, landingAngle, type WalkNode } from "@grotto/game/model/world.ts";
 import { grottoTies } from "@grotto/game/model/grotto.ts";
 import { navGrid, isFree } from "@grotto/game/model/voyages.ts";
 import { planRun, runAt, CRATES } from "@grotto/game/model/smuggling.ts";
@@ -123,6 +123,34 @@ test("a stilt-house door post with a landing over water never crashes the night 
   assert.ok(withHome.walk.length > 0);
   assert.ok(runAt(withHome, 24).stack || withHome.stack, "a crate stack is planned beside the door");
   for (let h = 20; h < 28; h += 0.05) assert.doesNotThrow(() => runAt(withHome, h % 24));
+});
+
+test("smuggler berth clears large and rotated pier landings", () => {
+  const look = [{ house: "h", x: 27, y: 5, z: 27 }];
+  const home = [{ house: "h", node: "home", seed: 0.1, size: 1 }];
+  const gapToPad = (w: World, n: WalkNode, x: number, z: number) => {
+    const a = landingAngle(w, n, w.edgesOf(n.id)), c = Math.cos(a), s = Math.sin(a), dx = x - n.x, dz = z - n.z;
+    return Math.hypot(Math.max(Math.abs(dx * c + dz * s) - n.pad, 0), Math.max(Math.abs(-dx * s + dz * c) - n.pad, 0));
+  };
+  for (const pad of [1, 1.5, 2, 2.5, 3, 4, 5] as const) {
+    const w = new World(); w.heights.fill(0);
+    w.nodes.set("pad", { id: "pad", x: 27, z: 27, y: DECK_Y, pad });
+    w.nodes.set("out", { id: "out", x: 27, z: 33, y: DECK_Y, pad: 0 });
+    w.edges.set("e", { id: "e", a: "pad", b: "out", width: 1.1, style: "deck", rail: false });
+    const plan = planRun(w, look, home);
+    assert.equal(plan.signal, "run", `pad ${pad} has a landing`);
+    assert.ok(plan.landing, `pad ${pad} finds a berth`);
+    assert.ok(gapToPad(w, w.nodes.get("pad")!, plan.landing!.x, plan.landing!.z) >= 1.03, `pad ${pad} berth clears the rowboat hull`);
+  }
+  const w = new World(); w.heights.fill(0);
+  const dir = 0.7, tx = 27 + Math.cos(dir) * 7, tz = 27 + Math.sin(dir) * 7;
+  w.nodes.set("pad", { id: "pad", x: 27, z: 27, y: DECK_Y, pad: 3 });
+  w.nodes.set("out", { id: "out", x: tx, z: tz, y: DECK_Y, pad: 0 });
+  w.edges.set("e", { id: "e", a: "pad", b: "out", width: 1.1, style: "deck", rail: false });
+  const rotated = planRun(w, look, home);
+  assert.equal(rotated.signal, "run");
+  assert.ok(rotated.landing);
+  assert.ok(gapToPad(w, w.nodes.get("pad")!, rotated.landing!.x, rotated.landing!.z) >= 1.03, "rotated pad berth clears the rowboat hull");
 });
 
 test("a connected pier beats an unconnected cave; a connected cave beats both", () => {
