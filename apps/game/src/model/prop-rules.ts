@@ -155,6 +155,12 @@ function onDeck(world: World, x: number, z: number) {
 
 export type PropLike = Pick<Prop, "type" | "x" | "z" | "rot" | "seed"> & Partial<Pick<Prop, "id" | "opts" | "scale">>;
 
+/** Does a landmark footprint come closer than radius to this prop's centre? */
+function landmarkInTheWay(world: World, prop: PropLike, radius: number) {
+  for (const o of world.props.values()) if (o.id !== prop.id && landmarkCovers(world, o, prop, radius)) return true;
+  return false;
+}
+
 /** Why this non-landmark prop cannot stand at its position, or null when it can. */
 export function propProblem(world: World, prop: PropLike): string | null {
   const info = PROP_INFO[prop.type];
@@ -167,6 +173,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
     if (!water) return "Boats need water";
     if (world.houseAt(x, z, info.r * 0.5)) return "A house is in the way";
     if (nearWalk(world, x, z, info.r * 0.55)) return "A dock is in the way";
+    if (landmarkInTheWay(world, prop, prop.type === "sloop" ? 1.4 : 0.8)) return "A landmark is in the way";
     for (const p of world.props.values())
       if (p.id !== prop.id && PROP_INFO[p.type]?.water && Math.hypot(p.x - x, p.z - z) < (info.r + PROP_INFO[p.type].r) * 0.6) return "Another boat is moored there";
     return null;
@@ -191,6 +198,7 @@ export function propProblem(world: World, prop: PropLike): string | null {
     if (sl > 1.4) return "Too steep to take root";
     if (prop.type !== "palm" && greeneryHidden(world, { ...prop, id: prop.id ?? "ghost" })) return "Leave room around buildings and walks";
     if (prop.type === "palm") {
+      if (landmarkInTheWay(world, prop, 0.55 + 0.2 * (prop.scale ?? 1))) return "A landmark is in the way";
       const palm: Prop = { id: prop.id ?? "ghost", type: prop.type, x, z, rot: prop.rot, seed: prop.seed, ...(prop.opts !== undefined ? { opts: prop.opts } : {}), ...(prop.scale !== undefined ? { scale: prop.scale } : {}) };
       if (palmPierces(world, palm)) return "It would lean through the walkway — turn it (R)";
     }
@@ -198,5 +206,6 @@ export function propProblem(world: World, prop: PropLike): string | null {
   }
   if (surfaceAt(world, x, z) < WATER_Y - 0.25) return "That would sink — put it on land or a deck";
   if (world.houseAt(x, z, 0.05)) return "A house is in the way";
+  if (landmarkInTheWay(world, prop, 0.45 + propRadius({ type: prop.type, scale: prop.scale }))) return "A landmark is in the way";
   return null;
 }
