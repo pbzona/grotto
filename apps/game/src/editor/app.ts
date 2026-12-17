@@ -18,6 +18,7 @@ import { Edits } from "../model/edits.ts";
 import { WorldOps, type WorldChange } from "../model/world-ops.ts";
 import { PlacementEffects } from "../scene/placement-effects.ts";
 import { CROWDS, CROWD_KEY, DEFAULT_CROWD } from "../model/villagers.ts";
+import { wrapHour } from "./ui/dial.ts";
 
 const SAVE_KEY = "grotto.cove.v1";
 function readCrowd() {
@@ -129,7 +130,7 @@ export class App {
     if (this.edits.active) return false;
     try {
       if (this.recoverySave !== null) { localStorage.setItem(SAVE_KEY + ".recovery", this.recoverySave); this.recoverySave = null; }
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ world: this.world.save(), hour: this.hour, cove: this.cove })); this.saveError = null; return true;
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ world: this.world.save(), hour: wrapHour(this.hour), cove: this.cove })); this.saveError = null; return true;
     }
     catch { const message = "Cove could not be saved. Export a copy to keep your work."; if (this.saveError !== message) this.onSaveError?.(message); this.saveError = message; return false; }
   }

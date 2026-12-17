@@ -309,6 +309,25 @@
   }
   results.push(`PERF warmed unchanged structure rebuild median=${samples[4].toFixed(1)}ms max=${samples.at(-1).toFixed(1)}ms`);
   {
+    // A click just clockwise of the bottom of the day dial wraps to the new day instead of saving hour 24.
+    const dial = document.querySelector('#time .dial'), r = dial.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, radius = r.height / 2, a0 = Math.PI - 0.003;
+    const x = cx + radius * Math.sin(a0), y = cy - radius * Math.cos(a0);
+    const angle = Math.atan2(x - cx, -(y - cy)), { dialHour } = await import('/src/editor/ui/dial.ts');
+    const priorHour = a.hour, capture = dial.setPointerCapture;
+    dial.setPointerCapture = () => {};
+    try {
+      dial.dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, pointerId: 9, bubbles: true }));
+      ok('dial click beside the bottom snaps inside [0, 24)', a.hour === dialHour(angle) && a.hour >= 0 && a.hour < 24);
+      ok('dial click beside the bottom wraps to midnight', a.hour === 0);
+      ok('dial-hour save succeeds', a.save());
+      const raw = JSON.parse(localStorage.getItem('grotto.cove.v1'));
+      ok('the saved dial hour stays inside [0, 24)', raw.hour >= 0 && raw.hour < 24 && raw.hour === a.hour);
+      a.loadFile(raw);
+      ok('the saved dial hour reloads', a.hour === 0);
+    } finally { dial.setPointerCapture = capture; a.hour = priorHour; }
+  }
+  {
     // non-default cove metadata round-trips through JSON export/import, then browser.mjs checks reload
     a.newCove('fjord', 7); a.hour = 21.25; a.update(0);
     const snapshot = () => JSON.stringify({ world: w.save(), hour: a.hour, cove: a.cove });

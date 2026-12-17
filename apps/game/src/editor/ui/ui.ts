@@ -8,6 +8,7 @@ import { COVES, type CoveKind } from "../../model/coves.ts";
 import { CROWDS, CROWD_KEY } from "../../model/villagers.ts";
 import { HELP_HTML, TOOLS, hintText, partOfDay, svg } from "./catalog.ts";
 import { renderPanel } from "./panel.ts";
+import { dialHour } from "./dial.ts";
 
 export class UI {
   panel!: HTMLDivElement;
@@ -119,7 +120,7 @@ export class UI {
     const setFromPointer = (e: PointerEvent) => {
       const r = this.dial.getBoundingClientRect();
       const a = Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2)));
-      app.hour = Math.round(((a * 12 / Math.PI + 36) % 24) * 20) / 20; this.refreshTime();
+      app.hour = dialHour(a); this.refreshTime();
     };
     this.dial.onpointerdown = e => { this.dial.setPointerCapture(e.pointerId); setFromPointer(e); };
     this.dial.onpointermove = e => { if (this.dial.hasPointerCapture(e.pointerId)) setFromPointer(e); };
