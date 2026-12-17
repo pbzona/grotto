@@ -1,5 +1,5 @@
-import { wingCrossing } from "./passages.ts";
-import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, type World, type WalkNode, type WalkStyle } from "./world.ts";
+import { crosses, wingCrossing } from "./passages.ts";
+import { houseLocal, housePoint, N, WATER_Y, DECK_Y, PATH_SHOULDER, PATH_FEATHER, PATH_CUT_DEPTH, pathFade, type World, type House, type WalkNode, type WalkStyle } from "./world.ts";
 import { isLandmark, isShop, shopEntrance, landmarkSamples } from "./shop-rules.ts";
 
 export { WALK_W } from "./world.ts";
@@ -147,6 +147,36 @@ export function pathProblem(world: World, a: PathPoint, b: PathPoint, width: num
       if (cut || landing(a) || landing(b)) return "That path would cut into a landmark";
       // Shop samples include the doorstep out in front of the facade.
       if (d < width / 2 && !(atDoor(a) && t * length < 0.5) && !(atDoor(b) && (1 - t) * length < 0.5)) return "A landmark is in the way";
+    }
+  }
+  return null;
+}
+
+/** Decks and rope bridges keep out of house volumes too. Room wings defer to the
+ * passage rules so a valid arcade can still span the walk. */
+export function walkwayHouseProblem(world: World, a: { x: number; z: number; id?: string }, b: { x: number; z: number; id?: string }, style: WalkStyle, width: number): string | null {
+  if (style === "path") return null; // pathProblem checks the stone shelf against houses itself
+  if (![a.x, a.z, b.x, b.z, width].every(Number.isFinite) || width <= 0) return null;
+  for (const h of world.houses.values()) {
+    const la = houseLocal(h, a.x, a.z), lb = houseLocal(h, b.x, b.z);
+    for (const v of h.volumes) {
+      if (wingCrossing(world, h, v, a, b, width)) continue;
+      if (crosses(v, la, lb, width / 2)) return "The walkway would pass through a house";
+    }
+  }
+  return null;
+}
+
+/** The reverse check for placing or reshaping a house over an existing deck or rope. */
+export function houseWalkProblem(world: World, h: House): string | null {
+  for (const e of world.edges.values()) {
+    if (e.style === "path") continue;
+    const a = world.nodes.get(e.a), b = world.nodes.get(e.b);
+    if (!a || !b) continue;
+    const la = houseLocal(h, a.x, a.z), lb = houseLocal(h, b.x, b.z);
+    for (const v of h.volumes) {
+      if (wingCrossing(world, h, v, a, b, e.width)) continue;
+      if (crosses(v, la, lb, e.width / 2)) return "A walkway passes through this house";
     }
   }
   return null;

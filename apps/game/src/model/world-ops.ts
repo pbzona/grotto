@@ -2,7 +2,7 @@ import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, validVolume, type House, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { isGreenery, houseRoofReach } from "./shop-rules.ts";
-import { deckRunY, defaultDeckY, defaultPathY, pathProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
+import { deckRunY, defaultDeckY, defaultPathY, houseWalkProblem, pathProblem, walkwayHouseProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
 import { houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
 import type { Fit } from "./placement.ts";
@@ -149,6 +149,10 @@ export class WorldOps {
         if (why) return reject(why);
       }
       this.addEdge(from, next, style, width, rail);
+      if (style !== "path") {
+        const blocked = walkwayHouseProblem(this.world, from, next, style, width);
+        if (blocked) return reject(blocked);
+      }
       if (style !== "path") this.settleWalks(new Set([fromId, next.id]));
     }
     const fresh = [...this.world.nodes.keys()].filter(id => !known.has(id));
@@ -220,7 +224,12 @@ export class WorldOps {
     } else this.addEdge(from, node, e?.style ?? "deck", e?.width ?? WALK_W, e?.rail);
     seatTurn(this.world, from.id, before);
     if (dockY === undefined) seatFreeEnd(this.world, node.id);
-    const why = junctionProblem(this.world, [from.id, node.id]) ?? walkwayClash(this.world, clear);
+    let houseWhy: string | null = null;
+    for (const edge of this.world.edgesOf(node.id)) {
+      const other = this.world.nodes.get(edge.a === node.id ? edge.b : edge.a);
+      if (other && (houseWhy = walkwayHouseProblem(this.world, node, other, edge.style, edge.width))) break;
+    }
+    const why = houseWhy ?? junctionProblem(this.world, [from.id, node.id]) ?? walkwayClash(this.world, clear);
     if (why) {
       this.world.nodes.set(from.id, from);
       if (oldEnd) this.world.nodes.set(oldEnd.id, oldEnd);
@@ -253,6 +262,14 @@ export class WorldOps {
     })) {
       this.restoreWalk(before);
       return { ok: false, why: "Too steep for stairs — start them further out" };
+    }
+    const touched = new Map<string, WalkEdge>();
+    for (const id of [fromId, endId]) for (const e of this.world.edgesOf(id)) touched.set(e.id, e);
+    for (const e of this.world.edges.values()) if (!before.edges.has(e.id)) touched.set(e.id, e);
+    for (const e of touched.values()) {
+      const a = this.world.nodes.get(e.a), b = this.world.nodes.get(e.b);
+      const why = a && b && walkwayHouseProblem(this.world, a, b, e.style, e.width);
+      if (why) { this.restoreWalk(before); return { ok: false, why }; }
     }
     const clash = walkwayClash(this.world, clear) ?? passageChangeProblem(before, this.world);
     if (clash) { this.restoreWalk(before); return { ok: false, why: clash }; }
@@ -294,6 +311,11 @@ export class WorldOps {
     if (invalid) return { ok: false, why: invalid };
     const before = this.beforeWalk();
     this.world.nodes.set(id, node);
+    for (const e of this.world.edgesOf(id)) {
+      const other = this.world.nodes.get(e.a === id ? e.b : e.a);
+      const why = other && walkwayHouseProblem(this.world, node, other, e.style, e.width);
+      if (why) { this.world.nodes.set(id, old); return { ok: false, why }; }
+    }
     const clash = walkwayClash(this.world, clear);
     if (clash) { this.world.nodes.set(id, old); return { ok: false, why: clash }; }
     const blocked = this.rollbackBlockedWalk(before, path);
@@ -348,6 +370,9 @@ export class WorldOps {
     const candidate = previewWorld(this.world);
     candidate.edges.set(id, next);
     if (next.width !== edge.width || next.style !== edge.style) {
+      const a = candidate.nodes.get(next.a), b = candidate.nodes.get(next.b);
+      const house = a && b && walkwayHouseProblem(candidate, a, b, next.style, next.width);
+      if (house) return { ok: false, why: house };
       const why = junctionProblem(candidate, [next.a, next.b], this.world);
       if (why) return { ok: false, why };
     }
@@ -384,6 +409,8 @@ export class WorldOps {
       const why = benchProblem(this.world, house);
       if (why) return { ok: false, why };
     } else if (siteDrop(this.world, house) > MAX_SITE_DROP) return { ok: false, why: "Too steep here" };
+    const houseWhy = houseWalkProblem(this.world, house);
+    if (houseWhy) return { ok: false, why: houseWhy };
     if (!plan && house.benchY === undefined) {
       const why = passageProblem(this.world, house);
       if (why) return { ok: false, why };
@@ -428,6 +455,10 @@ export class WorldOps {
     if (["roof", "overhang", "wing", "floors", "pitch", "kind"].includes(edit.kind) &&
         !result.house.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), result.house)))
       return { ok: false, why: "That roof would overlap another building" };
+    if (edit.kind === "wing") {
+      const why = houseWalkProblem(this.world, result.house);
+      if (why) return { ok: false, why };
+    }
     if (edit.kind === "foundation") delete result.house.benchY;
     if (edit.kind === "wing" && result.house.benchY !== undefined) {
       const why = benchProblem(this.world, result.house);
@@ -455,6 +486,12 @@ export class WorldOps {
         candidate.benchY === undefined && siteDrop(this.world, candidate) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
     const next = structuredClone(candidate);
     const moved = from ? followedDoors(this.world, next, from.origin, from.doors) : [];
+    const houseCheck = moved.length
+      ? Object.assign(Object.create(this.world), { nodes: new Map(this.world.nodes) }) as World
+      : this.world;
+    for (const n of moved) houseCheck.nodes.set(n.id, n);
+    const houseWhy = houseWalkProblem(houseCheck, next);
+    if (houseWhy) return { ok: false, why: houseWhy };
     const path = moved.some(n => onPath(this.world, n.id));
     const carves = path || current.benchY !== undefined || next.benchY !== undefined;
     if (moved.length || carves || next.volumes.some(v => isWing(next, v))) {
