@@ -42,6 +42,8 @@ export interface House {
   foundation: Foundation;
   /** Floor elevation fixed by snapping beside a cliff path. The underlying bench is derived. */
   benchY?: number;
+  /** Floor and local footprint before the first extension. Cuts are derived from the difference. */
+  extension?: { y: number; site: Rect[] };
   shutters: boolean; boxes: boolean; awning: boolean;
 }
 export const newVolume = (x0: number, z0: number, x1: number, z1: number, floors = 1, roof: RoofType = "gable"): Volume =>
@@ -99,6 +101,26 @@ export const toWorld = (p: Pick<Prop, "x" | "z" | "rot">, lx: number, lz: number
 };
 
 export type Framed = Pick<House, "frame">;
+/** Subtract the original site so a new wing never levels the hill under the old rooms. */
+export function cutFootprints(h: House): Rect[] {
+  if (!h.extension) return h.benchY === undefined ? [] : h.volumes;
+  let pieces: Rect[] = h.volumes;
+  for (const r of h.extension.site) {
+    const remaining: Rect[] = [];
+    for (const v of pieces) {
+      const x0 = Math.max(v.x0, r.x0), x1 = Math.min(v.x1, r.x1);
+      const z0 = Math.max(v.z0, r.z0), z1 = Math.min(v.z1, r.z1);
+      if (x1 <= x0 || z1 <= z0) { remaining.push(v); continue; }
+      if (v.x0 < x0) remaining.push({ ...v, x1: x0 });
+      if (v.x1 > x1) remaining.push({ ...v, x0: x1 });
+      if (v.z0 < z0) remaining.push({ x0, x1, z0: v.z0, z1: z0 });
+      if (v.z1 > z1) remaining.push({ x0, x1, z0: z1, z1: v.z1 });
+    }
+    pieces = remaining;
+  }
+  return pieces;
+}
+
 export type Rect = Pick<Volume, "x0" | "z0" | "x1" | "z1">;
 export function houseVector(h: Framed, x: number, z: number) {
   const rot = h.frame?.rot ?? 0, c = Math.cos(rot), s = Math.sin(rot);

@@ -821,12 +821,11 @@ export class Tools {
         nv.ridgeX = d.side % 2 === 1; // gable end faces out
         nv.pitch = par.pitch; nv.curve = par.curve; nv.overhang = Math.min(par.overhang, 0.18);
       }
-      if (this.steep({ ...h, volumes: [...vols, nv] }, siteDrop(this.world, base))) return;
       vols.push(nv);
     }
     const key = JSON.stringify(vols);
     if (key === JSON.stringify(h.volumes)) return;
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: vols });
+    const result = this.app.ops.reshapeHouse(base, vols);
     // Partial overlap is expected while pulling a wing across a walk.
     if (!result.ok) return;
     if (d.shift) {
@@ -890,7 +889,6 @@ export class Tools {
     if (test.x1 - test.x0 > 9 || test.z1 - test.z0 > 9) return;
     if (!this.world.footprintFree(test.x0, test.z0, test.x1, test.z1, h)) return;
     if (h.volumes.some((o, oi) => oi !== vi && test.x0 < o.x1 - 0.01 && test.x1 > o.x0 + 0.01 && test.z0 < o.z1 - 0.01 && test.z1 > o.z0 + 0.01)) return;
-    if (this.steep({ ...h, volumes: h.volumes.map((o, oi) => (oi === vi ? { ...o, ...test } : o)) }, siteDrop(this.world, h))) return;
     // Wings attached to the moving side ride along with it.
     const volumes = h.volumes.map((o, oi) => {
       if (oi === vi) return test;
@@ -902,7 +900,7 @@ export class Tools {
       if (!touches || !overlap) return o;
       return side % 2 ? { ...o, x0: o.x0 + delta, x1: o.x1 + delta } : { ...o, z0: o.z0 + delta, z1: o.z1 + delta };
     });
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes }, { origin: d.orig, doors: d.doors });
+    const result = this.app.ops.reshapeHouse(d.orig, volumes, d.doors);
     if (!result.ok) { this.toastSoft(result.why); return; }
     this.housesChanged = true;
     this.app.recordChange(result.change);

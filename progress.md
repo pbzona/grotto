@@ -62,3 +62,11 @@ Villager street view: derive stable profiles from existing seeds, inspect visibl
 Implemented Select picking, the resident inspector and drag-to-look camera with Escape and touch exit. Verified real mouse selection, street-level framing, free look, recentering and restoration in Chromium; pnpm run check passed 232 tests and build.
 
 Street-view browser regression uses a close map angle and mouse pointer IDs to avoid occluded walkers and invalid synthetic captures. Both WebGL and WebGPU passed all ten new checks. Final pnpm run check passed 232 tests and production build; pnpm run test:browser passed 1,272 checks. No outstanding work.
+
+Level house extensions: preserve floors and carve uphill additions rather than lifting connected walks. Plan in docs/plans/2026-12-17-level-extensions-design.md.
+
+Derived feathered cuts from the added footprint only. Save validation, local clearance and restoration checks passed (5 house tests); typecheck passed.
+
+Routed wall pulls, wing drags and menu wings through the anchored site. Seven focused model tests pass, including repeated edits, moving, cancellation and undo/redo.
+
+Real mouse extrusion on a raised bank kept the stilt home at 0.95 and the pier connected. pnpm run check passed (257 tests and build); pnpm run test:browser passed (1,286 checks). The synthetic pointer suite logs pointer capture warnings; the real mouse check did not.

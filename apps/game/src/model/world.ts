@@ -3,7 +3,7 @@
 
 import {
   N, MAX_LEVEL, WATER_Y, PLINTH, WALK_W, levelY, uid, sstep,
-  houseLocal, houseBox, bounds, validFrame, roofBoxesOverlap,
+  cutFootprints, houseLocal, houseBox, bounds, validFrame, roofBoxesOverlap,
   type Framed, type House, type WalkNode, type WalkEdge, type Prop,
 } from "./schema.ts";
 import { grottoCells, grottoDims, grottoDome, type GrottoDims } from "./grotto.ts";
@@ -126,9 +126,10 @@ export class World {
     const paths = [...this.edges.values()].filter(e => e.style === "path");
     const cuts: (PathCut | BenchCut)[] = [];
     for (const h of this.houses.values()) {
-      if (h.benchY === undefined) continue;
+      const floor = h.benchY ?? h.extension?.y;
+      if (floor === undefined) continue;
       // Snapshot only footprints and elevation: changing a roof or shutter needs no terrain rebuild.
-      for (const { x0, z0, x1, z1 } of h.volumes) cuts.push({ x0, z0, x1, z1, frame: h.frame, y: h.benchY - PLINTH });
+      for (const { x0, z0, x1, z1 } of cutFootprints(h)) cuts.push({ x0, z0, x1, z1, frame: h.frame, y: floor - PLINTH });
     }
     if (!paths.length && !cuts.length && !this.pathKey) return;
     // Gather incident widths and edges once. The render-time pathTrim uses the same inset rule.

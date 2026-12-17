@@ -52,6 +52,8 @@ Buildings and Props open an illustrated shelf above the toolbar. Choose a catego
 
 **Building angles:** Homes line up with walkways that can take a door, then neighbouring buildings or the shoreline. Open **Adjust rotation** for a manual angle. Select a house and open **Foundation options** to override its base. Shops try 24 bearings and can face straight down a pier at its exact angle. Drag the **Rotation** slider to rotate a home or shop before or after placing it. Arrow keys fine-tune by 1°; `R` and `Shift+R` turn by 15°. Choose Auto to follow the site again. Turn ridge in the inspector changes only the roof.
 
+**Extending homes:** Pulling a wing or stretching a wall keeps the existing floor level. The new rooms cut into rising ground or stand on supports downhill. Retracting the extension restores the hillside. Moving the house or choosing a new foundation re-sites it.
+
 **Covered passages:** Pull a room wing across a straight deck or cliff path, or draw the walk from outside one wall to beyond the opposite wall. If the house is snapped along a walk, pull a front wall handle past the far edge of the walk to keep the front door and route open under the new wing. Turquoise outlines mark both openings in the walkway preview. The wing frames the route automatically, keeping the boards or stone underfoot. A single storey makes a roofed arcade; taller wings keep the rooms above. Leave space for supports on at least one side and keep turns, landings and rope bridges outside. Remove the walk to restore the walls. A walk ending at the wall still opens an ordinary door.
 
 **Connecting houses and walks:** A turquoise marker shows when a new house will connect to a nearby

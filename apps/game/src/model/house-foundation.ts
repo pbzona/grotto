@@ -33,6 +33,6 @@ export function houseFoundation(world: World, h: House) {
   else if (over) { base = Math.max(DECK_Y, gmax + PLINTH); stilts = true; }
   else if (gmax - gmin > 0.55) { base = gmax + PLINTH; stilts = true; }
   else { base = gmax + PLINTH; plinth = true; }
-  if (h.benchY === undefined) base = Math.round(base * 20) / 20;
+  if (h.benchY === undefined) base = h.extension?.y ?? Math.round(base * 20) / 20;
   return { base, gmin, gmax, over, stilts, plinth, rock };
 }

@@ -1,3 +1,4 @@
+import type { Rect } from "./schema.ts";
 import { houseGround, houseFoundation } from "./house-foundation.ts";
 import { passages, passageLift, type Passage } from "./passages.ts";
 import { houseLocal, housePoint, houseVector, DOOR_REACH, nearWalls, FLOOR_H, PLINTH, WATER_Y, N, type World, type House, type Volume, type WalkNode } from "./world.ts";
@@ -26,7 +27,7 @@ function worldLine(h: House, l: WallLine): WallLine {
   const a = housePoint(h, ...l.a), b = housePoint(h, ...l.b), n = houseVector(h, ...l.n);
   return { a: [a.x, a.z], b: [b.x, b.z], n: [n.x, n.z] };
 }
-export function sideLine(v: Volume, s: number, h?: House): WallLine {
+export function sideLine(v: Rect, s: number, h?: House): WallLine {
   if (h?.frame) return worldLine(h, sideLine(v, s));
   switch (s) {
     case 0: return { a: [v.x0, v.z1], b: [v.x1, v.z1], n: [0, 1] };

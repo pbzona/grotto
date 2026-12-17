@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/world.ts";
+import { World, N, PLINTH, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/world.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
-import { editHouse, liftVolumes } from "@grotto/game/model/house-ops.ts";
+import { doorEnds, editHouse, liftVolumes } from "@grotto/game/model/house-ops.ts";
 import { Edits } from "@grotto/game/model/edits.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "@grotto/game/model/house-model.ts";
 
@@ -115,4 +115,88 @@ test("a foundation change that would break its walkway connection is rejected wh
   const before = world.save();
   assert.equal(ops.editHouse(h.id, 0, { kind: "foundation", value: "stilts" }).ok, false);
   assert.deepEqual(world.save(), before);
+});
+
+
+test("extension cuts are local, derived from the saved site and validated before loading", () => {
+  const { world } = blank();
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 26, 23)]);
+  h.extension = { y: 1, site: [{ x0: 20, z0: 20, x1: 23, z1: 23 }] };
+  world.houses.set(h.id, h);
+  const saved = world.save();
+  const loaded = new World(); loaded.load(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(loaded.save(), saved);
+  assert.equal(loaded.height(21, 21), 1.5, "original room stays bedded in the slope");
+  assert.equal(loaded.height(25, 21), 1 - PLINTH);
+  assert.equal(loaded.height(26.1, 21), 1 - PLINTH, "clearance outside the new wall");
+  assert.equal(loaded.height(27, 21), 1.5);
+  assert.equal(loaded.uncutHeight(25, 21), 1.5);
+  for (const invalid of [{ y: NaN }, { y: 13 }, { site: [] }, { site: [{ x0: 0, x1: N + 1, z0: 1, z1: 2 }] }]) {
+    const bad = structuredClone(saved);
+    Object.assign(bad.houses[0].extension!, invalid);
+    assert.throws(() => loaded.load(bad));
+    assert.deepEqual(loaded.save(), saved);
+  }
+});
+
+function hillside() {
+  const { world, ops } = blank();
+  world.heights.fill(4);
+  for (let z = 24; z < N; z++) for (let x = 0; x < N; x++) world.setLevel(x, z, z >= 29 ? 20 : 11);
+  const h = makeHouse("home", 0.2, [newVolume(20, 20, 23, 23)]);
+  world.houses.set(h.id, h);
+  const base = houseLayout(world, h).base;
+  const door = ops.addNode(21.5, 19.5, base);
+  ops.addEdge(door, ops.addNode(21.5, 16, base));
+  const house = () => world.houses.get(h.id)!;
+  return { world, ops, h, base, door, house };
+}
+
+test("an uphill wing preserves stilt doors, villagers and the bank through history and deletion", () => {
+  const { world, ops, h, base, door, house } = hillside();
+  const edits = new Edits(world), before = world.save();
+  const wing = { ...newVolume(20, 23, 22, 26), wing: true };
+  const grow = () => ops.reshapeHouse(h, [...h.volumes, wing]);
+  assert.ok(houseLayout(world, { ...h, volumes: [...h.volumes, wing] }).base > base, "new placement still follows the ridge");
+  edits.begin(); assert.ok(grow().ok); edits.cancel();
+  assert.deepEqual(world.save(), before);
+  edits.begin(); assert.ok(grow().ok); assert.ok(edits.commit());
+  const check = () => {
+    assert.equal(houseLayout(world, house()).base, base);
+    assert.ok(houseLayout(world, house()).stilts);
+    assert.equal(world.height(21, 25), base - PLINTH);
+    assert.deepEqual(world.save().nodes, before.nodes);
+    assert.equal(villagerHomes(world)[0]?.node, door.id);
+  };
+  check(); edits.undo(); assert.deepEqual(world.save(), before);
+  assert.equal(world.height(21, 25), 3);
+  edits.redo(); check();
+  const saved = world.save();
+  assert.equal(ops.reshapeHouse(house(), [h.volumes[0], { ...wing, z1: 31 }]).ok, false);
+  assert.deepEqual(world.save(), saved);
+  ops.removeHouse(h.id, 1);
+  assert.equal(world.height(21, 25), 3);
+  assert.deepEqual(world.save(), before);
+  assert.ok(ops.editHouse(h.id, 0, { kind: "wing", value: "room" }).ok);
+  check();
+});
+
+test("stretching and retracting a wall updates its cut; moving re-sites the whole house", () => {
+  const { world, ops, h, base, door, house } = hillside();
+  const stretch = (z1: number) => ops.reshapeHouse(house(), [{ ...h.volumes[0], z1 }], doorEnds(world, house()));
+  assert.ok(stretch(27).ok);
+  assert.equal(houseLayout(world, house()).base, base);
+  assert.deepEqual(world.nodes.get(door.id), door);
+  assert.equal(world.height(21, 26), base - PLINTH);
+  assert.ok(stretch(25).ok);
+  assert.equal(world.height(21, 26), 3);
+  assert.ok(stretch(23).ok);
+  assert.deepEqual(house(), h);
+  assert.ok(stretch(26).ok);
+  const origin = house();
+  const moved = { ...origin, volumes: [newVolume(30, 31, 33, 37)] };
+  assert.ok(ops.replaceHouse(h.id, moved, { origin, doors: [] }).ok);
+  assert.equal(house().extension, undefined);
+  assert.equal(world.height(21, 25), 3);
+  assert.ok(houseLayout(world, house()).base > base);
 });
