@@ -70,3 +70,5 @@ Derived feathered cuts from the added footprint only. Save validation, local cle
 Routed wall pulls, wing drags and menu wings through the anchored site. Seven focused model tests pass, including repeated edits, moving, cancellation and undo/redo.
 
 Real mouse extrusion on a raised bank kept the stilt home at 0.95 and the pier connected. pnpm run check passed (257 tests and build); pnpm run test:browser passed (1,286 checks). The synthetic pointer suite logs pointer capture warnings; the real mouse check did not.
+
+Raised shop entrances: derive the floor from attached walk ends and open level boardwalks along the storefront, retaining the dry foundation minimum and water bakery dock rules. Reproduced a 0.7 bakery beside a 2.0 deck; Chrome confirmed a flush apron after the fix. Verified both build orders, oblique fronts and undo/redo. pnpm run check (261 tests and build) and pnpm run test:browser passed.

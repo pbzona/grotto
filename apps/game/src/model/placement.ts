@@ -1,7 +1,7 @@
 import { hullAccess } from "./hull-access.ts";
 import { WATER_Y, N, type World, type Prop, type PropType } from "./world.ts";
 import { grottoDims, quaySamples, grottoTies } from "./grotto.ts";
-import { hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopBase, bakeryDock, bathTerrace } from "./shop-rules.ts";
+import { hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopFrontage, shopBase, bakeryDock, bathTerrace } from "./shop-rules.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
@@ -95,6 +95,7 @@ export function landmarkClash(w: World, p: Prop): string | null {
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + 0.1) return "A walkway is in the way of the quay";
     }
     const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1e-6;
+    const frontage = p.type === "bakery" && shopFrontage(w, p.type, p.x, p.z, p.rot, e);
     const tieEdge = p.type === "grotto" && (tied(a) || tied(b));
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const [x, z] of pts) {
@@ -104,6 +105,8 @@ export function landmarkClash(w: World, p: Prop): string | null {
         if (isShop(p.type)) {
           const { d } = SHOP_DIMS[p.type];
           const lx = (x - p.x) * c + (z - p.z) * s, lz = -(x - p.x) * s + (z - p.z) * c;
+          // Only the outer lip of the bakery's full-width stone apron can abut a parallel deck.
+          if (frontage && lz >= d / 2 + 0.5) continue;
           // Split approach edges may no longer touch the door node. Keep their central corridor open.
           if ((p.type === "boatyard" ? lz < -d / 2 + 0.32 : lz > d / 2 - 0.32) && Math.abs(lx) < Math.max(0.9, e.width / 2 + 0.35)) continue;
         }
@@ -259,6 +262,10 @@ export function fitLandmark(w: World, type: PropType, hx: number, hz: number, se
       const rot = Math.atan2(n.x - a.x, a.z - n.z) + (offset < 0 ? Math.PI : 0);
       consider(n.x + Math.sin(rot) * offset, n.z - Math.cos(rot) * offset, rot, n.y);
     }
+  }
+  if (isShop(type) && !exact) for (const e of w.edges.values()) {
+    const front = shopFrontage(w, type, hx, hz, heading, e, 0.65);
+    if (front && front.y > H(w, front.x, front.z) + 0.18) consider(front.x, front.z, front.rot, front.y);
   }
   if ((type === "hull" || isShop(type)) && !exact) {
     // Visit near sites first. A fixed grid keeps small pointer motions from

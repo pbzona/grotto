@@ -142,6 +142,16 @@
   sea.edges.get('pier').style = 'rope';
   ok('bakery requires a fixed deck, not a rope bridge', !fitLandmark(sea, 'bakery', 24, 21.9, 0.3, {}, false, 'ghost', 0).ok);
   sea.edges.get('pier').style = 'deck';
+  const { buildOneProp } = await import('/src/geometry/props.ts');
+  const bank = new w.constructor(); bank.heights.fill(6);
+  bank.nodes.set('west', { id: 'west', x: 19, z: 27, y: 2, pad: 0 });
+  bank.nodes.set('east', { id: 'east', x: 29, z: 27, y: 2, pad: 0 });
+  bank.edges.set('walk', { id: 'walk', a: 'west', b: 'east', width: 1.1, style: 'deck', rail: false });
+  const front = fitLandmark(bank, 'bakery', 24, 24, 0.3, {}, false);
+  const raised = new MeshBuilder();
+  buildOneProp(bank, raised, { ...front, id: 'ghost', type: 'bakery', seed: 0.3 }, { lights: [], foam: [] });
+  ok('raised bakery apron meets the boardwalk edge at deck height', front.ok &&
+    facesAt(raised, 1, 2.02, 24.1, 26.4).length > 0 && Math.abs(front.z + 2.26 - (27 - 0.55)) < 1e-6);
   const stalls = new w.constructor(); stalls.heights.fill(8);
   const layouts = Array.from({ length: 15 }, (_, i) => (i + 1) / 16).map(seed => { const mesh = new MeshBuilder(); buildShop(mesh, stalls, { id: 'market', type: 'market', x: 24, z: 24, rot: 0, seed }, []); return mesh.idx.length; });
   ok('market seeds produce distinct stall arrangements', new Set(layouts).size >= 3, JSON.stringify(layouts));

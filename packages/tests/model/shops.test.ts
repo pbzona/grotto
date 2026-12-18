@@ -8,6 +8,7 @@ import { villagerVisits } from "@grotto/game/model/villagers.ts";
 import { seedStarter } from "@grotto/game/model/seed.ts";
 import { makeHouse } from "@grotto/game/model/house-model.ts";
 import { fitLandmark, landmarkClash } from "@grotto/game/model/placement.ts";
+import { Edits } from "@grotto/game/model/edits.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
 
 for (const type of Object.keys(SHOP_DIMS) as ShopType[]) test(`${type} footprint, entrance, save and overlap`, () => {
@@ -370,4 +371,68 @@ test("a market faces the exact bearing of an oblique dock and keeps its contact 
   assert.ok(next.ok);
   const door = shopEntrance(next.value);
   assert.ok(Math.hypot(door.x - tip.x, door.z - tip.z) < 1e-8);
+});
+
+test("raised ends lift the shop entrance without lowering a higher site or following a loose post", () => {
+  for (const type of Object.keys(SHOP_DIMS) as ShopType[]) {
+    const w = new World(), ops = new WorldOps(w); w.heights.fill(6);
+    const p = ops.addProp(type, 24, 24, 0.35), entry = shopEntrance(p), ground = shopBase(w, p);
+    const tip = ops.addNode(entry.x, entry.z, 2.35);
+    assert.equal(shopBase(w, p), ground);
+    const out = ops.addNode(entry.x + 3 * (entry.x - p.x), entry.z + 3 * (entry.z - p.z), tip.y);
+    ops.addEdge(tip, out);
+    assert.equal(shopBase(w, p), tip.y, type);
+    assert.equal(villagerVisits(w)[0]?.node, tip.id);
+    w.heights.fill(12);
+    assert.ok(shopBase(w, p) > tip.y);
+  }
+});
+
+test("a raised walkway end wins the bakery snap over a lower dry site", () => {
+  const w = new World(), ops = new WorldOps(w); w.heights.fill(6);
+  const tip = ops.addNode(24, 26.1, 2.35);
+  ops.addEdge(tip, ops.addNode(24, 30, tip.y));
+  const preview = fitLandmark(w, "bakery", 24.4, 24, 0.35, {}, false);
+  const placed = ops.placeLandmark("bakery", 24.4, 24, 0.35);
+  assert.ok(placed.ok && preview.ok);
+  assert.equal(placed.value.x, preview.x);
+  assert.deepEqual(shopEntrance(placed.value), { x: tip.x, z: tip.z });
+  assert.equal(shopBase(w, placed.value), tip.y);
+  assert.equal(villagerVisits(w)[0]?.node, tip.id);
+});
+
+test("a bakery faces a raised boardwalk across its frontage, not a nearby or obstructed span", () => {
+  const w = new World(), ops = new WorldOps(w), edits = new Edits(w); w.heights.fill(6);
+  const a = ops.addNode(19, 27, 2), b = ops.addNode(29, 27, 2);
+  const walk = ops.addEdge(a, b, "deck", 1.1);
+  const before = w.save(); edits.begin();
+  const result = ops.placeLandmark("bakery", 24, 24, 0.35);
+  assert.ok(result.ok); const p = result.value;
+  assert.equal(shopBase(w, p), a.y);
+  assert.ok(Math.abs(p.z + SHOP_DIMS.bakery.d / 2 + 0.76 - (a.z - walk.width / 2)) < 1e-6);
+  assert.equal(landmarkClash(w, p), null);
+  assert.ok(landmarkClash(w, { ...p, z: p.z + 0.55 }));
+  assert.equal(shopBase(w, { ...p, rot: Math.PI }), 0.7);
+  assert.equal(shopBase(w, { ...p, z: p.z - 1 }), 0.7);
+  edits.commit(); edits.undo(); assert.deepEqual(w.save(), before);
+  edits.redo(); assert.equal(shopBase(w, w.props.get(p.id)!), a.y);
+  for (const patch of [{ rail: true }, { style: "rope" as const }]) {
+    w.edges.set(walk.id, { ...walk, ...patch });
+    assert.equal(shopBase(w, p), 0.7);
+  }
+  w.edges.set(walk.id, walk); w.nodes.set(b.id, { ...b, y: 3 });
+  assert.equal(shopBase(w, p), 0.7);
+  ops.removeEdge(walk.id); assert.equal(shopBase(w, p), 0.7);
+});
+
+test("building an oblique deck after the bakery also lifts its apron", () => {
+  const w = new World(), ops = new WorldOps(w); w.heights.fill(6);
+  const p = ops.addProp("bakery", 24, 24, 0.5), c = Math.cos(p.rot), s = Math.sin(p.rot);
+  const offset = SHOP_DIMS.bakery.d / 2 + 0.76 + 1.1 / 2;
+  const at = (x: number) => ({ x: p.x + x * c - offset * s, z: p.z + x * s + offset * c });
+  const start = at(-5), from = ops.addNode(start.x, start.z, 2);
+  assert.equal(shopBase(w, p), 0.7);
+  assert.ok(ops.connectWalk(from.id, { kind: "new", ...at(5), y: 2, pad: 0 }, "deck", 1.1).ok);
+  assert.equal(landmarkClash(w, p), null);
+  assert.equal(shopBase(w, p), 2);
 });
