@@ -1,4 +1,4 @@
-import { DECK_Y, WATER_Y, houseBox, propOpt, roofBoxesOverlap, toWorld, type Framed, type Prop, type PropType, type Rect, type ShopType, type Volume, type WalkNode } from "./schema.ts";
+import { DECK_Y, WATER_Y, houseBox, propOpt, roofBoxesOverlap, toWorld, type Framed, type Prop, type PropType, type Rect, type ShopType, type Volume, type WalkEdge, type WalkNode } from "./schema.ts";
 import { grottoDims } from "./grotto.ts";
 import type { World } from "./world.ts";
 
@@ -104,11 +104,45 @@ export function bathTerrace(w: World, p: Prop) {
   return { low, high, base: Math.max(DECK_Y, Math.round((high + 0.18) * 20) / 20), rise: back[2] - high, peak: Math.max(...back) };
 }
 
+/** Seat the front step against the near edge of a level, open boardwalk. The
+ * boatyard has a rear slipway and only connects at an explicit entrance post. */
+export function shopFrontage(w: World, type: ShopType, x: number, z: number, rot: number | undefined, e: WalkEdge, reach = 0.04) {
+  if (type === "boatyard" || e.style !== "deck" || e.rail) return;
+  const a = w.nodes.get(e.a), b = w.nodes.get(e.b);
+  if (!a || !b || a.y !== b.y) return;
+  const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+  if (!length) return;
+  const along = ((x - a.x) * dx + (z - a.z) * dz) / length;
+  if (along < a.pad + 0.55 || length - along < b.pad + 0.55) return;
+  const across = ((x - a.x) * dz - (z - a.z) * dx) / length;
+  const step = type === "bakery" ? 0.76 : type === "netYard" || type === "storehouse" ? 0.715 : 0.75;
+  const gap = Math.abs(across) - (SHOP_DIMS[type].d / 2 + step + e.width / 2);
+  if (Math.abs(gap) > reach) return;
+  const facing = Math.atan2(dz, dx) + (across < 0 ? Math.PI : 0);
+  if (rot !== undefined && Math.cos(rot - facing) < 1 - 1e-8) return;
+  return { x: x - Math.sin(facing) * gap, z: z + Math.cos(facing) * gap, rot: rot ?? facing, y: a.y };
+}
+
+/** A landing may lift a shop, never bury it. Derive the connection from the
+ * current graph so the ghost, mesh and doorway agree after edits and reload. */
 export function shopBase(w: World, p: Prop) {
+  if (p.type === "bakery" && w.isWater(p.x, p.z)) return bakeryDock(w, p)?.y ?? DECK_Y;
+  const base = shopGroundBase(w, p), door = shopEntrance(p);
+  for (const n of w.nodes.values()) {
+    if (!n.pad && Math.hypot(n.x - door.x, n.z - door.z) < 0.3 && w.edgesOf(n.id).some(e => e.style !== "rope"))
+      return Math.max(base, n.y);
+  }
+  for (const e of w.edges.values()) {
+    const front = shopFrontage(w, p.type as ShopType, p.x, p.z, p.rot, e);
+    if (front) return Math.max(base, front.y);
+  }
+  return base;
+}
+
+function shopGroundBase(w: World, p: Prop) {
   const { w: wid, d } = SHOP_DIMS[p.type as ShopType], c = Math.cos(p.rot), s = Math.sin(p.rot);
   if (p.type === "bathhouse") return bathTerrace(w, p).base;
   let high = -Infinity;
   for (const x of [-wid * 0.43, 0, wid * 0.43, ...(p.type === "bakery" ? [wid / 2 + 0.7] : [])]) for (const z of [-d * 0.43, 0, d * 0.43]) high = Math.max(high, w.height(p.x + x * c - z * s, p.z + x * s + z * c));
-  if (p.type === "bakery" && w.isWater(p.x, p.z)) return bakeryDock(w, p)?.y ?? DECK_Y;
   return Math.round(Math.max(p.type === "market" || p.type === "netYard" || p.type === "storehouse" ? DECK_Y : -Infinity, high + 0.18) * 20) / 20;
 }
