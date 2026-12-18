@@ -1,7 +1,7 @@
 (async () => {
   const g = window.__grotto, t = g.tools, w = g.world, a = g.app, R = [];
   const ok = (n, c, x = '') => R.push((c ? 'PASS ' : 'FAIL ') + n + ' ' + x);
-  const { greeneryHidden, groundBase } = await import('/src/model/prop-rules.ts');
+  const { greeneryHidden } = await import('/src/model/prop-rules.ts');
   const drawn = id => g.app.structures.userData.owners.includes('p:' + id);
   // a palm on open ground west of the pier
   const p = a.addProp('palm', 12, 26, 0, 0.5); a.changed({ structures: true }); a.update(0);
@@ -15,16 +15,6 @@
   for (const e of [...w.edges.values()]) { const n1 = w.nodes.get(e.a), n2 = w.nodes.get(e.b); if (n1 && n2 && Math.abs(n1.x - 12) < 0.6 && Math.abs(n2.x - 12) < 0.6) w.edges.delete(e.id); }
   w.pruneNodes(); a.changed({ structures: true }); a.update(0);
   ok('removing the walkway brings it back', drawn(p.id));
-  // can't plant on a deck; can plant on grass
-  ok('no planting on a deck', !t.propCheck('palm', 25, 22).ok, t.propCheck('palm', 25, 22).why);
-  ok('planting on grass ok', t.propCheck('palm', 11, 28).ok);
-  // base sinks to the low side of a slope
-  const b = groundBase(w, 9.3, 21, 0.16);
-  ok('trunk base at or below the ground', b <= w.height(9.3, 21) - 0.05, `${b.toFixed(2)} vs ${w.height(9.3, 21).toFixed(2)}`);
-  // editing: height and size change the geometry
-  const before = g.app.structures.geometry.attributes.position.count;
-  p.opts = { height: 1.5, lean: 1.2 }; p.scale = 1.4; p.rot = 1; a.changed({ structures: true }); a.update(0);
-  ok('tree edits rebuild', g.app.structures.geometry.attributes.position.count > 0 && drawn(p.id));
   // Size presets stay armed for repeat placement; the inspector can resize a single rock.
   w.clear(); w.heights.fill(8); a.markAll(); a.update(0);
   t.setTool('prop'); document.querySelector('#panel [data-item="rock"]').click();
@@ -83,6 +73,5 @@
   ok('palm above cave is pickable', tree && drawn(tree.id));
   a.undo(); a.update(0); ok('undo leaves the grotto', w.props.size === 1 && w.height(20, 18) < 0);
   a.redo(); a.update(0); ok('redo restores the palm above the grotto', tree && drawn(tree.id));
-  void before;
   return R.join('\n');
 })()

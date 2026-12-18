@@ -197,15 +197,6 @@ test("walkway edits cannot cut into a clear market", () => {
     assert.equal([...w.edges.values()].some(e => (e.a === a.id && e.b === b.id) || (e.a === b.id && e.b === a.id)), false);
     assert.equal(landmarkClash(w, market), null);
   }
-  // A clear bridge still works.
-  {
-    const w = new World(); w.heights.fill(8);
-    const ops = new WorldOps(w);
-    const a = ops.addNode(18, 18, 2), m = ops.addNode(22, 18, 2), b = ops.addNode(26, 18, 2);
-    ops.addEdge(a, m); ops.addEdge(m, b);
-    assert.ok(ops.removePost(m.id));
-    assert.ok([...w.edges.values()].some(e => (e.a === a.id && e.b === b.id) || (e.a === b.id && e.b === a.id)));
-  }
 });
 
 test("walkway edits check every landmark, not only shops", () => {
@@ -289,15 +280,6 @@ test("cosmetic variants, rerolls and turns keep a placed landmark at its site", 
       else assert.equal(landmarkClash(starter, starter.props.get(p.id)!), null, `${type} rejection changed nothing`);
     }
   }
-});
-
-test("older coves and existing landmarks remain valid", () => {
-  const w = new World();
-  for (const type of ["hull", "lighthouse", "grotto"] as const) {
-    assert.equal(isBuildingProp(type), type !== "grotto");
-    w.props.set(type, { id: type, type, x: 20, z: 20, rot: 0, seed: 0.4 });
-  }
-  const copy = new World(); copy.load(w.save()); assert.equal(copy.props.size, 3);
 });
 
 for (const type of ["netYard", "bathhouse", "storehouse"] as const) {

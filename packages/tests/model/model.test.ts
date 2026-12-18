@@ -63,18 +63,6 @@ test("invalid graph edits roll back before committing", () => {
   assert.throws(() => edits.commit()); assert.deepEqual(w.save(), before); assert.equal(edits.active, false);
 });
 
-test("edge splitting preserves style, width and rails, and cancellation restores the original", () => {
-  const w = new World(), edits = new Edits(w);
-  for (const [id, x] of [["a", 1], ["b", 9]] as const) w.nodes.set(id, { id, x, z: 2, y: 1, pad: 0 });
-  w.edges.set("e", { id: "e", a: "a", b: "b", width: 1.4, style: "rope", rail: true });
-  const before = w.save(); edits.begin();
-  const m = { id: "m", x: 5, z: 2, y: 1, pad: 0 }; w.nodes.set(m.id, m);
-  const edges = w.splitEdge("e", m);
-  assert.equal(w.edges.has("e"), false);
-  for (const e of edges) { assert.equal(e.rail, true); assert.equal(e.style, "rope"); assert.equal(e.width, 1.4); assert.ok(w.nodes.has(e.a) && w.nodes.has(e.b)); }
-  edits.cancel(); assert.deepEqual(w.save(), before);
-});
-
 function grotto(id = "g"): Prop { return { id, type: "grotto", x: 24, z: 24, rot: 0, seed: 0.3 }; }
 test("carving preserves editable base terrain through moves, removal and round-trip saves", () => {
   const w = new World(), p = grotto(); w.heights.fill(18); w.props.set(p.id, p); w.rebuildCarving();

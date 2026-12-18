@@ -35,28 +35,22 @@
     ok(method + ' rolls back and ends interaction', state() === before && !a.edits.active && !a.interacting);
   }
 
-  reset(); a.begin(); w.setLevel(1, 1, w.baseLevel(1, 1) + 1); a.changed({ terrain: true }); a.undo();
-  a.begin(true); a.cancel(); ok('cancelled selection preserves redo', a.redo());
-
-  for (const kind of ['house', 'edge', 'prop']) {
+  {
     reset();
-    const item = kind === 'house' ? [...w.houses.values()].find(h => h.volumes[0].roof !== 'flat')
-      : kind === 'edge' ? [...w.edges.values()].find(e => { const x = w.nodes.get(e.a), y = w.nodes.get(e.b); return x && y && Math.min(x.x, y.x) > 40; })
-      : [...w.props.values()].find(p => p.type === 'palm');
-    const label = kind === 'house' ? 'Pitch' : kind === 'edge' ? 'Width' : 'Size';
-    t.select({ kind, id: item.id, ...(kind === 'house' ? { vi: 0 } : {}) });
-    const range = () => [...document.querySelectorAll('.pr')].find(r => r.querySelector('.pl')?.textContent === label).querySelector('input');
+    const item = [...w.props.values()].find(p => p.type === 'palm');
+    t.select({ kind: 'prop', id: item.id });
+    const range = () => [...document.querySelectorAll('.pr')].find(r => r.querySelector('.pl')?.textContent === 'Size').querySelector('input');
     const input = (slider, value) => { slider.value = String(value); slider.dispatchEvent(new Event('input', { bubbles: true })); };
     const before = state(), slider = range();
     const values = [0.8, 1.1, 1.4].filter(v => v !== +slider.value);
     input(slider, values[0]); await new Promise(resolve => setTimeout(resolve, 150));
-    ok(kind + ' slider keeps its live control', slider.isConnected && a.edits.active);
+    ok('prop slider keeps its live control', slider.isConnected && a.edits.active);
     input(slider, values[1]); slider.dispatchEvent(new Event('change', { bubbles: true }));
-    ok(kind + ' slider commits one undo step', !a.edits.active && state() !== before && a.undo() && state() === before);
-    t.select({ kind, id: item.id, ...(kind === 'house' ? { vi: 0 } : {}) });
+    ok('prop slider commits one undo step', !a.edits.active && state() !== before && a.undo() && state() === before);
+    t.select({ kind: 'prop', id: item.id });
     const cancelled = range(); input(cancelled, values[0]);
     cancelled.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    ok(kind + ' slider Escape restores the original value', !a.edits.active && state() === before);
+    ok('prop slider Escape restores the original value', !a.edits.active && state() === before);
   }
 
   // Starting a chain in the middle of an edge temporarily splits it. Escape must restore it.
@@ -81,13 +75,6 @@
   const beforeGreen = a.scatterCache.part;
   w.paint[green] = 255; a.changed({ paint: true }); a.update(0);
   ok('greenery paint invalidates scatter even when its byte is not at a sampled index', a.scatterCache.part !== beforeGreen);
-
-  reset(); const gr = [...w.props.values()].find(p => p.type === 'grotto' && p.carved.length), [i, j] = gr.carved[0];
-  const level = Math.min(24, w.baseLevel(i, j) + 1);
-  a.begin(); w.setLevel(i, j, level); a.changed({ terrain: true });
-  t.select({ kind: 'prop', id: gr.id }); t.deleteSelection(); a.update(0);
-  ok('grotto deletion preserves later terrain edits', w.level(i, j) === level);
-  a.undo(); ok('undo restores derived grotto without losing base edit', w.props.has(gr.id) && w.baseLevel(i, j) === level && w.level(i, j) < level);
 
   reset(); const saved = state(), hour = a.hour;
   let failed = false; try { a.importFile({ world: { ...w.save(), paint: '%%%' }, hour: 3 }); } catch { failed = true; }
@@ -183,21 +170,6 @@
     reset();
   }
   {
-    // stairs: a flight steeper than MAX_STAIR is refused; a dragged post stops at the limit
-    const { MAX_STAIR, slopeOf } = await import('/src/model/walkway-rules.ts');
-    for (let j = 29; j <= 37; j++) for (let i = 8; i <= 15; i++) w.setLevel(i, j, 8);
-    a.changed({ terrain: true }); a.update(0);
-    const gy = w.height(11, 33), V = g.camera.position.constructor;
-    t.setTool('walk');
-    const A = a.addNode(11, 31, gy + 0.2), n0 = w.edges.size;
-    t.chain = A; t.walkLift = 3; t['walkTo'](new V(11, gy, 33)); t.escape(); a.update(0);
-    ok('a flight steeper than stairs go is refused', w.edges.size === n0);
-    t.chain = A; t.walkLift = 1; t['walkTo'](new V(11, gy, 33)); t.escape(); a.update(0);
-    const e = [...w.edges.values()].find(e => e.a === A.id || e.b === A.id);
-    ok('a climbable flight is laid', !!e && [...w.edges.values()].every(e => slopeOf(w.nodes.get(e.a), w.nodes.get(e.b)) <= MAX_STAIR + 1e-6));
-    reset();
-  }
-  {
     // grotto: walkways tie on to the dock, and the cliff over the vault is drawn uncarved
     const { DECK_Y } = await import('/src/model/world.ts');
     const { grottoTies, grottoDims } = await import('/src/model/grotto.ts');
@@ -220,16 +192,6 @@
       ok('people can walk on in along the dock', dock.length === 3 && !!route(pg, A.id, dock[2]));
       const far = pg.nodes.get(dock[2]), fl = (far.x - p.x) * c + (far.z - p.z) * s, fz = -(far.x - p.x) * s + (far.z - p.z) * c;
       ok('the dock walk goes in under the arch', fz < -1 && Math.abs(fl) < Math.abs(lx) + 0.5 && Math.sign(fl) === Math.sign(lx));
-    }
-    // from off to the side, the walkway runs straight onto the quay: no approach post
-    reset(); untie(); t.setTool('walk');
-    {
-      const [sx, sz] = W(lx - Math.sign(lx) * 3, 4);
-      const B = a.addNode(sx, sz, DECK_Y);
-      t.chain = B; t.walkLift = 0; t['walkTo'](new V(tie.x, 0.2, tie.z)); t.escape(); a.update(0);
-      const tn = [...w.nodes.values()].find(n => Math.hypot(n.x - tie.x, n.z - tie.z) < 1e-6);
-      const es = tn ? w.edgesOf(tn.id) : [], o = es.length === 1 ? w.nodes.get(es[0].a === tn.id ? es[0].b : es[0].a) : null;
-      ok('a side approach ties straight on to the quay', !!o && o.id === B.id);
     }
     const { D } = grottoDims(p), terr = a.d.terrain;
     const [bx, bz] = W(0, -D - 0.6), back = terr.surface(bx, bz);

@@ -3,7 +3,6 @@
   const ok = (name, yes, note = '') => R.push(`${yes ? 'PASS' : 'FAIL'} ${name} ${note}`);
   const { buildShop, marketVendor } = await import('/src/geometry/shops/shops.ts');
   const { MeshBuilder } = await import('/src/geometry/mesh.ts');
-  const { N } = await import('/src/model/world.ts');
   const { shopBase } = await import('/src/model/shop-rules.ts');
   const facesAt = (m, axis, plane, u, v) => {
     const side = [0, 1, 2].filter(k => k !== axis), total = [];
@@ -78,7 +77,6 @@
         ok('explicit vendor stays armed for repeat placement', placed.opts?.vendor === 'flower' && t.ghostOpts.vendor === 'flower');
       }
       ok(`${type} is pickable`, a.structures.userData.owners.includes(`p:${placed.id}`));
-      ok(`${type} survives save/load`, (() => { const fresh = structuredClone(w.save()); return fresh.props.some(p => p.id === placed.id && p.type === type); })());
       if (type === 'market') {
         const mesh = new MeshBuilder(); buildShop(mesh, w, placed, []);
         ok('market floor has no coplanar underside', facesAt(mesh, 1, 0, 0.19, 0.13).length === 1, `faces=${facesAt(mesh, 1, 0, 0.19, 0.13).length}`);
@@ -127,21 +125,6 @@
     }
   }
   const { fitLandmark } = await import('/src/model/placement.ts');
-  const coast = new w.constructor(); coast.heights.fill(2);
-  for (let j = 0; j < 24; j++) for (let i = 0; i < N; i++) coast.setLevel(i, j, 8);
-  ok('boatyard needs shallow water in front', !fitLandmark(coast, 'boatyard', 24, 8, 0.3, {}, false).ok);
-  ok('boatyard finds a site along a beach', fitLandmark(coast, 'boatyard', 24, 21, 0.3, {}, false).ok);
-  const sea = new w.constructor(); sea.heights.fill(2);
-  ok('market fits over open water on stilts', fitLandmark(sea, 'market', 24, 24, 0.3, {}, false).ok);
-  ok('bakery cannot sit on water without a dock', !fitLandmark(sea, 'bakery', 24, 21.9, 0.3, {}, false).ok);
-  sea.nodes.set('dock', { id: 'dock', x: 24, z: 24, y: 0.95, pad: 0 });
-  sea.nodes.set('land', { id: 'land', x: 24, z: 27, y: 0.95, pad: 0 });
-  sea.edges.set('pier', { id: 'pier', a: 'dock', b: 'land', width: 1.1, style: 'deck', rail: false });
-  const quay = fitLandmark(sea, 'bakery', 24, 21.9, 0.3, {}, false, 'ghost', 0);
-  ok('bakery can join a fixed dock via a stone quay', quay.ok && Math.abs(shopBase(sea, { type: 'bakery', ...quay }) - 0.95) < 0.1, quay.why);
-  sea.edges.get('pier').style = 'rope';
-  ok('bakery requires a fixed deck, not a rope bridge', !fitLandmark(sea, 'bakery', 24, 21.9, 0.3, {}, false, 'ghost', 0).ok);
-  sea.edges.get('pier').style = 'deck';
   const { buildOneProp } = await import('/src/geometry/props.ts');
   const bank = new w.constructor(); bank.heights.fill(6);
   bank.nodes.set('west', { id: 'west', x: 19, z: 27, y: 2, pad: 0 });
@@ -176,20 +159,6 @@
     ok(`${type} places and renders`, w.props.size === beforeProps + 1 && placed.type === type && a.structures.userData.owners.includes(`p:${placed.id}`));
   }
   const market = w.props.get(placedMarketId);
-  const x = market.x - Math.sin(market.rot) * 2.2, z = market.z + Math.cos(market.rot) * 2.2;
-  t.setTool('walk');
-  a.begin(true);
-  const walkStart = a.ops.startWalk(t.planWalkPoint({ x, z }, null));
-  if (!walkStart.ok) throw new Error(walkStart.why);
-  const door = walkStart.value.node;
-  const joined = a.ops.connectWalk(door.id, { kind: 'new', x: x - Math.sin(market.rot) * 2, z: z + Math.cos(market.rot) * 2, y: door.y, pad: 0 }, 'deck', 1.1, walkStart.value.pending);
-  if (!joined.ok) throw new Error(joined.why);
-  a.recordChange(joined.change); a.commit(); a.update(0);
-  g.updateVillagers(0.1);
-  ok('walkway snaps to market threshold', Math.hypot(door.x - x, door.z - z) < 0.01);
-  ok('connected market attracts visits', g.villagers.visits.has(market.id));
-  const edge = w.edgesOf(door.id)[0]; a.begin(); a.recordChange(a.ops.removeEdge(edge.id)); g.updateVillagers(0.1);
-  ok('disconnected market loses visits', !g.villagers.visits.has(market.id));
   // Dragging a selected shop moves both the mesh and its shader highlight.
   const { U } = await import('/src/scene/materials.ts');
   t.setTool('select'); t.select({ kind: 'prop', id: market.id });

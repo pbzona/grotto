@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { N, World, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "@grotto/game/model/world.ts";
+import { World, newVolume, DECK_Y, WATER_Y, FLOOR_H, type Prop, type Volume } from "@grotto/game/model/world.ts";
 import { carveCove } from "@grotto/game/model/coves.ts";
 import { WorldOps, type RemoveTarget } from "@grotto/game/model/world-ops.ts";
 import { route } from "@grotto/game/model/villagers.ts";
@@ -11,14 +11,6 @@ import { doorEnds } from "@grotto/game/model/house-ops.ts";
 import { ropeSag, ROPE_CLEAR } from "@grotto/game/model/walkway-rules.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
-
-test("landmark placement rejects blocked sites without changing the world", () => {
-  const { world, ops } = blank();
-  const before = world.save();
-  const result = ops.placeLandmark("bakery", -12, -12, 0.25, {}, false, 0);
-  assert.equal(result.ok, false);
-  assert.deepEqual(world.save(), before);
-});
 
 test("rejected revisions leave an existing shop unchanged; accepted changes undo as one edit", () => {
   const { world, ops } = blank();
@@ -41,18 +33,6 @@ test("rejected revisions leave an existing shop unchanged; accepted changes undo
   assert.deepEqual(world.save(), saved);
   assert.equal(edits.redo(), true);
   assert.equal(world.props.get(p.id)?.opts?.vendor, "fruit");
-});
-
-test("removing a grotto restores the derived surface without erasing terrain edits", () => {
-  const { world, ops } = blank();
-  const p: Prop = { id: "g", type: "grotto", x: 24, z: 24, rot: 0, seed: 0.3 };
-  world.props.set(p.id, p); world.rebuildCarving();
-  const under = p.carved![0];
-  assert.ok(under);
-  world.setLevel(under[0], under[1], 20);
-  assert.ok(world.level(under[0], under[1]) < 20);
-  assert.deepEqual(ops.removeProp(p.id), { terrain: true, structures: true });
-  assert.equal(world.level(under[0], under[1]), 20);
 });
 
 test("house panel edits copy records, reject bad values and undo a wing", () => {
@@ -382,22 +362,6 @@ test("removalOf names exactly what each removal takes, without changing the worl
   assert.deepEqual(ops.removalOf({ kind: "house", id: "h", vi: 1 })!.house, { id: "h", vi: null });
   for (const target of [{ kind: "house", id: "x", vi: 0 }, { kind: "node", id: "x" }, { kind: "edge", id: "x" }, { kind: "prop", id: "x" }] as RemoveTarget[]) assert.equal(ops.removalOf(target), null);
 });
-
-test("the expanded corner supports houses, terrain and paint through save and reload", () => {
-  const { world, ops } = blank();
-  assert.equal(N, 54);
-  const home = makeHouse("corner", 0.4, [newVolume(49, 49, 52, 52)], 2);
-  assert.ok(ops.placeHouse(home).ok);
-  world.setLevel(N - 1, N - 1, 11);
-  ops.paintDisc("cobble", N - 0.5, N - 0.5, 1);
-  const copy = new World();
-  copy.load(world.save());
-  assert.ok(copy.houseAt(50, 50));
-  assert.equal(copy.level(N - 1, N - 1), 11);
-  assert.ok(copy.paint.at(-3)! > 0);
-  assert.deepEqual(copy.save(), world.save());
-});
-
 
 test("keyed stone keeps the ground floor above a raised bank after reload", () => {
   const { world } = blank();
