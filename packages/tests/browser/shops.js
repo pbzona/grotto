@@ -3,7 +3,7 @@
   const ok = (name, yes, note = '') => R.push(`${yes ? 'PASS' : 'FAIL'} ${name} ${note}`);
   const { buildShop, marketVendor } = await import('/src/geometry/shops/shops.ts');
   const { MeshBuilder } = await import('/src/geometry/mesh.ts');
-  const { shopBase } = await import('/src/model/shop-rules.ts');
+  const { shopBase, shopEntrance } = await import('/src/model/shop-rules.ts');
   const facesAt = (m, axis, plane, u, v) => {
     const side = [0, 1, 2].filter(k => k !== axis), total = [];
     for (let i = 0; i < m.idx.length; i += 3) {
@@ -17,6 +17,33 @@
     }
     return total;
   };
+  // Drag from a market to a large landing already shared by two walks.
+  {
+    const { World, DECK_Y } = await import('/src/model/world.ts');
+    const { WorldOps } = await import('/src/model/world-ops.ts');
+    const { planWalkPoint } = await import('/src/editor/tools/walk-plan.ts');
+    const { buildWalkPreview, buildWalks } = await import('/src/geometry/walks.ts');
+    const town = new World(), ops = new WorldOps(town);
+    town.heights.fill(2);
+    const market = { id: 'market', type: 'market', x: 24, z: 18, rot: 0, seed: 0.3 };
+    town.props.set(market.id, market);
+    const hub = ops.addNode(24, 25, DECK_Y, 1.5);
+    for (const x of [19, 29]) ops.addEdge(hub, ops.addNode(x, 25, DECK_Y), 'deck', 1.1, false);
+    const opts = { bypassSnap: false, chain: null, chainTemp: null, walkStyle: 'deck', walkLift: 0 };
+    const start = planWalkPoint(town, shopEntrance(market), null, opts);
+    const end = planWalkPoint(town, hub, start, opts);
+    const preview = ops.previewWalk(start, end, 'deck', 1.1, false);
+    if (!preview.ok) throw new Error(preview.why);
+    const ghost = new MeshBuilder(), mesh = new MeshBuilder();
+    buildWalkPreview(town, preview.graph, ghost);
+    const first = ops.startWalk(start).value;
+    const result = ops.connectWalk(first.node.id, end, 'deck', 1.1, first.pending);
+    ok('market joins the existing hub', result.ok && town.nodes.size === 4 && town.edgesOf(hub.id).length === 3);
+    buildWalks(town, mesh, { lights: [], foam: [] });
+    const surfaces = m => facesAt(m, 1, hub.y - 0.012, hub.x + 0.73, hub.z + 0.31).length;
+    ok('market drag leaves existing landing boards out of the ghost', ghost.idx.length && surfaces(ghost) === 0, `faces=${surfaces(ghost)}`);
+    ok('shared landing has one deck after release', surfaces(mesh) === 1, `faces=${surfaces(mesh)}`);
+  }
   g.camera.position.set(24, 32, 38); g.controls.target.set(24, 2, 18); g.controls.update(); g.camera.updateMatrixWorld();
   const scr = (x, z) => {
     const v = new (g.camera.position.constructor)(x, w.height(x, z), z).project(g.camera), b = c.getBoundingClientRect();
