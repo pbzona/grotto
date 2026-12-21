@@ -45,7 +45,7 @@ export function buildWalkPreview(before: World, next: World, mb: MeshBuilder) {
     const door = doorOf(next, n);
     if (door && !before.houses.has(door.house.id)) affected.add(n.id);
   }
-  for (const id of affected) nodeMesh(next, mb, next.nodes.get(id)!, out, SEAT);
+  for (const id of affected) nodeMesh(next, mb, next.nodes.get(id)!, out, SEAT, before);
 }
 
 /**
@@ -407,14 +407,24 @@ function fittedBoards(world: World, mb: MeshBuilder, n: WalkNode, pts: [number, 
   }
 }
 
-function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat = 0) {
+function stoneLanding(es: WalkEdge[]) {
+  return es.some(e => e.style === "path") && !es.some(e => e.style === "deck");
+}
+
+function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat: number, before?: World) {
   const top = n.y - seat;   // the surface of this post's own decking; see `platformSeats`
   const es = world.edgesOf(n.id);
   if (!es.length && n.pad <= 0) return;
   // The landmark already supplies a landing and supports at the tie.
   if (grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return;
   if (es.filter(e => e.style !== "rope" && e.rail).length >= 2) landingRails(world, mb, n, es);
-  if (es.some(e => e.style === "path") && !es.some(e => e.style === "deck")) {
+  // A new branch can change the rails without changing the fixed pad beneath them.
+  // In that case the live mesh already supplies the boards, piles and lantern.
+  if (before && n.pad > 0 && before.nodes.get(n.id) === n) {
+    const old = before.edgesOf(n.id);
+    if (stoneLanding(old) === stoneLanding(es) && landingAngle(before, n, old) === landingAngle(world, n, es)) return;
+  }
+  if (stoneLanding(es)) {
     // Reuse the standing outline, including explicit pads and thresholds at house doors.
     const pts = platformOutline(world, n);
     if (!pts) return;
