@@ -73,9 +73,11 @@ test("moving a prop into a landmark is rejected like placing it there", () => {
   const ops = new WorldOps(land); land.props.set(market.id, market);
   const barrels = ops.addProp("barrels", 24, 19, 0, 0.4), palm = ops.addProp("palm", 25, 19, 0, 0.4);
   const before = land.save();
+  assert.equal(ops.placeProp("barrels", 24, 24, 0, 0.4).ok, false);
   assert.equal(ops.reviseProp(barrels.id, { x: 24, z: 24 }).ok, false);
   assert.equal(ops.reviseProp(palm.id, { x: 24, z: 24 }).ok, false);
   assert.deepEqual(land.save(), before);
+  assert.equal(ops.placeProp("barrels", 20, 19, 0, 0.4).ok, true);
 
   const sea = new World(); sea.heights.fill(0);
   const waterOps = new WorldOps(sea); sea.props.set(market.id, market);

@@ -323,6 +323,11 @@ class EditorOps extends WorldOps {
     if (r.ok) this.queue(fx => fx.house(this.world, r.value));
     return r;
   }
+  override placeProp(...args: Parameters<WorldOps["placeProp"]>) {
+    const r = super.placeProp(...args);
+    if (r.ok) this.queue(fx => fx.prop(this.world, r.value));
+    return r;
+  }
   override placeLandmark(...args: Parameters<WorldOps["placeLandmark"]>) {
     const r = super.placeLandmark(...args);
     if (r.ok) this.queue(fx => fx.prop(this.world, r.value));

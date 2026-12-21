@@ -4,13 +4,39 @@ import { isLandmark, isShop, shopDoorAt } from "./shop-rules.ts";
 import { doorOf } from "./house-model.ts";
 import { boardingRoutes, clearApproach, hullAccess, hullPlan, tavernTie } from "./hull-access.ts";
 import { fitLandmark, landmarkClash, siteScore, type Fit } from "./placement.ts";
-import { propProblem } from "./prop-rules.ts";
+import { fitPalm, propProblem } from "./prop-rules.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { passageChangeProblem } from "./passages.ts";
 import { addWalkEdge, addWalkNode, clearLandmarks, mergeInline, previewWorld, resolveWalkTarget, walkwayClash } from "./walk-settle.ts";
 import type { EditResult, WorldChange } from "./world-ops.ts";
 
 export const propChange = (type: PropType): WorldChange => type === "grotto" ? { terrain: true, structures: true } : { structures: true };
+
+/** Validate and add a free-placed prop or boat using the same rules as the placement ghost. */
+export function placePropOp(world: World, type: PropType, x: number, z: number, rot = 0, seed = Math.random(), scale = 1): EditResult<Prop> {
+  if (isLandmark(type) || ![x, z, rot, seed, scale].every(Number.isFinite) || scale < 0.1 || scale > 5)
+    return { ok: false, why: "Invalid prop" };
+  const candidate: Prop = { id: uid("p"), type, x, z, rot, seed, ...(scale === 1 ? {} : { scale }) };
+  const prop = type === "palm" ? fitPalm(world, candidate) : candidate;
+  const why = propProblem(world, prop);
+  if (why) return { ok: false, why };
+  world.props.set(prop.id, prop);
+  return { ok: true, value: prop, change: propChange(type) };
+}
+
+/** Build and validate a candidate world with a tavern boarding spur along `route`. */
+function buildBoardingGraph(base: World, id: string, prop: Prop, route: ReturnType<typeof boardingRoutes>[number], clear: Prop[]): World | null {
+  if (!clearApproach(base, route.points, route.join, route.target)) return null;
+  const graph = previewWorld(base);
+  const junction = resolveWalkTarget(graph, route.target);
+  if (!junction) return null;
+  const nodes = route.points.map(q => addWalkNode(graph, q.x, q.z, q.y));
+  nodes.push(junction);
+  for (let i = 1; i < nodes.length; i++) addWalkEdge(graph, nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
+  graph.props.set(id, prop);
+  if (junctionProblem(graph, nodes.map(n => n.id), base) || landmarkClash(graph, prop) || walkwayClash(graph, clear) || passageChangeProblem(base, graph)) return null;
+  return graph;
+}
 
 /** Remove only the auto-built spur. Keep player branches and their posts. */
 export function detachTavern(w: World, id: string) {
@@ -81,22 +107,17 @@ export function planTavern(world: World, x: number, z: number, seed: number, opt
     // Price either end of the same beach equally, regardless of search order.
     const base = Math.hypot(x - p.x, z - p.z) - 0.16 * siteScore(world, p).s;
     if (base >= cost) continue;
-    for (const { points, target, join, length } of boardingRoutes(world, p)) {
+    for (const route of boardingRoutes(world, p)) {
+      const { points, join, length } = route;
       const lowerBound = length * 0.65 + base;
       if (lowerBound >= cost) break;
       const start = points[0], next = points[1] ?? join;
       const approach = Math.atan2(start.z - next.z, start.x - next.x);
       const turn = Math.acos(Math.cos(approach - p.rot)) / (Math.PI / 12);
       const score = lowerBound + 0.12 * turn;
-      if (score >= cost || !clearApproach(world, points, join, target)) continue;
-      const graph = previewWorld(world);
-      const junction = resolveWalkTarget(graph, target);
-      if (!junction) continue;
-      const nodes = points.map(q => addWalkNode(graph, q.x, q.z, q.y));
-      nodes.push(junction);
-      for (let i = 1; i < nodes.length; i++) addWalkEdge(graph, nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
-      graph.props.set(id, p);
-      if (junctionProblem(graph, nodes.map(n => n.id), world) || landmarkClash(graph, p) || walkwayClash(graph, clear) || passageChangeProblem(world, graph)) continue;
+      if (score >= cost) continue;
+      const graph = buildBoardingGraph(world, id, p, route, clear);
+      if (!graph) continue;
       best = { ...site, boarding: { graph, join } }; cost = score;
     }
   }
@@ -135,17 +156,9 @@ function reboardTavern(base: World, id: string, p: Prop): World | null {
       return null;
     }
   }
-  for (const { points, target, join } of boardingRoutes(base, p)) {
-    if (!clearApproach(base, points, join, target)) continue;
-    const graph = previewWorld(base);
-    graph.props.set(id, p);
-    const junction = resolveWalkTarget(graph, target);
-    if (!junction) continue;
-    const nodes = points.map(q => addWalkNode(graph, q.x, q.z, q.y));
-    nodes.push(junction);
-    for (let i = 1; i < nodes.length; i++) addWalkEdge(graph, nodes[i - 1], nodes[i], "deck", 0.85).tavern = id;
-    if (junctionProblem(graph, nodes.map(n => n.id), base) || landmarkClash(graph, p) || walkwayClash(graph, clear) || passageChangeProblem(base, graph)) continue;
-    return graph;
+  for (const route of boardingRoutes(base, p)) {
+    const graph = buildBoardingGraph(base, id, p, route, clear);
+    if (graph) return graph;
   }
   return null;
 }

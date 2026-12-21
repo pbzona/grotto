@@ -182,6 +182,18 @@ export function houseWalkProblem(world: World, h: House): string | null {
   return null;
 }
 
+/** Check candidate endpoints before publishing a node move, including mixed path/deck junctions. */
+export function pathMoveProblem(world: World, node: WalkNode): string | null {
+  for (const e of world.edgesOf(node.id)) {
+    const other = world.nodes.get(e.a === node.id ? e.b : e.a)!;
+    if (e.style === "path") {
+      const why = pathProblem(world, node, other, e.width);
+      if (why) return why;
+    } else if (slopeOf(node, other) > MAX_STAIR + 1e-6) return "That would make the adjoining walkway too steep";
+  }
+  return null;
+}
+
 /** Clamp a new height for post `n` so none of its stretches gets steeper than MAX_STAIR (left alone if they already are). */
 export function clampStair(world: World, n: WalkNode, y: number) {
   let lo = -Infinity, hi = Infinity;

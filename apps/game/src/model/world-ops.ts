@@ -3,7 +3,7 @@ import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, validVolume, type House, type Volume, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { isGreenery, houseRoofReach } from "./shop-rules.ts";
-import { deckRunY, defaultDeckY, defaultPathY, houseWalkProblem, pathProblem, walkwayHouseProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
+import { deckRunY, defaultDeckY, defaultPathY, houseWalkProblem, pathMoveProblem, pathProblem, walkwayHouseProblem, WALK_W, MAX_STAIR, slopeOf, clampStair } from "./walkway-rules.ts";
 import { houseLayout, nodeWall, siteDrop, MAX_SITE_DROP } from "./house-model.ts";
 import { tavernTie } from "./hull-access.ts";
 import type { Fit } from "./placement.ts";
@@ -11,11 +11,11 @@ import { anchorExtension, doorEnds, editHouse as nextHouse, followedDoors, type 
 import { planHouseSnap, benchProblem } from "./house-snap.ts";
 import {
   addWalkEdge, addWalkNode, bridgeOver, clearLandmarks, easeStairs, fairStairs, fixedLanding,
-  mergeInline, onPath, previewWorld, resolveWalkTarget, seatFreeEnd, seatTurn, settleWalks, walkwayClash,
+  mergeInline, onPath, previewWorld, resolveWalkTarget, seatFreeEnd, seatTurn, settleWalks, shallowWorld, walkwayClash,
   type WalkTarget,
 } from "./walk-settle.ts";
 import { applyPaintDisc, applyTerrainStroke, type TerrainOp } from "./terrain-ops.ts";
-import { detachTavern, placeLandmarkOp, planTavern, propChange, revisePropOp } from "./prop-ops.ts";
+import { detachTavern, placeLandmarkOp, placePropOp, planTavern, propChange, revisePropOp } from "./prop-ops.ts";
 
 function carvesHouse(h: House) { return h.benchY !== undefined || h.extension !== undefined; }
 
@@ -55,21 +55,32 @@ export class WorldOps {
 
   /** Moving a post also changes the angle at every adjacent post. */
   private postProblem(node: WalkNode) {
-    const candidate: World = Object.create(this.world);
-    candidate.nodes = new Map(this.world.nodes).set(node.id, node);
+    const candidate = shallowWorld(this.world, { nodes: new Map(this.world.nodes).set(node.id, node) });
     const affected = new Set([node.id]);
     for (const e of candidate.edgesOf(node.id)) { affected.add(e.a); affected.add(e.b); }
     return junctionProblem(candidate, affected, this.world);
   }
 
-  /** Check candidate endpoints before publishing a node move, including mixed path/deck junctions. */
-  private pathMoveProblem(node: WalkNode) {
-    for (const e of this.world.edgesOf(node.id)) {
-      const other = this.world.nodes.get(e.a === node.id ? e.b : e.a)!;
-      if (e.style === "path") {
-        const why = pathProblem(this.world, node, other, e.width);
-        if (why) return why;
-      } else if (slopeOf(node, other) > MAX_STAIR + 1e-6) return "That would make the adjoining walkway too steep";
+  /** Build a candidate world with a house and any carried door posts applied. */
+  private houseCandidate(id: string, house: House, moved: WalkNode[], carves: boolean) {
+    const preview = carves
+      ? previewWorld(this.world)
+      : shallowWorld(this.world, { houses: new Map(this.world.houses), ...(moved.length ? { nodes: new Map(this.world.nodes) } : {}) });
+    preview.houses.set(id, house);
+    for (const n of moved) preview.nodes.set(n.id, n);
+    return preview;
+  }
+
+  /** Verify every carried door post and its incident walkways in `preview`. */
+  private movedDoorsProblem(preview: World, moved: WalkNode[]): string | null {
+    if (!moved.length) return null;
+    const affected = new Set(moved.map(n => n.id));
+    for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
+    const invalid = junctionProblem(preview, affected, this.world);
+    if (invalid) return invalid;
+    for (const n of moved) if (onPath(preview, n.id)) {
+      const why = pathMoveProblem(preview, n);
+      if (why) return why;
     }
     return null;
   }
@@ -77,10 +88,7 @@ export class WorldOps {
   /** Settling can insert posts or change neighbours. Keep the original records
    * until the entire graph clears the wings, including any new path cut. */
   private beforeWalk() {
-    const before: World = Object.create(this.world);
-    before.nodes = new Map(this.world.nodes);
-    before.edges = new Map(this.world.edges);
-    return before;
+    return shallowWorld(this.world, { nodes: new Map(this.world.nodes), edges: new Map(this.world.edges) });
   }
 
   private restoreWalk({ nodes, edges }: World) {
@@ -233,8 +241,7 @@ export class WorldOps {
     }
     const original = this.beforeWalk();
     // Subsequent drag frames must use the same turn rules as the first.
-    const before: World = Object.create(this.world);
-    before.edges = new Map(this.world.edges);
+    const before = shallowWorld(this.world, { edges: new Map(this.world.edges) });
     const oldEnd = endId ? this.world.nodes.get(endId) : undefined;
     const node = oldEnd ? { ...oldEnd, x, z, y } : this.addNode(x, z, y);
     if (oldEnd) {
@@ -249,12 +256,7 @@ export class WorldOps {
       if (other && (houseWhy = walkwayHouseProblem(this.world, node, other, edge.style, edge.width))) break;
     }
     const why = houseWhy ?? junctionProblem(this.world, [from.id, node.id]) ?? walkwayClash(this.world, clear);
-    if (why) {
-      this.world.nodes.set(from.id, from);
-      if (oldEnd) this.world.nodes.set(oldEnd.id, oldEnd);
-      else this.world.removeNode(node.id);
-      return { ok: false, why };
-    }
+    if (why) { this.restoreWalk(original); return { ok: false, why }; }
     const carves = onPath(this.world, fromId);
     const blocked = this.rollbackBlockedWalk(original, carves);
     if (blocked) return { ok: false, why: blocked };
@@ -266,7 +268,7 @@ export class WorldOps {
     if (!end || !this.world.edgesOf(endId).some(e => e.a === fromId || e.b === fromId)) return { ok: false, why: "Invalid walkway extension" };
     const clear = clearLandmarks(this.world);
     if (onPath(this.world, endId)) {
-      const why = this.pathMoveProblem(end) ?? walkwayClash(this.world, clear);
+      const why = pathMoveProblem(this.world, end) ?? walkwayClash(this.world, clear);
       if (why) return { ok: false, why };
       return { ok: true, value: end, change: this.structureChange(true) };
     }
@@ -323,7 +325,7 @@ export class WorldOps {
     const node = { ...old, x, z, y: y ?? old.y };
     const path = onPath(this.world, id), clear = clearLandmarks(this.world);
     if (path) {
-      const why = this.pathMoveProblem(node);
+      const why = pathMoveProblem(this.world, node);
       if (why) return { ok: false, why };
     }
     const invalid = this.postProblem(node);
@@ -333,10 +335,10 @@ export class WorldOps {
     for (const e of this.world.edgesOf(id)) {
       const other = this.world.nodes.get(e.a === id ? e.b : e.a);
       const why = other && walkwayHouseProblem(this.world, node, other, e.style, e.width);
-      if (why) { this.world.nodes.set(id, old); return { ok: false, why }; }
+      if (why) { this.restoreWalk(before); return { ok: false, why }; }
     }
     const clash = walkwayClash(this.world, clear);
-    if (clash) { this.world.nodes.set(id, old); return { ok: false, why: clash }; }
+    if (clash) { this.restoreWalk(before); return { ok: false, why: clash }; }
     const blocked = this.rollbackBlockedWalk(before, path);
     if (blocked) return { ok: false, why: blocked };
     return { ok: true, value: node, change: this.structureChange(path) };
@@ -359,7 +361,7 @@ export class WorldOps {
     const next = { ...node, y, pad: patch.pad ?? node.pad };
     const clear = clearLandmarks(this.world);
     if (path) {
-      const why = this.pathMoveProblem(next);
+      const why = pathMoveProblem(this.world, next);
       if (why) return { ok: false, why };
     }
     const invalid = this.postProblem(next);
@@ -367,7 +369,7 @@ export class WorldOps {
     const before = this.beforeWalk();
     this.world.nodes.set(id, next);
     const clash = walkwayClash(this.world, clear);
-    if (clash) { this.world.nodes.set(id, node); return { ok: false, why: clash }; }
+    if (clash) { this.restoreWalk(before); return { ok: false, why: clash }; }
     if (!path) this.settleWalks(new Set([id]));
     const blocked = this.rollbackBlockedWalk(before, path);
     if (blocked) return { ok: false, why: blocked };
@@ -485,31 +487,16 @@ export class WorldOps {
     // Changing the foundation moves the floor; carry existing walkway doors onto the new sill.
     const moved = edit.kind === "foundation" ? followedDoors(withoutExtension(this.world, current), result.house, current, doorEnds(this.world, current)) : [];
     const carves = carvesHouse(current) && edit.kind === "foundation";
-    const preview: World | null = ["kind", "floors", "foundation"].includes(edit.kind) || moved.length
-      ? (carves ? previewWorld(this.world) : Object.create(this.world) as World)
-      : null;
-    if (preview) {
-      preview.houses = new Map(this.world.houses).set(id, result.house);
-      if (moved.length) {
-        if (!carves) preview.nodes = new Map(this.world.nodes);
-        for (const n of moved) preview.nodes.set(n.id, n);
-      }
+    const checksPassage = ["kind", "floors", "foundation"].includes(edit.kind);
+    if (checksPassage || moved.length) {
+      const preview = this.houseCandidate(id, result.house, moved, carves);
       if (carves) preview.rebuildCarving();
-    }
-    if (preview && ["kind", "floors", "foundation"].includes(edit.kind)) {
-      const why = passageProblem(preview, result.house) ?? (carves && passageChangeProblem(this.world, preview));
-      if (why) return { ok: false, why };
-    }
-    if (preview && moved.length) {
-      const affected = new Set(moved.map(n => n.id));
-      for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
-      const invalid = junctionProblem(preview, affected, this.world);
-      if (invalid) return { ok: false, why: invalid };
-      const ops = new WorldOps(preview);
-      for (const n of moved) if (onPath(preview, n.id)) {
-        const why = ops.pathMoveProblem(n);
+      if (checksPassage) {
+        const why = passageProblem(preview, result.house) ?? (carves && passageChangeProblem(this.world, preview));
         if (why) return { ok: false, why };
       }
+      const doorsWhy = this.movedDoorsProblem(preview, moved);
+      if (doorsWhy) return { ok: false, why: doorsWhy };
     }
     this.world.houses.set(id, result.house);
     for (const n of moved) this.world.nodes.set(n.id, n);
@@ -533,9 +520,7 @@ export class WorldOps {
         !candidate.volumes.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, current, 0.5, houseRoofReach(v), candidate)) ||
         !carvesHouse(next) && siteDrop(site, next) > Math.max(MAX_SITE_DROP, siteDrop(this.world, from?.origin ?? current)) + 1e-6) return { ok: false, why: "That shape won't fit here" };
     const moved = from ? followedDoors(site, next, from.origin, from.doors) : [];
-    const houseCheck = moved.length
-      ? Object.assign(Object.create(this.world), { nodes: new Map(this.world.nodes) }) as World
-      : this.world;
+    const houseCheck = moved.length ? shallowWorld(this.world, { nodes: new Map(this.world.nodes) }) : this.world;
     for (const n of moved) houseCheck.nodes.set(n.id, n);
     const houseWhy = houseWalkProblem(houseCheck, next);
     if (houseWhy) return { ok: false, why: houseWhy };
@@ -543,10 +528,7 @@ export class WorldOps {
     const carves = path || carvesHouse(current) || carvesHouse(next);
     if (moved.length || carves || next.volumes.some(v => isWing(next, v))) {
       // Check the moved door and foundation together, without publishing either first.
-      const preview: World = carves ? previewWorld(this.world) : Object.create(this.world);
-      preview.houses = new Map(this.world.houses).set(id, next);
-      preview.nodes = new Map(this.world.nodes);
-      for (const n of moved) preview.nodes.set(n.id, n);
+      const preview = this.houseCandidate(id, next, moved, carves);
       if (carvesHouse(next)) {
         const why = benchProblem(preview, next);
         if (why) return { ok: false, why };
@@ -554,15 +536,8 @@ export class WorldOps {
       if (carves) preview.rebuildCarving();
       const blocked = passageProblem(preview, next) ?? ((moved.length || carves) && passageChangeProblem(this.world, preview));
       if (blocked) return { ok: false, why: blocked };
-      const affected = new Set(moved.map(n => n.id));
-      for (const n of moved) for (const e of preview.edgesOf(n.id)) { affected.add(e.a); affected.add(e.b); }
-      const invalid = junctionProblem(preview, affected, this.world);
-      if (invalid) return { ok: false, why: invalid };
-      const ops = new WorldOps(preview);
-      for (const n of moved) if (onPath(preview, n.id)) {
-        const why = ops.pathMoveProblem(n);
-        if (why) return { ok: false, why };
-      }
+      const doorsWhy = this.movedDoorsProblem(preview, moved);
+      if (doorsWhy) return { ok: false, why: doorsWhy };
     }
     this.world.houses.set(id, next);
     for (const n of moved) this.world.nodes.set(n.id, n);
@@ -583,6 +558,9 @@ export class WorldOps {
     this.world.props.set(p.id, p);
     if (type === "grotto") this.carveGrotto(p);
     return p;
+  }
+  placeProp(type: PropType, x: number, z: number, rot = 0, seed = Math.random(), scale = 1): EditResult<Prop> {
+    return placePropOp(this.world, type, x, z, rot, seed, scale);
   }
   planTavern(x: number, z: number, seed: number, opts: Prop["opts"], flip: boolean, bypass: boolean, id = "ghost"): Fit {
     return planTavern(this.world, x, z, seed, opts, flip, bypass, id);

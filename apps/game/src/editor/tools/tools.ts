@@ -1021,12 +1021,11 @@ export class Tools {
     }
     // check the spot it will be saved at, which is the one the ghost shows
     const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10;
-    const chk = this.propCheck(type, x, z);
-    if (!chk.ok) { this.toast(chk.why ?? "Won't fit there"); return; }
     this.app.begin();
-    this.app.addProp(type, x, z, chk.prop.rot, this.propSeed, chk.prop.scale);
+    const result = this.app.ops.placeProp(type, x, z, this.propRot, this.propSeed, this.propScales.get(type) ?? 1);
+    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
     this.propSeed = Math.random();
-    this.app.changed({ structures: true });
+    this.app.recordChange(result.change);
     this.onPlacement?.(PROP_INFO[type].water ? "boat" : "prop", type);
     this.updateGhost();
   }

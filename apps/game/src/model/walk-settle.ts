@@ -43,6 +43,14 @@ export function walkwayClash(world: World, clear: Prop[]): string | null {
   return null;
 }
 
+/** Lightweight graph/house overlay sharing terrain and carving state from `world`. */
+export function shallowWorld(
+  world: World,
+  overrides: Partial<Pick<World, "houses" | "nodes" | "edges" | "props">> = {},
+): World {
+  return Object.assign(Object.create(world), overrides);
+}
+
 /** Keep derived terrain and graph changes in the preview. Existing records are immutable
  * except for the grotto's transient list of capped cells. */
 export function previewWorld(world: World): World {
@@ -242,8 +250,7 @@ export function bridgeOver(w: World, id: string) {
   const A = w.nodes.get(a), B = w.nodes.get(b);
   if (!A || !B || a === b || w.edgesOf(a).some(e => e.a === b || e.b === b) || Math.hypot(B.x - A.x, B.z - A.z) > 14) return null;
   if (e1.style === "path" && pathProblem(w, A, B, e1.width)) return null;
-  const candidate: World = Object.create(w);
-  candidate.edges = new Map(w.edges);
+  const candidate = shallowWorld(w, { edges: new Map(w.edges) });
   candidate.edges.delete(e2.id);
   candidate.edges.set(e1.id, { ...e1, a, b });
   if (walkwayHouseProblem(candidate, A, B, e1.style, e1.width)) return null;
