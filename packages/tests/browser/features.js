@@ -142,7 +142,7 @@
   let cliff = null;
   for (let x = 3; x < 45 && !cliff; x += 0.5) for (let z = 3; z < 45 && !cliff; z += 0.5) {
     const r = t.rectFrom(new V(x, 0, z), new V(x, 0, z), false);
-    if (w.footprintFree(r.x0, r.z0, r.x1, r.z1) && t.steep(t.previewHouse(r))) cliff = new V(x, 0, z);
+    if (w.footprintFree(r.x0, r.z0, r.x1, r.z1) && a.ops.previewHouse(t.previewHouse(r)).why === 'Too steep here') cliff = new V(x, 0, z);
   }
   const nh = w.houses.size;
   if (cliff) t.commitHouse(cliff, cliff, false);
