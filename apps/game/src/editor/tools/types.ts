@@ -40,7 +40,6 @@ export type Drag =
   | { t: "lift"; alongX: boolean; a: number; b: number; orig: House; vi: number; y0: number; df: number }
   | { t: "extend"; from: string; node: WalkNode | null; changed: boolean };
 
-export const SIDE_N: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 export const PAN_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
 /** Split a span into segments of about a unit each (multiples of 0.5). */

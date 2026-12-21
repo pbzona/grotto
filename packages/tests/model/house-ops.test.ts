@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { World, N, PLINTH, MAX_FLOORS, newVolume, type House } from "@grotto/game/model/world.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
-import { doorEnds, editHouse, liftVolumes } from "@grotto/game/model/house-ops.ts";
+import { doorEnds, editHouse, extrudeWing, liftVolumes, resizeVolume, translateHouse } from "@grotto/game/model/house-ops.ts";
 import { Edits } from "@grotto/game/model/edits.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "@grotto/game/model/house-model.ts";
 
@@ -199,4 +199,22 @@ test("stretching and retracting a wall updates its cut; moving re-sites the whol
   assert.equal(house().extension, undefined);
   assert.equal(world.height(21, 25), 3);
   assert.ok(houseLayout(world, house()).base > base);
+});
+
+test("extruding, resizing and translating volumes keep wings and frames aligned", () => {
+  const base = { ...makeHouse("home", 0.2, [newVolume(20, 20, 23, 23, 2)]), frame: { x: 21.5, z: 21.5, rot: 0.4 } };
+  const extruded = extrudeWing(base, 0, 0, 21, 22, 2, false);
+  assert.equal(extruded.ok, true);
+  if (!extruded.ok) return;
+  assert.equal(extruded.volumes.length, 2);
+  assert.equal(extruded.volumes[1].wing, true);
+  assert.deepEqual([extruded.volumes[1].z0, extruded.volumes[1].z1], [23, 25]);
+  const withWing = { ...base, volumes: extruded.volumes };
+  assert.equal(extrudeWing(withWing, 0, 0, 21, 22, 1.5, false).ok, false, "rejects duplicate wing on same stretch");
+  const stretched = resizeVolume(withWing, 0, 0, 24);
+  assert.ok(stretched);
+  assert.deepEqual([stretched[0].z1, stretched[1].z0, stretched[1].z1], [24, 24, 26], "attached wing rides with stretched wall");
+  const moved = translateHouse(withWing, withWing, 1.5, -1);
+  assert.ok(moved?.frame);
+  assert.deepEqual([moved.frame.x, moved.frame.z, moved.volumes[0].x0, moved.volumes[0].z0], [23, 20.5, 21.5, 19]);
 });

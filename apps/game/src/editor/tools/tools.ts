@@ -12,7 +12,7 @@ import { buildHouse, type HouseBuild } from "../../geometry/houses.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
 import { nearestWallDock } from "../../model/house-snap.ts";
 import { passageLift } from "../../model/passages.ts";
-import { houseLayout, makeHouse, siteDrop, MAX_SITE_DROP, type Bay } from "../../model/house-model.ts";
+import { houseLayout, makeHouse, SIDES, type Bay } from "../../model/house-model.ts";
 import { buildWalkPreview } from "../../geometry/walks.ts";
 import { landingRadius, deckHit } from "../../model/walk-profile.ts";
 import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
@@ -21,11 +21,11 @@ import { buildBoat, boatFreeboard } from "../../geometry/boats.ts";
 import { PROP_INFO, surfaceAt, fitPalm, propProblem, propRadius } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
 import type { WalkTarget } from "../../model/world-ops.ts";
-import { doorEnds, liftVolumes, type HouseEdit } from "../../model/house-ops.ts";
+import { doorEnds, extrudeWing, liftVolumes, resizeVolume, translateHouse, type HouseEdit } from "../../model/house-ops.ts";
 import { U } from "../../scene/materials.ts";
 import { HandleLayer } from "../handles.ts";
 import {
-  HOUSE_PRESETS, PAN_KEYS, SIDE_N, houseBounds, houseOutline, landmarkOutline, segments, typingIn,
+  HOUSE_PRESETS, PAN_KEYS, houseBounds, houseOutline, landmarkOutline, segments, typingIn,
   type Drag, type Reveal, type Selection, type TerrainOp, type ToolId, type WalkPlan,
 } from "./types.ts";
 import { planWalkPoint, quayAt, snapWalk } from "./walk-plan.ts";
@@ -617,11 +617,6 @@ export class Tools {
   private previewBearing = 0;
   onAutoBearing?: (angle: number) => void;
   houseHeading: number | null = null;
-  /** Would this house hang off a drop too steep to stand on? A house already there may still move to somewhere no worse. */
-  private steep(h: House, before?: number) {
-    const d = siteDrop(this.world, h);
-    return d > MAX_SITE_DROP + 1e-6 && (before === undefined || d > before + 1e-6);
-  }
   private commitHouse(a: THREE.Vector3, b: THREE.Vector3, moved: boolean) {
     this.hover = b.clone();
     const r = this.rectFrom(a, b, moved);
@@ -797,39 +792,18 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const hit = this.planeHit(d.plane); if (!hit) return;
-    const [nx, nz] = SIDE_N[d.side];
+    const [nx, nz] = SIDES[d.side];
     const local = houseLocal(h, hit.x, hit.z);
     const out = (local.x - (d.side % 2 ? d.wall : 0)) * nx + (local.z - (d.side % 2 ? 0 : d.wall)) * nz;
     const depth = d.shift ? Math.max(1, Math.min(9, snap(out))) : Math.max(0, Math.min(6, snap(out)));
-    const base = d.orig;
-    const vols = base.volumes.map(v => ({ ...v }));
-    const par = vols[d.vi];
-    if (depth >= 0.5) {
-      let r: { x0: number; z0: number; x1: number; z1: number };
-      if (d.side === 0) r = { x0: d.a, x1: d.b, z0: par.z1, z1: par.z1 + depth };
-      else if (d.side === 2) r = { x0: d.a, x1: d.b, z0: par.z0 - depth, z1: par.z0 };
-      else if (d.side === 1) r = { z0: d.a, z1: d.b, x0: par.x1, x1: par.x1 + depth };
-      else r = { z0: d.a, z1: d.b, x0: par.x0 - depth, x1: par.x0 };
-      const hitWing = vols.findIndex((o, oi) => oi !== d.vi && o.x0 <= r.x0 + 1e-3 && o.x1 >= r.x1 - 1e-3 && o.z0 <= r.z0 + 1e-3 && o.z1 >= r.z1 - 1e-3);
-      if (hitWing >= 0) { this.toast("That stretch already has a wing — select it to reshape"); return; }
-      if (!this.world.footprintFree(r.x0, r.z0, r.x1, r.z1, h, 0.5)) return;
-      if (vols.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) return;
-      const floors = d.shift ? Math.max(1, par.floors - 1) : par.floors;
-      const nv = newVolume(r.x0, r.z0, r.x1, r.z1, floors, par.roof === "flat" ? "flat" : !d.shift && par.roof === "shed" ? "shed" : "gable");
-      nv.wing = true;
-      if (!d.shift) {
-        nv.ridgeX = d.side % 2 === 1; // gable end faces out
-        nv.pitch = par.pitch; nv.curve = par.curve; nv.overhang = Math.min(par.overhang, 0.18);
-      }
-      vols.push(nv);
-    }
-    const key = JSON.stringify(vols);
-    if (key === JSON.stringify(h.volumes)) return;
-    const result = this.app.ops.reshapeHouse(base, vols);
+    const next = extrudeWing(d.orig, d.vi, d.side, d.a, d.b, depth, d.shift);
+    if (!next.ok) { if (next.why) this.toast(next.why); return; }
+    if (JSON.stringify(next.volumes) === JSON.stringify(h.volumes)) return;
+    const result = this.app.ops.reshapeHouse(d.orig, next.volumes);
     // Partial overlap is expected while pulling a wing across a walk.
     if (!result.ok) return;
     if (d.shift) {
-      this.sel = { ...s, vi: vols.length - 1 };
+      this.sel = { ...s, vi: next.volumes.length - 1 };
       this.refreshHandles();
     }
     this.housesChanged = true;
@@ -874,32 +848,10 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const hit = this.planeHit(d.plane); if (!hit) return;
-    const vi = s.vi;
-    const v = h.volumes[vi];
-    const side = d.side;
     const local = houseLocal(h, hit.x, hit.z);
-    const val = snap((side % 2 ? local.x : local.z) - d.grab);
-    const test: Volume = { ...v };
-    const minSize = 1;
-    if (side === 0) test.z1 = Math.max(v.z0 + minSize, val);
-    else if (side === 2) test.z0 = Math.min(v.z1 - minSize, val);
-    else if (side === 1) test.x1 = Math.max(v.x0 + minSize, val);
-    else test.x0 = Math.min(v.x1 - minSize, val);
-    if (test.x0 === v.x0 && test.x1 === v.x1 && test.z0 === v.z0 && test.z1 === v.z1) return;
-    if (test.x1 - test.x0 > 9 || test.z1 - test.z0 > 9) return;
-    if (!this.world.footprintFree(test.x0, test.z0, test.x1, test.z1, h)) return;
-    if (h.volumes.some((o, oi) => oi !== vi && test.x0 < o.x1 - 0.01 && test.x1 > o.x0 + 0.01 && test.z0 < o.z1 - 0.01 && test.z1 > o.z0 + 0.01)) return;
-    // Wings attached to the moving side ride along with it.
-    const volumes = h.volumes.map((o, oi) => {
-      if (oi === vi) return test;
-      const oldC = side === 0 ? v.z1 : side === 1 ? v.x1 : side === 2 ? v.z0 : v.x0;
-      const newC = side === 0 ? test.z1 : side === 1 ? test.x1 : side === 2 ? test.z0 : test.x0;
-      const delta = newC - oldC;
-      const touches = side === 0 ? Math.abs(o.z0 - oldC) < 1e-3 : side === 2 ? Math.abs(o.z1 - oldC) < 1e-3 : side === 1 ? Math.abs(o.x0 - oldC) < 1e-3 : Math.abs(o.x1 - oldC) < 1e-3;
-      const overlap = side % 2 ? o.z0 < v.z1 && o.z1 > v.z0 : o.x0 < v.x1 && o.x1 > v.x0;
-      if (!touches || !overlap) return o;
-      return side % 2 ? { ...o, x0: o.x0 + delta, x1: o.x1 + delta } : { ...o, z0: o.z0 + delta, z1: o.z1 + delta };
-    });
+    const val = snap((d.side % 2 ? local.x : local.z) - d.grab);
+    const volumes = resizeVolume(h, s.vi, d.side, val);
+    if (!volumes) return;
     const result = this.app.ops.reshapeHouse(d.orig, volumes, d.doors);
     if (!result.ok) { this.toastSoft(result.why); return; }
     this.housesChanged = true;
@@ -910,13 +862,8 @@ export class Tools {
     const s = this.sel; if (s?.kind !== "house") return;
     const h = this.world.houses.get(s.id); if (!h) return;
     const g = this.planeHit(d.start.y); if (!g) return;
-    const dx = snap(g.x - d.start.x), dz = snap(g.z - d.start.z);
-    const vols = d.orig.volumes.map(v => ({ ...v, x0: v.x0 + dx, x1: v.x1 + dx, z0: v.z0 + dz, z1: v.z1 + dz }));
-    if (vols.every((v, i) => v.x0 === h.volumes[i].x0 && v.z0 === h.volumes[i].z0)) return;
-    const candidate = { ...h, volumes: vols }, frame = d.orig.frame;
-    if (frame) candidate.frame = { ...frame, x: frame.x + dx, z: frame.z + dz };
-    if (!vols.every(v => this.world.footprintFree(v.x0, v.z0, v.x1, v.z1, h, undefined, undefined, candidate))) return;
-    if (h.benchY === undefined && this.steep(candidate, siteDrop(this.world, d.orig))) return;
+    const candidate = translateHouse(h, d.orig, snap(g.x - d.start.x), snap(g.z - d.start.z));
+    if (!candidate) return;
     const result = this.app.ops.replaceHouse(h.id, candidate, { origin: d.orig, doors: d.doors });
     if (!result.ok) return;
     this.housesChanged = true;
