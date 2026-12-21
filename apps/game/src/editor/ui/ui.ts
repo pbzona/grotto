@@ -218,7 +218,7 @@ export class UI {
       case ".": this.app.hour = (this.app.hour + 1) % 24; this.refreshTime(); break;
       case "?": case "/": this.toggleHelp(); break;
       case "h": case "H": this.toggleHelp(); break;
-      case "u": case "U": { const hide = !document.body.classList.toggle("noui"); void hide; break; }
+      case "u": case "U": document.body.classList.toggle("noui"); break;
     }
   }
 

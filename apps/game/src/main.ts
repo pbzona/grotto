@@ -210,13 +210,12 @@ async function boot() {
     sloop.update(app.hour, app.time);
   }
   /** Never let the camera sink into the land or the water; ease the target up with it so orbiting stays smooth. */
-  const _cp = new THREE.Vector3();
   function keepAboveGround() {
     const p = camera.position;
     const inside = p.x > 0 && p.z > 0 && p.x < N && p.z < N;
     const g = inside ? world.height(p.x, p.z) : -99;
     const floor = Math.max(g, WATER_Y) + 0.35;
-    if (p.y < floor) { const dy = floor - p.y; p.y = floor; _cp.copy(p); void _cp; if (controls.target.y < floor - 0.5) controls.target.y += dy * 0.5; }
+    if (p.y < floor) { const dy = floor - p.y; p.y = floor; if (controls.target.y < floor - 0.5) controls.target.y += dy * 0.5; }
   }
   // ambient sound follows what's around the camera target (mix recomputed a few times a second)
   const sound = new Ambience();

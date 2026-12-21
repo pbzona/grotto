@@ -1,36 +1,30 @@
 import type { Villager, Villagers } from "../../model/villagers.ts";
-import { EYE_HEIGHT, figureScale } from "../../scene/life.ts";
 import type { PlacementCategory } from "../../analytics.ts";
-import { hullAccess, tavernAt } from "../../model/hull-access.ts";
+import { tavernAt } from "../../model/hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
-import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, DECK_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
-import { grottoTies, QUAY_HALF, GROTTO_OPTS } from "../../model/grotto.ts";
-import { isLandmark, isShop, isGreenery } from "../../model/shop-rules.ts";
-import { MeshBuilder } from "../../geometry/mesh.ts";
-import { buildHouse, type HouseBuild } from "../../geometry/houses.ts";
+import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
+import { GROTTO_OPTS } from "../../model/grotto.ts";
+import { isLandmark, isShop } from "../../model/shop-rules.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
 import { nearestWallDock } from "../../model/house-snap.ts";
 import { passageLift } from "../../model/passages.ts";
 import { houseLayout, makeHouse, SIDES, type Bay } from "../../model/house-model.ts";
-import { buildWalkPreview } from "../../geometry/walks.ts";
-import { landingRadius, deckHit } from "../../model/walk-profile.ts";
 import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
-import { buildOneProp } from "../../geometry/props.ts";
-import { buildBoat, boatFreeboard } from "../../geometry/boats.ts";
-import { PROP_INFO, surfaceAt, fitPalm, propProblem, propRadius } from "../../model/prop-rules.ts";
+import { PROP_INFO, fitPalm, propProblem } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
 import type { WalkTarget } from "../../model/world-ops.ts";
 import { doorEnds, extrudeWing, liftVolumes, resizeVolume, translateHouse, type HouseEdit } from "../../model/house-ops.ts";
 import { U } from "../../scene/materials.ts";
 import { HandleLayer } from "../handles.ts";
 import {
-  HOUSE_PRESETS, PAN_KEYS, houseBounds, houseOutline, landmarkOutline, segments, typingIn,
+  HOUSE_PRESETS, PAN_KEYS, houseBounds, segments, typingIn,
   type Drag, type Reveal, type Selection, type TerrainOp, type ToolId, type WalkPlan,
 } from "./types.ts";
 import { planWalkPoint, quayAt, snapWalk } from "./walk-plan.ts";
 import { highlightRect, populateHandles } from "./selection-handles.ts";
-import { GhostView, drawSnapMarker, portalMarkers, removalGeometry } from "./ghosts.ts";
+import { boardingHit, ownerToSel, pickHandle, pickResident, pickStructure, planeHit, standingHit, surfaceHit } from "./picking.ts";
+import { GhostView, buildHouseGhost, buildLandmarkGhost, buildPropGhost, buildWalkGhost, removalGeometry } from "./ghosts.ts";
 
 export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
 
@@ -183,92 +177,18 @@ export class Tools {
     this.ray.setFromCamera(this.ndc, this.app.d.camera);
   }
   private ground(): THREE.Vector3 | null { return this.app.d.terrain.raycast(this.ray.ray); }
-  /** Where a pointer lands for placing things: the terrain, or the sea surface over water. */
-  private surface(): THREE.Vector3 | null {
-    const g = this.ground();
-    const r = this.ray.ray;
-    if (Math.abs(r.direction.y) > 1e-4) {
-      const t = (WATER_Y - r.origin.y) / r.direction.y;
-      if (t > 0) {
-        const p = r.at(t, new THREE.Vector3());
-        if (p.x >= 0 && p.z >= 0 && p.x <= N && p.z <= N && (!g || g.y < WATER_Y)) return p;
-      }
-    }
-    return g;
-  }
-  /** Where a pointer lands for standing a prop: the boards of a walkway under it, else the terrain or the sea. */
-  private standing(): THREE.Vector3 | null {
-    const s = this.surface(), r = this.ray.ray;
-    const d = deckHit(this.world, r.origin, r.direction);
-    return d && (!s || d.t < s.distanceTo(r.origin)) ? new THREE.Vector3(d.x, d.y, d.z) : s;
-  }
-  /** Aim at the raised stair, not the water a low camera sees behind it. */
-  private boardingHit() {
-    for (const p of this.world.props.values()) if (p.type === "hull") {
-      const { landing } = hullAccess(this.world, p), hit = this.planeHit(landing.y);
-      if (hit && Math.hypot(hit.x - landing.x, hit.z - landing.z) < 0.48)
-        return new THREE.Vector3(landing.x, landing.y, landing.z);
-    }
-    return null;
-  }
+  private surface(): THREE.Vector3 | null { return surfaceHit(this.app, this.ray.ray); }
+  private standing(): THREE.Vector3 | null { return standingHit(this.app, this.ray.ray); }
+  private boardingHit() { return boardingHit(this.world, this.ray.ray); }
   /** The pointer's spot for whatever is being placed. */
   private placeSpot() {
     if (this.tool === "walk" && !this.bypassSnap) return this.boardingHit() ?? this.standing();
     return this.tool === "walk" || (this.tool === "prop" && !isLandmark(this.placingType)) ? this.standing() : this.surface();
   }
-  private pick(): { owner: string; point: THREE.Vector3; normal: THREE.Vector3 } | null {
-    for (const b of this.app.boats) b.mesh.updateMatrixWorld();
-    const objs: THREE.Object3D[] = [this.app.structures, ...this.app.boats.map(b => b.mesh)];
-    const hits = this.ray.intersectObjects(objs, false);
-    const g = this.ground();
-    for (const h of hits) {
-      if (g && g.distanceTo(this.ray.ray.origin) < h.distance - 0.05) return null;
-      const ud = (h.object as THREE.Mesh).userData;
-      const owner = ud.owners?.[ud.triOwner?.[h.faceIndex ?? -1]];
-      if (!owner || owner === "strings" || owner === "scatter") continue;
-      return { owner, point: h.point.clone(), normal: h.face?.normal.clone() ?? new THREE.Vector3(0, 1, 0) };
-    }
-    return null;
-  }
-  /** A few pixels of tolerance keep distant, moving figures clickable. */
-  private pickResident(obstacle?: THREE.Vector3) {
-    const ray = this.ray.ray, camera = this.app.d.camera;
-    const pixel = 2 * Math.tan(camera.fov * Math.PI / 360) / this.dom.clientHeight;
-    const foot = new THREE.Vector3(), head = new THREE.Vector3(), hit = new THREE.Vector3();
-    let nearest = (obstacle ?? this.ground())?.distanceTo(ray.origin) ?? Infinity;
-    let found: Villager | null = null;
-    for (const v of this.villagers.people) {
-      if (v.gone || v.vis < 0.5) continue;
-      foot.set(v.x, v.y + 0.12, v.z);
-      head.set(v.x, v.y + EYE_HEIGHT * figureScale(v.seed) * v.vis, v.z);
-      const d2 = ray.distanceSqToSegment(foot, head, hit);
-      const distance = hit.distanceTo(ray.origin);
-      if (distance < nearest && d2 < (0.13 + Math.min(0.16, pixel * distance * 3)) ** 2) {
-        nearest = distance; found = v;
-      }
-    }
-    return found;
-  }
-  private ownerToSel(owner: string): Selection | null {
-    const [k, a, b] = owner.split(":");
-    if (k === "h") return { kind: "house", id: a, vi: +b || 0 };
-    if (k === "w" && a === "n") return { kind: "node", id: b };
-    if (k === "w" && a === "e") return { kind: "edge", id: b };
-    if (k === "p") return { kind: "prop", id: a };
-    return null;
-  }
-  /** The handle under the pointer, unless something stands in front of it. */
-  private pickHandle(): THREE.Object3D | null {
-    const hs = this.layer.handles; if (!hs.length) return null;
-    this.frame(); this.layer.group.updateMatrixWorld(true);
-    const hit = this.ray.intersectObjects(hs, false)[0]; if (!hit) return null;
-    const g = this.ground();
-    if (g && g.distanceTo(this.ray.ray.origin) < hit.distance) return null;
-    const wall = this.ray.intersectObject(this.app.structures, false)[0];
-    // a post just in front of the disc (its own walkway's end post, say) shouldn't swallow the click
-    if (wall && wall.distance < hit.distance - hit.object.scale.x) return null;
-    return hit.object;
-  }
+  private pick() { return pickStructure(this.app, this.ray); }
+  private pickResident(obstacle?: THREE.Vector3) { return pickResident(this.app, this.dom, this.villagers, this.ray.ray, obstacle); }
+  private pickHandle(): THREE.Object3D | null { return pickHandle(this.app, this.ray, this.layer, () => this.frame()); }
+  private planeHit(y: number) { return planeHit(this.ray.ray, y); }
 
   // ---------- pointer ----------
   private down(e: PointerEvent) {
@@ -286,7 +206,7 @@ export class Tools {
         const p = this.pick();
         const resident = this.pickResident(p?.point);
         if (resident) { this.select(null, resident); return; }
-        const s = p ? this.ownerToSel(p.owner) : null;
+        const s = p ? ownerToSel(p.owner) : null;
         // a click on a wall of the selected house toggles a window there
         if (s && s.kind === "house" && this.sel?.kind === "house" && this.sel.id === s.id && p) {
           if (this.toggleBay(s.id, p.point, p.normal)) return;
@@ -306,14 +226,6 @@ export class Tools {
           app.begin(true);
           if (s2.kind === "prop") { const pr = this.world.props.get(s2.id)!; this.drag = { t: "propMove", id: s2.id, start: g.clone(), ox: pr.x, oz: pr.z, changed: false }; }
           else { const n = this.world.nodes.get(s2.id)!; this.drag = { t: "nodeMove", id: s2.id, start: g.clone(), ox: n.x, oz: n.z, changed: false }; }
-          this.dom.setPointerCapture(e.pointerId);
-          return;
-        }
-        if (s && (s.kind === "prop" || s.kind === "node") && this.sel && this.sel.kind === s.kind && this.sel.id === s.id) {
-          const g = this.surface() ?? p!.point;
-          app.begin(true);
-          if (s.kind === "prop") { const pr = this.world.props.get(s.id)!; this.drag = { t: "propMove", id: s.id, start: g.clone(), ox: pr.x, oz: pr.z, changed: false }; }
-          else { const n = this.world.nodes.get(s.id)!; this.drag = { t: "nodeMove", id: s.id, start: g.clone(), ox: n.x, oz: n.z, changed: false }; }
           this.dom.setPointerCapture(e.pointerId);
           return;
         }
@@ -705,7 +617,7 @@ export class Tools {
     const box = this.hoverBox.set(new THREE.Vector3(bounds.x0 - 0.3, lay.base, bounds.z0 - 0.3), new THREE.Vector3(bounds.x1 + 0.3, eave + Math.max(v.x1 - v.x0, v.z1 - v.z0) * 1.5, bounds.z1 + 0.3));
     if (!this.ray.ray.intersectsBox(box)) { this.setReveal(null); return; }
     const p = this.pick();
-    const o = p && this.ownerToSel(p.owner);
+    const o = p && ownerToSel(p.owner);
     if (!p || o?.kind !== "house" || o.id !== s.id || o.vi !== s.vi) { this.setReveal(null); return; }
     if (p.point.y > eave - 0.05) { this.setReveal({ roof: true }); return; }
     const { x, z } = houseLocal(h, p.point.x, p.point.z);
@@ -837,12 +749,6 @@ export class Tools {
     d.node = result.value;
     d.changed = true;
     this.app.recordChange(result.change);
-  }
-  private planeHit(y: number) {
-    const r = this.ray.ray;
-    if (Math.abs(r.direction.y) < 1e-4) return null;
-    const t = (y - r.origin.y) / r.direction.y;
-    return t > 0 ? r.at(t, new THREE.Vector3()) : null;
   }
   private dragSide(d: Extract<Drag, { t: "side" }>) {
     const s = this.sel; if (s?.kind !== "house") return;
@@ -977,7 +883,7 @@ export class Tools {
     this.updateGhost();
   }
   /** What the remove tool is pointing at: the same pick a click uses. */
-  private aimErase(): Selection | null { const p = this.pick(); return p ? this.ownerToSel(p.owner) : null; }
+  private aimErase(): Selection | null { const p = this.pick(); return p ? ownerToSel(p.owner) : null; }
   private eraseAt() {
     const s = this.aimErase(); if (!s) return;
     this.sel = s;
@@ -991,10 +897,6 @@ export class Tools {
     const on = (this.tool === "terrain" || this.tool === "paint") && h ? 1 : 0;
     U.brush.value.set(h?.x ?? 0, h?.z ?? 0, this.tool === "paint" ? this.brush * 0.8 + 0.4 : this.brush, on);
   }
-  private snapMarker(mb: MeshBuilder, p: Pick<WalkNode, "x" | "y" | "z">, radius: number) {
-    drawSnapMarker(mb, p, radius);
-    this.snapped = true;
-  }
   updateGhost() {
     this.snapped = false;
     this.updateBrush();
@@ -1007,54 +909,33 @@ export class Tools {
       return this.ghosts.set(this.eraseAim ? removalGeometry(this.app, this.eraseAim) : null, true);
     }
     this.eraseKey = "";
+    const show = (res: { geo: THREE.BufferGeometry; foot: Parameters<GhostView["set"]>[2]; snapped: boolean }, bad: boolean) => {
+      this.snapped = res.snapped;
+      this.ghosts.set(res.geo, bad, res.foot);
+    };
     if (this.tool === "house" && !this.placingSpecial) {
       const d = this.drag;
-      let r: ReturnType<Tools["rectFrom"]> | null = null;
-      if (d?.t === "rect") r = this.rectFrom(d.a, d.b, d.moved);
-      else if (this.hover) r = this.rectFrom(this.hover, this.hover, false);
+      const r = d?.t === "rect" ? this.rectFrom(d.a, d.b, d.moved) : this.hover ? this.rectFrom(this.hover, this.hover, false) : null;
       if (!r) return this.ghosts.set(null);
       const proposal = this.previewHouse(r);
       if (this.houseHeading === null) this.onAutoBearing?.(this.previewBearing);
       const result = this.app.ops.previewHouse(proposal, !this.bypassSnap);
       const { house, world, dock } = result.ok ? result.value : { house: proposal, world: w, dock: null };
-      const mb = new MeshBuilder();
-      const out: HouseBuild = { mb, lights: [], anchors: [], foam: [] };
-      buildHouse(world, house, out);
-      if (dock) { buildWalkPreview(w, world, mb); this.snapMarker(mb, dock, 0.52); }
-      const v = house.volumes[0];
-      return this.ghosts.set(mb.toGeometry(), !result.ok, { poly: houseOutline(house, v), y: houseLayout(world, house).base + 0.03 });
+      return show(buildHouseGhost(w, world, house, dock), !result.ok);
     }
     if ((this.tool === "prop" || this.placingSpecial) && this.hover) {
       const type = this.placingType;
       if (isLandmark(type)) {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
         if (isShop(type) && this.shopHeading === null && f.ok) this.onAutoBearing?.(f.rot);
-        const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: f.opts ?? this.ghostOpts };
-        const mb = new MeshBuilder();
-        buildOneProp(f.boarding?.graph ?? w, mb, gp, { lights: [], foam: [] });
-        if (f.boarding) {
-          buildWalkPreview(w, f.boarding.graph, mb);
-          this.snapMarker(mb, f.boarding.join, 0.52);
-        }
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
-        return this.ghosts.set(mb.toGeometry(), !f.ok, { poly: landmarkOutline(gp) });
+        const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: f.opts ?? this.ghostOpts };
+        return show(buildLandmarkGhost(w, gp, f), !f.ok);
       }
       const { prop: p, ok } = this.propCheck(type, Math.round(this.hover.x * 10) / 10, Math.round(this.hover.z * 10) / 10);
-      if (PROP_INFO[type].water) {
-        const b = buildBoat(p, this.app.d.mats.ghost);
-        const g = b.mesh.geometry;
-        const m = new THREE.Matrix4().makeRotationY(-p.rot).setPosition(p.x, WATER_Y + boatFreeboard(p.type), p.z);
-        g.applyMatrix4(m);
-        return this.ghosts.set(g, !ok, { circle: [p.x, p.z, PROP_INFO[p.type].r * 0.8] });
-      }
-      const mb = new MeshBuilder();
-      buildOneProp(w, mb, p, { lights: [], foam: [] });
-      // on a walkway the ring lies on its boards, not on the ground or sea beneath
-      const top = surfaceAt(w, p.x, p.z), raised = !isGreenery(type) && top > Math.max(w.visibleHeight(p.x, p.z), WATER_Y) + 0.05;
-      return this.ghosts.set(mb.toGeometry(), !ok, { circle: [p.x, p.z, propRadius(p)], y: raised ? top + 0.06 : undefined });
+      return show(buildPropGhost(this.app, p), !ok);
     }
     if (this.tool === "walk" && this.hover) {
-      const mb = new MeshBuilder();
       const drag = this.drag?.t === "walk" ? this.drag : null;
       const from = !this.chain && drag?.segment ? this.planWalkPoint(drag.down, null) : null;
       const point = (plan: WalkPlan, id: string): WalkNode => plan.kind === "node" ? w.nodes.get(plan.id)!
@@ -1063,51 +944,18 @@ export class Tools {
       const target = this.planWalkPoint(!a && drag ? drag.down : this.hover, a, from?.kind === "edge" ? from.id : undefined);
       const b = point(target, "preview:end");
       const width = this.walkWidth, length = a ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
-      const span = a && length >= 0.1;
+      const span = !!(a && length >= 0.1);
       const start: WalkTarget | null = from ?? (this.chainTemp ? { kind: "new", ...this.chainTemp }
         : this.chain ? { kind: "node", id: this.chain.id } : null);
       const preview = span && start && length <= 14
         ? this.app.ops.previewWalk(start, target, this.walkStyle, width, this.walkStyle !== "rope" && this.walkRail) : null;
       const bad = span ? !preview?.ok : this.walkStyle === "path" &&
         (b.y <= WATER_Y || w.uncutHeight(b.x, b.z) <= WATER_Y || b.y - w.uncutHeight(b.x, b.z) > 1.5);
-      mb.paint([1, 1, 1], 0);
       if (preview && !preview.ok && /tight|between landings/.test(preview.why)) this.toastSoft(preview.why);
-      // Show tie points only while the corresponding magnets are active.
-      if (!this.bypassSnap) for (const p of w.props.values()) {
-        if (p.type === "hull") {
-          const { landing } = hullAccess(w, p);
-          this.snapMarker(mb, landing, 0.45);
-        }
-        if (p.type !== "grotto") continue;
-        const c = Math.cos(p.rot), s = Math.sin(p.rot);
-        for (const t of grottoTies(p)) {
-          const k = QUAY_HALF + 0.12, sq: [number, number, number][] = [];
-          for (const [a, b] of [[-k, -k], [k, -k], [k, k], [-k, k], [-k, -k]]) sq.push([t.x + a * c - b * s, DECK_Y + 0.12, t.z + a * s + b * c]);
-          mb.tube(sq, target.snap === "quay" && Math.hypot(b.x - t.x, b.z - t.z) < 0.01 ? 0.05 : 0.025, 4);
-        }
-      }
-      if (preview?.ok) buildWalkPreview(w, preview.graph, mb);
-      else if (span) {
-        mb.paint([1, 1, 1], 0);
-        mb.beam([a.x, a.y, a.z], [b.x, b.y, b.z], [a.z - b.z, 0, b.x - a.x], width / 2, 0.04);
-      }
-      // Mark both walking heights, including a cut below the original terrain.
-      mb.paint([1, 1, 1], 0);
-      const endpoint = (n: WalkNode) => {
-        const ground = Math.max(w.height(n.x, n.z), WATER_Y);
-        mb.cyl(n.x, n.z, Math.min(ground, n.y) - 0.04, Math.max(ground, n.y) + 0.06, 0.065, 0.065, 6);
-        const radius = n.pad || width / 2;
-        mb.cyl(n.x, n.z, n.y, n.y + 0.065, radius, radius, 12);
-      };
-      const tip = preview?.ok ? preview.end : b;
-      if (span) endpoint(preview?.ok ? preview.start : a);
-      endpoint(tip);
-      const r = target.snap === "quay" ? QUAY_HALF * 1.2 : target.kind === "node" ? landingRadius(w, b) + 0.3
-        : target.snap ? 0.85 : b.pad || width / 2;
-      if (from?.snap && a) this.snapMarker(mb, preview?.ok ? preview.start : a, 0.52);
-      if (target.snap) this.snapMarker(mb, tip, r + 0.16);
-      const portals = preview?.ok ? portalMarkers(preview.graph, preview.start.id, preview.end.id) : undefined;
-      return this.ghosts.set(mb.toGeometry(), bad, { circle: [b.x, b.z, r], y: tip.y + 0.1, portals });
+      return show(buildWalkGhost(w, {
+        a, b, from, target, width, span, bypassSnap: this.bypassSnap,
+        preview: preview?.ok ? preview : null,
+      }), bad);
     }
     this.ghosts.set(null);
   }

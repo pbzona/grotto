@@ -17,25 +17,23 @@ export function buildProps(world: World, mb: MeshBuilder, out: PropBuild) {
   }
 }
 export function buildOneProp(world: World, mb: MeshBuilder, p: Prop, out: PropBuild) {
-  {
-    mb.setOwner(`p:${p.id}`);
-    const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p)
-      : p.type === "rock" && (p.scale ?? 1) > 1 ? world.visibleHeight(p.x, p.z) - 0.06
-      : isGreenery(p.type) ? groundBase(world, p.x, p.z, (p.type === "palm" ? 0.16 : 0.3) * (p.scale ?? 1)) : propBase(world, p);
-    const c = Math.cos(p.rot), s = Math.sin(p.rot), sc = p.scale ?? 1;
-    /** Local height of the surface under local point (lx, lz), relative to the base (<= 0): posts reach down to it. */
-    foot = (lx: number, lz: number) => Math.min(0, (surfaceAt(world, p.x + (lx * c - lz * s) * sc, p.z + (lx * s + lz * c) * sc) - y) / sc);
-    // build in local space (x right, z forward), rotate + translate
-    mb.xf = (q: V3) => [p.x + (q[0] * c - q[2] * s) * sc, y + q[1] * sc, p.z + (q[0] * s + q[2] * c) * sc];
-    const L: Light[] = [];
-    if (p.type === "hull") { buildHullTavern(mb, world, p, L); out.lights.push(...L); mb.xf = null; return; }
-    if (p.type === "grotto") buildGrotto(mb, world, p, L);
-    else if (isShop(p.type)) buildShop(mb, world, p, L);
-    else { if (p.type === "lighthouse") buildLighthouseBase(mb, world, p, y); propMesh(mb, p, L, out, y); }
-    for (const l of L) { const w = mb.xf([l.x, l.y, l.z]); out.lights.push({ ...l, x: w[0], y: w[1], z: w[2] }); }
-    mb.xf = null;
-    if (p.type === "bougainvillea") climb(world, mb, p, y);
-  }
+  mb.setOwner(`p:${p.id}`);
+  const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p)
+    : p.type === "rock" && (p.scale ?? 1) > 1 ? world.visibleHeight(p.x, p.z) - 0.06
+    : isGreenery(p.type) ? groundBase(world, p.x, p.z, (p.type === "palm" ? 0.16 : 0.3) * (p.scale ?? 1)) : propBase(world, p);
+  const c = Math.cos(p.rot), s = Math.sin(p.rot), sc = p.scale ?? 1;
+  /** Local height of the surface under local point (lx, lz), relative to the base (<= 0): posts reach down to it. */
+  const foot = (lx: number, lz: number) => Math.min(0, (surfaceAt(world, p.x + (lx * c - lz * s) * sc, p.z + (lx * s + lz * c) * sc) - y) / sc);
+  // build in local space (x right, z forward), rotate + translate
+  mb.xf = (q: V3) => [p.x + (q[0] * c - q[2] * s) * sc, y + q[1] * sc, p.z + (q[0] * s + q[2] * c) * sc];
+  const L: Light[] = [];
+  if (p.type === "hull") { buildHullTavern(mb, world, p, L); out.lights.push(...L); mb.xf = null; return; }
+  if (p.type === "grotto") buildGrotto(mb, world, p, L);
+  else if (isShop(p.type)) buildShop(mb, world, p, L);
+  else { if (p.type === "lighthouse") buildLighthouseBase(mb, world, p, y); propMesh(mb, p, L, foot); }
+  for (const l of L) { const w = mb.xf([l.x, l.y, l.z]); out.lights.push({ ...l, x: w[0], y: w[1], z: w[2] }); }
+  mb.xf = null;
+  if (p.type === "bougainvillea") climb(world, mb, p, y);
 }
 
 export const CLIMB_REACH = 0.7;
@@ -93,10 +91,10 @@ function climb(world: World, mb: MeshBuilder, p: Prop, ground: number) {
   for (let i = 0; i < 3; i++) { const s = (r() - 0.5) * span * 1.6; mb.paint(hexRGB(["#c9577a", "#e08aa0", "#d36f8f"][i]), M.leaf); mb.blob(at(s, top + 0.05, 0.14), leaf(at(0, 0), 0.5), r() * 99, 0); }
 }
 
-let foot = (_lx: number, _lz: number) => 0;
+type FootFn = (lx: number, lz: number) => number;
 /** A line strung between posts at ±h: a post that would hang far below the base (off the deck it stands on)
  *  slides inward until it finds the deck, shortening the line. Returns the new centre and scale along x. */
-function lineSpan(h: number): [number, number] {
+function lineSpan(h: number, foot: FootFn): [number, number] {
   const DROP = -0.45, MIN = 0.5;
   const slide = (from: number, to: number) => {
     if (foot(from, 0) >= DROP) return from;
@@ -107,7 +105,7 @@ function lineSpan(h: number): [number, number] {
   if (b - a < MIN) return [0, 1]; // too little deck to stand on: keep the long post
   return [(a + b) / 2, (b - a) / (2 * h)];
 }
-function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: number) {
+function propMesh(mb: MeshBuilder, p: Prop, L: Light[], foot: FootFn) {
   const r = rng(p.seed);
   switch (p.type) {
     case "palm": palm(mb, r, p); break;
@@ -142,7 +140,7 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: numbe
     }
     case "lantern": lanternPost(mb, 0, 0, 0, { lights: L }); break;
     case "nets": {
-      const [m, k] = lineSpan(0.85), X = (x: number) => m + x * k;
+      const [m, k] = lineSpan(0.85, foot), X = (x: number) => m + x * k;
       mb.paint(hexRGB("#6b4a33"), M.plank);
       for (const x of [-0.85, 0.85]) mb.cyl(X(x), 0, foot(X(x), 0) - 0.04, 1.3, 0.05, 0.045, 6);
       mb.beam([X(-0.9), 1.25, 0], [X(0.9), 1.25, 0], [0, 0, 1], 0.035, 0.035);
@@ -158,7 +156,7 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: numbe
       break;
     }
     case "laundry": {
-      const [m, k] = lineSpan(0.9), X = (x: number) => m + x * k;
+      const [m, k] = lineSpan(0.9, foot), X = (x: number) => m + x * k;
       mb.paint(hexRGB("#6b4a33"), M.plank);
       for (const x of [-0.9, 0.9]) mb.cyl(X(x), 0, foot(X(x), 0) - 0.04, 1.5, 0.04, 0.035, 6);
       const rope: V3[] = []; for (let i = 0; i <= 10; i++) { const t = i / 10; rope.push([X(-0.9 + 1.8 * t), 1.42 - Math.sin(Math.PI * t) * 0.12, 0]); }
@@ -174,7 +172,7 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: numbe
       break;
     }
     case "fruitGarland": {
-      const [mid, span] = lineSpan(0.85), X = (x: number) => mid + x * span;
+      const [mid, span] = lineSpan(0.85, foot), X = (x: number) => mid + x * span;
       mb.paint(hexRGB("#6b4a33"), M.plank);
       for (const x of [-0.85, 0.85]) mb.cyl(X(x), 0, foot(X(x), 0) - 0.08, 1.8, 0.055, 0.05, 6);
       const rope: V3[] = [];
@@ -218,8 +216,6 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], out: PropBuild, y: numbe
     }
     case "lighthouse": lighthouse(mb, L); break;
   }
-  void out;
-  void y;
 }
 
 function palm(mb: MeshBuilder, r: () => number, p: Prop) {

@@ -234,7 +234,6 @@ export class App {
     this.structures.geometry = m.geometry;
     this.structures.userData.owners = m.owners;
     this.structures.userData.triOwner = m.triOwner;
-    const mb = { lights: out.lights, anchors: out.anchors, foam: out.foam };
     // boats
     const boatIds = new Set([...w.props.values()].filter(p => PROP_INFO[p.type]?.water).map(p => p.id));
     for (const [id, entry] of this.boatCache) if (!boatIds.has(id)) { entry.boat.mesh.geometry.dispose(); this.boatGroup.remove(entry.boat.mesh); this.boatCache.delete(id); }
@@ -255,7 +254,6 @@ export class App {
     }
     this.d.terrain.setFoam(out.foam);
     this.lights = out.lights;
-    void mb;
     this.d.lightMap.update(out.lights.map((l: Light) => ({ x: l.x, z: l.z, r: l.r, i: l.i })));
     this.lastBuildMs = performance.now() - t0;
   }
