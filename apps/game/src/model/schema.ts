@@ -17,9 +17,16 @@ export type PaintType = "path" | "cobble" | "greenery" | "sand";
 export const PAINT_CH: Record<PaintType, number> = { path: 0, cobble: 1, greenery: 2, sand: 3 };
 
 // ---------- houses ----------
-export type RoofType = "gable" | "hip" | "flat" | "shed";
-export type WallStyle = "plaster" | "plank" | "stone";
-export type VolumeKind = "room" | "tower" | "lookout";
+export const ROOF_TYPES = ["gable", "hip", "flat", "shed"] as const;
+export type RoofType = (typeof ROOF_TYPES)[number];
+export const WALL_STYLES = ["plaster", "plank", "stone"] as const;
+export type WallStyle = (typeof WALL_STYLES)[number];
+export const VOLUME_KINDS = ["room", "tower", "lookout"] as const;
+export type VolumeKind = (typeof VOLUME_KINDS)[number];
+export const OPENING_KINDS = ["window", "wall", "door"] as const;
+export type OpeningKind = (typeof OPENING_KINDS)[number];
+export const FOUNDATIONS = ["auto", "stilts", "keyed", "rock"] as const;
+export type Foundation = (typeof FOUNDATIONS)[number];
 export interface Volume {
   x0: number; z0: number; x1: number; z1: number;
   floors: number;
@@ -32,9 +39,8 @@ export interface Volume {
   /** A room added to another part, as distinct from a split roof section. */
   wing?: boolean;
   /** Player overrides for wall bays keyed `side:floor:slot`. */
-  openings?: Record<string, "window" | "wall" | "door">;
+  openings?: Record<string, OpeningKind>;
 }
-export type Foundation = "auto" | "stilts" | "keyed" | "rock";
 export interface House {
   /** Volumes share one local grid. The pivot stays fixed through wings and resizes. */
   frame?: { x: number; z: number; rot: number };
@@ -54,12 +60,12 @@ export function validVolume(v: Volume): boolean {
   return similar(v.x0, 0, N) && similar(v.z0, 0, N) && similar(v.x1, 0, N) && similar(v.z1, 0, N) &&
     v.x1 > v.x0 && v.z1 > v.z0 &&
     Number.isInteger(v.floors) && v.floors >= 1 && v.floors <= MAX_FLOORS &&
-    (["gable", "hip", "flat", "shed"] as const).includes(v.roof) &&
+    ROOF_TYPES.includes(v.roof) &&
     (v.ridgeX === null || typeof v.ridgeX === "boolean") &&
     similar(v.pitch, 0.5, 1.6) && similar(v.curve, -1, 1) && similar(v.overhang, 0.05, 0.45) &&
     (v.wing === undefined || typeof v.wing === "boolean") &&
-    (v.kind === undefined || (["room", "tower", "lookout"] as const).includes(v.kind)) &&
-    (v.openings === undefined || Object.entries(v.openings).every(([k, value]) => /^\d+:\d+:\d+$/.test(k) && (["window", "wall", "door"] as const).includes(value)));
+    (v.kind === undefined || VOLUME_KINDS.includes(v.kind)) &&
+    (v.openings === undefined || Object.entries(v.openings).every(([k, value]) => /^\d+:\d+:\d+$/.test(k) && OPENING_KINDS.includes(value)));
 }
 
 // ---------- walkway graph ----------
@@ -70,16 +76,20 @@ export interface WalkNode {
   /** a square landing around the node (half size); 0 = none */
   pad: number;
 }
-export type WalkStyle = "deck" | "rope" | "path";
+export const WALK_STYLES = ["deck", "rope", "path"] as const;
+export type WalkStyle = (typeof WALK_STYLES)[number];
 export const WALK_W = 1.1;
 export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean; tavern?: string }
 
 // ---------- props ----------
-export type ShopType = "market" | "boatyard" | "bakery" | "netYard" | "bathhouse" | "storehouse";
-export type PropType =
-  | "palm" | "bougainvillea" | "scrub" | "rock" | "barrels" | "crates" | "lantern" | "nets" | "laundry"
-  | "rowboat" | "sloop" | "hull" | "grotto" | "lighthouse" | "crane"
-  | ShopType | "fruitGarland" | "pennant";
+export const SHOP_TYPES = ["market", "boatyard", "bakery", "netYard", "bathhouse", "storehouse"] as const;
+export type ShopType = (typeof SHOP_TYPES)[number];
+export const PROP_TYPES = [
+  "palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry",
+  "rowboat", "sloop", "hull", "grotto", "lighthouse", "crane",
+  ...SHOP_TYPES, "fruitGarland", "pennant",
+] as const;
+export type PropType = (typeof PROP_TYPES)[number];
 export interface Prop {
   id: string; type: PropType; x: number; z: number; rot: number; seed: number; scale?: number;
   /** variant choices for landmarks (unset keys fall back to a seeded pick) */

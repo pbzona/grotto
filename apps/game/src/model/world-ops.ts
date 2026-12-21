@@ -1,4 +1,4 @@
-import { cutFootprints } from "./schema.ts";
+import { WALK_STYLES, cutFootprints } from "./schema.ts";
 import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, validVolume, type House, type Volume, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
@@ -125,7 +125,7 @@ export class WorldOps {
   /** One attempted connection: resolve, split, settle and reject or publish it as a single model edit. */
   connectWalk(fromId: string, target: WalkTarget, style: WalkEdge["style"], width: number, pending?: WalkNode | null, rail = false): EditResult<WalkNode> {
     const from = this.world.nodes.get(fromId) ?? (pending?.id === fromId ? pending : null);
-    if (!from || !["deck", "rope", "path"].includes(style) || typeof rail !== "boolean" || !Number.isFinite(width) || width < 0.1 || width > 5) return { ok: false, why: "Invalid walkway" };
+    if (!from || !WALK_STYLES.includes(style) || typeof rail !== "boolean" || !Number.isFinite(width) || width < 0.1 || width > 5) return { ok: false, why: "Invalid walkway" };
     // Graph operations replace records; shallow snapshots also restore their identities on rejection.
     const previous = this.beforeWalk();
     const clear = clearLandmarks(this.world);
@@ -378,7 +378,7 @@ export class WorldOps {
     const edge = this.world.edges.get(id);
     if (!edge) return { ok: false, why: "Walkway no longer exists" };
     if (patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 0.1 || patch.width > 5) ||
-        patch.style !== undefined && patch.style !== "deck" && patch.style !== "rope" && patch.style !== "path" ||
+        patch.style !== undefined && !WALK_STYLES.includes(patch.style) ||
         patch.rail !== undefined && typeof patch.rail !== "boolean") return { ok: false, why: "Invalid walkway edit" };
     const next = { ...edge, ...patch };
     const clear = clearLandmarks(this.world);

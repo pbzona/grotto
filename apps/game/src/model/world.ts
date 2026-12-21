@@ -20,11 +20,10 @@ export {
   type ShopType, type PropType, type Prop,
 } from "./schema.ts";
 
-const _bs = [0, 0, 0, 0];
-function bspline(t: number) {
+const _bx = [0, 0, 0, 0], _bz = [0, 0, 0, 0];
+function bspline(t: number, out: number[]) {
   const t2 = t * t, t3 = t2 * t, u = 1 - t;
-  _bs[0] = u * u * u / 6; _bs[1] = (3 * t3 - 6 * t2 + 4) / 6; _bs[2] = (-3 * t3 + 3 * t2 + 3 * t + 1) / 6; _bs[3] = t3 / 6;
-  return [_bs[0], _bs[1], _bs[2], _bs[3]];
+  out[0] = u * u * u / 6; out[1] = (3 * t3 - 6 * t2 + 4) / 6; out[2] = (-3 * t3 + 3 * t2 + 3 * t + 1) / 6; out[3] = t3 / 6;
 }
 
 // Continuous cuts are applied after terracing; a cell-level cap would flatten the path into steps.
@@ -195,13 +194,13 @@ export class World {
   field(x: number, z: number, baseTerrain = false) {
     const fx = x - 0.5, fz = z - 0.5;
     const i0 = Math.floor(fx), j0 = Math.floor(fz);
-    const tx = fx - i0, tz = fz - j0;
-    const bx = bspline(tx), bz = bspline(tz);
+    bspline(fx - i0, _bx);
+    bspline(fz - j0, _bz);
     let L = 0;
     for (let b = 0; b < 4; b++) {
       let row = 0;
-      for (let a = 0; a < 4; a++) row += bx[a] * (baseTerrain ? this.baseLevel(i0 - 1 + a, j0 - 1 + b) : this.level(i0 - 1 + a, j0 - 1 + b));
-      L += row * bz[b];
+      for (let a = 0; a < 4; a++) row += _bx[a] * (baseTerrain ? this.baseLevel(i0 - 1 + a, j0 - 1 + b) : this.level(i0 - 1 + a, j0 - 1 + b));
+      L += row * _bz[b];
     }
     return L;
   }

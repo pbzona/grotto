@@ -1,11 +1,11 @@
 // Pure placement rules for free props and boats, shared by ghost previews and WorldOps moves.
 // Kept free of Three.js and DOM imports so model tests and WorldOps can use it directly.
-import { WATER_Y, N, type World, type Prop } from "./world.ts";
+import { WATER_Y, N, type World, type Prop, type PropType } from "./world.ts";
 import { isGreenery, isLandmark, landmarkSamples } from "./shop-rules.ts";
 import { rng } from "./random.ts";
 import { deckAt, landingRadius } from "./walk-profile.ts";
 
-export const PROP_INFO: Record<string, { label: string; water?: boolean; big?: boolean; r: number }> = {
+export const PROP_INFO: Record<PropType, { label: string; water?: boolean; big?: boolean; r: number }> = {
   palm: { label: "Palm", r: 0.5 }, bougainvillea: { label: "Bougainvillea", r: 0.6 }, scrub: { label: "Scrub", r: 0.45 },
   rock: { label: "Rock", r: 0.5 }, barrels: { label: "Barrels", r: 0.45 }, crates: { label: "Crates", r: 0.5 },
   lantern: { label: "Lantern", r: 0.3 }, nets: { label: "Drying nets", r: 0.9 }, laundry: { label: "Laundry", r: 0.9 },

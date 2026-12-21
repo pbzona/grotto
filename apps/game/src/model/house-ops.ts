@@ -1,3 +1,4 @@
+import { FOUNDATIONS, ROOF_TYPES, VOLUME_KINDS, WALL_STYLES, type VolumeKind } from "./schema.ts";
 import { benchProblem } from "./house-snap.ts";
 import { passageProblem } from "./passages.ts";
 import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
@@ -12,7 +13,7 @@ export type HouseEdit =
   | { kind: "ridge" }
   | { kind: "toggle"; value: "shutters" | "boxes" | "awning" }
   | { kind: "reroll"; value: number }
-  | { kind: "kind"; value: Volume["kind"] | "room" }
+  | { kind: "kind"; value: VolumeKind }
   | { kind: "wing"; value: "room" | "tower" | "lookout" | "shed" };
 
 export function editHouse(world: World, house: House, vi: number, edit: HouseEdit): { house: House; vi: number } | null {
@@ -20,18 +21,18 @@ export function editHouse(world: World, house: House, vi: number, edit: HouseEdi
   const next = structuredClone(house);
   const v = next.volumes[vi];
   switch (edit.kind) {
-    case "roof": if (!["gable", "hip", "flat", "shed"].includes(edit.value)) return null; v.roof = edit.value; break;
+    case "roof": if (!ROOF_TYPES.includes(edit.value)) return null; v.roof = edit.value; break;
     case "pitch": if (!Number.isFinite(edit.value) || edit.value < 0.5 || edit.value > 1.6) return null; v.pitch = edit.value; break;
     case "curve": if (!Number.isFinite(edit.value) || edit.value < -1 || edit.value > 1) return null; v.curve = edit.value; break;
     case "overhang": if (!Number.isFinite(edit.value) || edit.value < 0.05 || edit.value > 0.45) return null; v.overhang = edit.value; break;
     case "floors": if (!Number.isInteger(edit.value)) return null; v.floors = Math.max(1, Math.min(MAX_FLOORS, v.floors + edit.value)); break;
     case "palette": if (!Number.isInteger(edit.value) || edit.value < 0 || edit.value > 7) return null; next.palette = edit.value; break;
-    case "style": if (!["plaster", "plank", "stone"].includes(edit.value)) return null; next.style = edit.value; break;
-    case "foundation": if (!["auto", "stilts", "keyed", "rock"].includes(edit.value)) return null; next.foundation = edit.value; break;
+    case "style": if (!WALL_STYLES.includes(edit.value)) return null; next.style = edit.value; break;
+    case "foundation": if (!FOUNDATIONS.includes(edit.value)) return null; next.foundation = edit.value; break;
     case "ridge": v.ridgeX = !(v.ridgeX ?? (v.x1 - v.x0 >= v.z1 - v.z0)); break;
     case "toggle": if (!["shutters", "boxes", "awning"].includes(edit.value)) return null; next[edit.value] = !next[edit.value]; break;
     case "reroll": if (!Number.isFinite(edit.value)) return null; next.seed = edit.value; next.volumes = next.volumes.map(vol => ({ ...vol, openings: undefined })); break;
-    case "kind": if (edit.value !== "room" && edit.value !== "tower" && edit.value !== "lookout") return null; v.kind = edit.value === "room" ? undefined : edit.value; break;
+    case "kind": if (!VOLUME_KINDS.includes(edit.value)) return null; v.kind = edit.value === "room" ? undefined : edit.value; break;
     case "wing": {
       if (!["room", "tower", "lookout", "shed"].includes(edit.value)) return null;
       anchorExtension(world, house, next);

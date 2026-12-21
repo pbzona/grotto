@@ -1,5 +1,8 @@
-import { MAX_FLOORS, MAX_LEVEL, N, WATER_Y, validFrame, type Framed, type House, type Prop, type WalkEdge, type WalkNode } from "./schema.ts";
-import { SHOP_DIMS } from "./shop-rules.ts";
+import {
+  FOUNDATIONS, MAX_FLOORS, MAX_LEVEL, N, OPENING_KINDS, PROP_TYPES, ROOF_TYPES,
+  VOLUME_KINDS, WALK_STYLES, WALL_STYLES, WATER_Y, validFrame,
+  type Framed, type House, type Prop, type WalkEdge, type WalkNode,
+} from "./schema.ts";
 import type { World } from "./world.ts";
 
 function b64(a: Uint8Array) { let s = ""; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
@@ -48,7 +51,7 @@ function decodeWorldData(s: RecordData) {
   requireSave(heights.length === N * N && paint.length === N * N * 4 && heights.every(l => l <= MAX_LEVEL));
   const houses = entries<House>(s.houses, h => {
     requireSave(validFrame(h as Framed));
-    num(h.seed); integer(h.palette, 0, 7); choice(h.style, ["plaster", "plank", "stone"]); choice(h.foundation, ["auto", "stilts", "keyed", "rock"]);
+    num(h.seed); integer(h.palette, 0, 7); choice(h.style, WALL_STYLES); choice(h.foundation, FOUNDATIONS);
     if (h.benchY !== undefined) num(h.benchY, WATER_Y + 0.05, 12);
     if (h.extension !== undefined) {
       const { y, site } = record(h.extension);
@@ -61,21 +64,21 @@ function decodeWorldData(s: RecordData) {
     for (const item of h.volumes) {
       const v = record(item);
       validateRect(v);
-      integer(v.floors, 1, MAX_FLOORS); choice(v.roof, ["gable", "hip", "flat", "shed"]); choice(v.ridgeX, [null, true, false]);
+      integer(v.floors, 1, MAX_FLOORS); choice(v.roof, ROOF_TYPES); choice(v.ridgeX, [null, true, false]);
       num(v.pitch, 0.5, 1.6); num(v.curve, -1, 1); num(v.overhang, 0.05, 0.45);
       if (v.wing !== undefined) bool(v.wing);
-      if (v.kind !== undefined) choice(v.kind, ["room", "tower", "lookout"]);
-      if (v.openings !== undefined) for (const [k, value] of Object.entries(record(v.openings))) { requireSave(/^\d+:\d+:\d+$/.test(k)); choice(value, ["window", "wall", "door"]); }
+      if (v.kind !== undefined) choice(v.kind, VOLUME_KINDS);
+      if (v.openings !== undefined) for (const [k, value] of Object.entries(record(v.openings))) { requireSave(/^\d+:\d+:\d+$/.test(k)); choice(value, OPENING_KINDS); }
     }
   });
   // Wall docks can sit just beyond the grid when attached to an outermost house.
   const nodes = entries<WalkNode>(s.nodes, n => { num(n.x, -1, N + 1); num(n.z, -1, N + 1); num(n.y, -3, 20); num(n.pad, 0, 5); });
   const edges = entries<WalkEdge>(s.edges, e => {
     text(e.a); text(e.b); requireSave(e.a !== e.b && nodes.has(e.a) && nodes.has(e.b));
-    num(e.width, 0.1, 5); choice(e.style, ["deck", "rope", "path"]); bool(e.rail);
+    num(e.width, 0.1, 5); choice(e.style, WALK_STYLES); bool(e.rail);
   });
   const props = entries<Prop>(s.props, p => {
-    choice(p.type, ["palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry", "rowboat", "sloop", "hull", "grotto", "lighthouse", "crane", ...Object.keys(SHOP_DIMS), "fruitGarland", "pennant"]);
+    choice(p.type, PROP_TYPES);
     num(p.x, 0, N); num(p.z, 0, N); num(p.rot); num(p.seed);
     if (p.scale !== undefined) num(p.scale, 0.1, 5);
     if (p.opts !== undefined) for (const [k, v] of Object.entries(record(p.opts))) { text(k); if (typeof v === "number") num(v); else text(v); }
