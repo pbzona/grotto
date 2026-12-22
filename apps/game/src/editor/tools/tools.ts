@@ -5,7 +5,7 @@ import * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
 import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
 import { GROTTO_OPTS } from "../../model/grotto.ts";
-import { isLandmark, isShop } from "../../model/shop-rules.ts";
+import { isBuildingProp, isLandmark, isShop } from "../../model/shop-rules.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
 import { nearestWallDock } from "../../model/house-snap.ts";
 import { passageLift } from "../../model/passages.ts";
@@ -27,6 +27,21 @@ import { boardingHit, ownerToSel, pickHandle, pickResident, pickStructure, plane
 import { GhostView, buildHouseGhost, buildLandmarkGhost, buildPropGhost, buildWalkGhost, removalGeometry } from "./ghosts.ts";
 
 export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
+
+export interface HouseSample {
+  palette: number;
+  style: House["style"];
+  foundation: House["foundation"];
+  shutters: boolean;
+  boxes: boolean;
+  awning: boolean;
+  roof: Volume["roof"];
+  pitch: number;
+  curve: number;
+  overhang: number;
+  floors: number;
+  kind?: Volume["kind"];
+}
 
 export class Tools {
   resident: Villager | null = null;
@@ -57,9 +72,11 @@ export class Tools {
     return fit;
   }
   preset = "cottage";
+  houseSample: HouseSample | null = null;
   walkStyle: WalkEdge["style"] = "deck";
   walkRail = false;
-  private get walkWidth() { return this.walkStyle === "rope" ? 0.9 : WALK_W; }
+  walkWidthOverride: number | null = null;
+  private get walkWidth() { return this.walkWidthOverride ?? (this.walkStyle === "rope" ? 0.9 : WALK_W); }
   /** height nudge applied to the next walkway node (for stairs and bridges) */
   walkLift = 0;
   sel: Selection | null = null;
@@ -197,6 +214,10 @@ export class Tools {
     this.pointerId = e.pointerId;
     this.downAt = { x: e.clientX, y: e.clientY };
     const app = this.app;
+    if (e.altKey && (this.tool === "select" || this.tool === "house" || this.tool === "walk" || this.tool === "prop")) {
+      const hit = this.pick(), picked = hit && ownerToSel(hit.owner);
+      if (picked && this.sample(picked)) return;
+    }
     if (this.tool === "select" || this.sel) {
       const hnd = this.pickHandle();
       if (hnd) { this.startHandle(hnd, e); this.dom.setPointerCapture(e.pointerId); return; }
@@ -453,9 +474,60 @@ export class Tools {
   }
 
   randomizePreview() {
-    if (this.tool === "house" && !this.placingSpecial) this.ghostSeed = Math.random();
+    if (this.tool === "house" && !this.placingSpecial) { this.ghostSeed = Math.random(); this.houseSample = null; }
     else { this.propSeed = Math.random(); this.ghostOpts = {}; }
     this.updateGhost(); this.onChange?.();
+  }
+
+  /** Sample an existing house, walkway, or prop into the matching placement tool without editing the world. */
+  sample(target: Selection): boolean {
+    if (target.kind === "house") {
+      const h = this.world.houses.get(target.id);
+      if (!h) return false;
+      const v = h.volumes[target.vi] ?? h.volumes[0];
+      const kind = v.kind ?? "room";
+      const preset = kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+      this.preset = preset;
+      this.buildingChoice = preset;
+      this.houseHeading = null;
+      this.houseSample = {
+        palette: h.palette, style: h.style, foundation: h.foundation,
+        shutters: h.shutters, boxes: h.boxes, awning: h.awning,
+        roof: v.roof, pitch: v.pitch, curve: v.curve, overhang: v.overhang, floors: v.floors,
+        ...(v.kind ? { kind: v.kind } : {}),
+      };
+      this.setTool("house");
+      this.toast("Copied house style");
+      return true;
+    }
+    if (target.kind === "edge" || target.kind === "node") {
+      const e = target.kind === "edge" ? this.world.edges.get(target.id) : this.world.edgesOf(target.id)[0];
+      if (!e) return false;
+      this.walkStyle = e.style;
+      this.walkRail = e.style !== "rope" && e.rail;
+      this.walkWidthOverride = e.width;
+      this.walkLift = 0;
+      this.setTool("walk");
+      this.toast("Copied walkway style");
+      return true;
+    }
+    const pr = this.world.props.get(target.id);
+    if (!pr) return false;
+    this.ghostOpts = pr.opts ? { ...pr.opts } : {};
+    if (isBuildingProp(pr.type)) {
+      this.buildingChoice = pr.type;
+      this.shopHeading = null;
+      this.houseSample = null;
+      this.setTool("house");
+    } else {
+      this.propType = pr.type;
+      this.propRot = pr.rot;
+      if (pr.scale !== undefined) this.propScales.set(pr.type, pr.scale);
+      else this.propScales.delete(pr.type);
+      this.setTool("prop");
+    }
+    this.toast(`Copied ${PROP_INFO[pr.type].label.toLowerCase()}`);
+    return true;
   }
 
   rotate(dir = 1) {
@@ -516,9 +588,17 @@ export class Tools {
   }
   private previewHouse(r: { x0: number; z0: number; x1: number; z1: number }): House {
     const P = HOUSE_PRESETS[this.preset];
-    const v = newVolume(r.x0, r.z0, r.x1, r.z1, P.floors, P.roof);
-    if (P.kind) v.kind = P.kind;
+    const s = this.houseSample;
+    const v = newVolume(r.x0, r.z0, r.x1, r.z1, s?.floors ?? P.floors, s?.roof ?? P.roof);
+    if (s) {
+      v.pitch = s.pitch; v.curve = s.curve; v.overhang = s.overhang;
+      if (s.kind) v.kind = s.kind;
+    } else if (P.kind) v.kind = P.kind;
     const h = makeHouse("ghost", this.ghostSeed, [v]);
+    if (s) {
+      h.palette = s.palette; h.style = s.style; h.foundation = s.foundation;
+      h.shutters = s.shutters; h.boxes = s.boxes; h.awning = s.awning;
+    }
     const x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2;
     this.previewBearing = this.houseHeading ?? 0;
     if (this.houseHeading === null && !this.bypassSnap) this.previewBearing = autoHouseBearing(this.world, h, this.app.ops);

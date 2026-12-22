@@ -183,5 +183,28 @@
   const edge = [...world.edges.values()].find(e => e.style === 'deck' && e.width > .8);
   tools.select({ kind: 'edge', id: edge.id });
   gesture('Width', 'editEdge', () => world.edges.get(edge.id).width, .8, 2);
+  // Eyedropper copies house, walkway, and prop styles without creating an undo step.
+  const srcHouse = added[0];
+  app.begin();
+  app.ops.editHouse(srcHouse.id, 0, { kind: 'palette', value: 5 });
+  app.ops.editHouse(srcHouse.id, 0, { kind: 'style', value: 'stone' });
+  app.ops.editHouse(srcHouse.id, 0, { kind: 'roof', value: 'shed' });
+  app.ops.editHouse(srcHouse.id, 0, { kind: 'pitch', value: 1.35 });
+  app.recordChange({ structures: true }); app.commit(); app.update(0);
+  const styled = world.houses.get(srcHouse.id), beforeSample = JSON.stringify(world.save());
+  tools.select({ kind: 'house', id: styled.id, vi: 0 });
+  card.querySelector('button[aria-label="Copy style"]').click();
+  const samplePreview = tools.previewHouse({ x0: 14, z0: 26, x1: 16.5, z1: 29 });
+  assert('eyedropper copies house style into preview without editing world',
+    tools.tool === 'house' && !app.edits.active && JSON.stringify(world.save()) === beforeSample &&
+    samplePreview.palette === 5 && samplePreview.style === 'stone' && samplePreview.volumes[0].roof === 'shed' && samplePreview.volumes[0].pitch === 1.35);
+  tools.commitHouse(new (camera.position.constructor)(30, 0, 38), new (camera.position.constructor)(30, 0, 38), false);
+  const copied = [...world.houses.values()].find(h => h.id !== styled.id && h.palette === 5 && h.style === 'stone' && h.volumes[0].roof === 'shed');
+  assert('placed house copy retains sampled style and undoes cleanly', !!copied && app.undo() && !world.houses.has(copied.id));
+  const styledEdge = world.edges.get(edge.id);
+  tools.select({ kind: 'edge', id: styledEdge.id });
+  assert('eyedropper copies walkway width and style', tools.sample({ kind: 'edge', id: styledEdge.id }) && tools.tool === 'walk' && tools.walkStyle === styledEdge.style && tools.walkWidthOverride === styledEdge.width);
+  const bigBarrel = app.addProp('barrels', 15, 26, 0.5, 0.2, 1.5);
+  assert('eyedropper copies prop type and scale', tools.sample({ kind: 'prop', id: bigBarrel.id }) && tools.tool === 'prop' && tools.propType === 'barrels' && tools.propScales.get('barrels') === 1.5);
   return log.join('\n');
 })()
