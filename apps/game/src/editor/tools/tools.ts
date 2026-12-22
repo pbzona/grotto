@@ -1,30 +1,30 @@
 import type { Villager, Villagers } from "../../model/villagers.ts";
 import type { PlacementCategory } from "../../analytics.ts";
-import { tavernAt } from "../../model/hull-access.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
-import { World, N, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
+import { World, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
 import { GROTTO_OPTS } from "../../model/grotto.ts";
 import { isBuildingProp, isLandmark, isShop } from "../../model/shop-rules.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
-import { nearestWallDock } from "../../model/house-snap.ts";
 import { passageLift } from "../../model/passages.ts";
-import { houseLayout, makeHouse, SIDES, type Bay } from "../../model/house-model.ts";
-import { WALK_W, clampStair } from "../../model/walkway-rules.ts";
+import { houseLayout, makeHouse, type Bay } from "../../model/house-model.ts";
+import { WALK_W } from "../../model/walkway-rules.ts";
 import { PROP_INFO, fitPalm, propProblem } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
 import type { WalkTarget } from "../../model/world-ops.ts";
-import { doorEnds, extrudeWing, liftVolumes, resizeVolume, translateHouse, type HouseEdit } from "../../model/house-ops.ts";
+import { doorEnds, type HouseEdit } from "../../model/house-ops.ts";
 import { U } from "../../scene/materials.ts";
 import { HandleLayer } from "../handles.ts";
 import {
-  HOUSE_PRESETS, PAN_KEYS, houseBounds, segments, typingIn,
+  HOUSE_PRESETS, houseBounds, segments,
   type Drag, type Reveal, type Selection, type TerrainOp, type ToolId, type WalkPlan,
 } from "./types.ts";
 import { planWalkPoint, quayAt, snapWalk } from "./walk-plan.ts";
 import { highlightRect, populateHandles } from "./selection-handles.ts";
 import { boardingHit, ownerToSel, pickHandle, pickResident, pickStructure, planeHit, standingHit, surfaceHit } from "./picking.ts";
 import { GhostView, buildHouseGhost, buildLandmarkGhost, buildPropGhost, buildWalkGhost, removalGeometry } from "./ghosts.ts";
+import { CameraPan } from "./camera-pan.ts";
+import { applyStroke, dragExtend, finishDrag, updateDrag, type DragHost } from "./drags.ts";
 
 export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
 
@@ -106,8 +106,9 @@ export class Tools {
   private labelAnchor = new THREE.Vector3();
   private pointerId = -1;
   private downAt = { x: 0, y: 0 };
-  private keys = new Set<string>();
-  shift = false;
+  private pan: CameraPan;
+  get shift() { return this.pan.shift; }
+  set shift(v: boolean) { this.pan.shift = v; }
   private bypassSnap = false;
 
   onPlacement?: (category: PlacementCategory, type: string) => void;
@@ -116,6 +117,7 @@ export class Tools {
     const m = app.d.mats;
     this.ghosts = new GhostView(app);
     this.layer = new HandleLayer(m.handle, m.handleHot, m.handleLine, m.handleWash);
+    this.pan = new CameraPan(bypass => this.setBypassSnap(bypass));
     this.handleLabel.hidden = true;
     this.handleLabel.setAttribute("role", "tooltip");
     this.handleLabel.style.cssText = "position:fixed;pointer-events:none;white-space:nowrap;padding:3px 8px;border:1px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink);font:600 13px var(--body);transform:translateY(-50%)";
@@ -138,27 +140,6 @@ export class Tools {
     dom.addEventListener("dblclick", () => { if (this.tool === "walk") this.endChain(); });
     dom.addEventListener("wheel", e => this.wheel(e), { passive: false });
     dom.addEventListener("contextmenu", e => { if (this.tool === "walk" && this.chain) { e.preventDefault(); this.endChain(); } });
-    // Held pan keys, by physical code. macOS never sends keyup for keys
-    // released while Cmd is down, and Cmd+Tab swallows Cmd's own keyup, so
-    // a chord never latches a key and losing focus forgets everything.
-    window.addEventListener("keydown", e => {
-      this.shift = e.shiftKey;
-      this.setBypassSnap(e.metaKey || e.ctrlKey || e.key === "Meta" || e.key === "Control");
-      if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
-      // A range can rebuild its panel on change. Never queue its arrow for a
-      // later frame after focus has moved away from the original input.
-      if (e.code.startsWith("Arrow") && typingIn(document.activeElement)) { this.keys.delete(e.code); return; }
-      if (PAN_KEYS.has(e.code)) this.keys.add(e.code);
-    });
-    window.addEventListener("keyup", e => {
-      this.shift = e.shiftKey;
-      this.setBypassSnap(e.metaKey || e.ctrlKey);
-      if (e.key === "Meta" || e.key === "Control" || e.key === "Alt") this.keys.clear();
-      else this.keys.delete(e.code);
-    });
-    const forget = () => { this.keys.clear(); this.shift = false; this.setBypassSnap(false); };
-    window.addEventListener("blur", forget);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) forget(); });
   }
 
   get world(): World { return this.app.world; }
@@ -185,7 +166,35 @@ export class Tools {
     if (this.bypassSnap === bypass) return;
     this.bypassSnap = bypass;
     if (this.tool === "walk" || (this.tool === "house" && (!this.placingSpecial || this.placingType === "hull"))) this.updateGhost();
-    else if (this.drag?.t === "extend" && this.drag.changed) this.dragExtend(this.drag);
+    else if (this.drag?.t === "extend" && this.drag.changed) dragExtend(this.dragHost(), this.drag);
+  }
+  private dragHost(): DragHost {
+    const self = this;
+    return {
+      app: this.app,
+      get tool() { return self.tool; },
+      get terrainOp() { return self.terrainOp; },
+      get paintType() { return self.paintType; },
+      get brush() { return self.brush; },
+      get bypassSnap() { return self.bypassSnap; },
+      get sel() { return self.sel; },
+      set sel(v) { self.sel = v; },
+      get hover() { return self.hover; },
+      set hover(v) { self.hover = v; },
+      get housesChanged() { return self.housesChanged; },
+      set housesChanged(v) { self.housesChanged = v; },
+      planeHit: y => this.planeHit(y),
+      surface: () => this.surface(),
+      ground: () => this.ground(),
+      boardingHit: () => this.boardingHit(),
+      toast: m => this.toast(m),
+      toastSoft: m => this.toastSoft(m),
+      refreshHandles: () => this.refreshHandles(),
+      refreshHighlight: () => this.refreshHighlight(),
+      updateBrush: () => this.updateBrush(),
+      select: s => this.select(s),
+      notifyChange: () => this.onChange?.(),
+    };
   }
   private setRay(e: PointerEvent | WheelEvent | MouseEvent) {
     // Pointer events supply their own state even when the modifier was pressed outside the canvas.
@@ -266,8 +275,9 @@ export class Tools {
       case "terrain": case "paint": {
         const g = this.ground(); if (!g) return;
         app.begin(true);
-        this.drag = { t: "stroke", last: 0, changed: false, flat: this.world.baseLevel(Math.floor(g.x), Math.floor(g.z)) };
-        this.applyStroke(g, true);
+        const stroke: Extract<Drag, { t: "stroke" }> = { t: "stroke", last: 0, changed: false, flat: this.world.baseLevel(Math.floor(g.x), Math.floor(g.z)) };
+        this.drag = stroke;
+        applyStroke(this.dragHost(), stroke, g, true);
         this.dom.setPointerCapture(e.pointerId);
         break;
       }
@@ -306,52 +316,12 @@ export class Tools {
         }
         break;
       }
-      case "stroke": { const g = this.ground(); if (g) { this.hover = g; this.applyStroke(g, false); this.updateBrush(); } break; }
       case "walk": {
         this.hover = this.placeSpot();
         d.segment = !!this.hover && this.walkDragged(e, d.down, this.hover);
         this.updateGhost(); break;
       }
-      case "side": this.dragSide(d); break;
-      case "seg": this.dragSeg(d); break;
-      case "lift": this.dragLift(d, e); break;
-      case "extend": this.dragExtend(d); break;
-      case "move": this.dragMove(d); break;
-      case "floors": this.dragFloors(d, e); break;
-      case "nodeY": {
-        const n = this.world.nodes.get(d.id); if (!n) break;
-        const dy = (d.oy - e.clientY) / 40 * 0.25;
-        const path = this.world.edgesOf(n.id).some(edge => edge.style === "path");
-        const y = path ? d.y0 + Math.round(dy * 4) / 4 : Math.round((d.y0 + dy) * 4) / 4;
-        const floor = path ? WATER_Y : Math.max(this.world.height(n.x, n.z), WATER_Y) + 0.2;
-        const ny = Math.max(floor, clampStair(this.world, n, Math.min(12, y)));
-        if (ny !== n.y) {
-          const result = this.app.ops.moveNode(n.id, n.x, n.z, ny);
-          if (result.ok) { d.changed = true; this.app.recordChange(result.change); this.refreshHandles(); this.refreshHighlight(); }
-          else this.toastSoft(result.why);
-        }
-        break;
-      }
-      case "nodeMove": case "propMove": {
-        const g = this.planeHit(d.start.y); if (!g) break;
-        const x = Math.min(N - 0.3, Math.max(0.3, d.ox + g.x - d.start.x)), z = Math.min(N - 0.3, Math.max(0.3, d.oz + g.z - d.start.z));
-        if (d.t === "nodeMove") {
-          const n = this.world.nodes.get(d.id); if (!n) break;
-          const tie = !this.bypassSnap && this.world.edgesOf(n.id).length === 1 ? this.boardingHit() ?? tavernAt(this.world, x, z, 1) : null;
-          const result = this.app.ops.moveNode(n.id, tie?.x ?? Math.round(x * 4) / 4, tie?.z ?? Math.round(z * 4) / 4, tie?.y);
-          if (!result.ok) { this.toastSoft(result.why); break; }
-          d.changed = true; this.app.recordChange(result.change);
-          this.refreshHandles(); this.refreshHighlight();
-          break;
-        } else {
-          const p = this.world.props.get(d.id); if (!p) break;
-          const result = this.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 }, this.bypassSnap);
-          if (!result.ok) { this.toastSoft(result.why); break; }
-          d.changed = true; this.app.recordChange(result.change);
-          this.refreshHandles(); this.refreshHighlight();
-          break;
-        }
-      }
+      default: updateDrag(this.dragHost(), d, e);
     }
   }
   private pointerMoved(e: PointerEvent) { return Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 6; }
@@ -372,7 +342,6 @@ export class Tools {
         if (g) d.b.set(snap(g.x), g.y, snap(g.z));
         this.commitHouse(d.a, d.b, moved); break;
       }
-      case "stroke": if (!d.changed) this.app.cancel(); else if (this.tool === "terrain") { const change = this.app.ops.settleTerrainWalks(); if (change) this.app.recordChange(change); } break;
       case "walk": {
         const g = this.placeSpot() ?? d.down;
         this.hover = g;
@@ -385,30 +354,7 @@ export class Tools {
         this.updateGhost(); this.onChange?.();
         break;
       }
-      case "extend":
-        if (d.changed && previousBypass !== this.bypassSnap) this.dragExtend(d);
-        if (!d.changed || !d.node) this.app.cancel();
-        else {
-          const result = this.app.ops.finishExtension(d.from, d.node.id);
-          if (!result.ok) { this.app.cancel(); this.toast(result.why); }
-          else { this.app.recordChange(result.change); this.select({ kind: "node", id: result.value.id }); }
-        }
-        this.onChange?.();
-        break;
-      case "seg": case "lift":
-        if (!this.housesChanged) this.app.cancel();
-        this.housesChanged = false;
-        this.refreshHandles(); this.refreshHighlight(); this.onChange?.();
-        break;
-      case "side": case "move": case "floors":
-        if (!this.housesChanged) this.app.cancel();
-        this.housesChanged = false;
-        this.refreshHandles(); this.onChange?.();
-        break;
-      case "nodeY": case "nodeMove": case "propMove":
-        if (!d.changed) this.app.cancel(); else if (d.t !== "propMove") { const change = this.app.ops.finishWalkwayEdit(new Set([d.id])); if (change) this.app.recordChange(change); }
-        this.onChange?.();
-        break;
+      default: finishDrag(this.dragHost(), d, previousBypass);
     }
     if (d.t !== "walk") this.app.commit();
   }
@@ -780,94 +726,6 @@ export class Tools {
       this.drag = { t: "floors", y0: e.clientY, floors0: h.volumes[s.vi].floors };
     }
   }
-  /** Pull a wall segment or the middle of a wall out into a new wing. */
-  private dragSeg(d: Extract<Drag, { t: "seg" }>) {
-    const s = this.sel; if (s?.kind !== "house") return;
-    const h = this.world.houses.get(s.id); if (!h) return;
-    const hit = this.planeHit(d.plane); if (!hit) return;
-    const [nx, nz] = SIDES[d.side];
-    const local = houseLocal(h, hit.x, hit.z);
-    const out = (local.x - (d.side % 2 ? d.wall : 0)) * nx + (local.z - (d.side % 2 ? 0 : d.wall)) * nz;
-    const depth = d.shift ? Math.max(1, Math.min(9, snap(out))) : Math.max(0, Math.min(6, snap(out)));
-    const next = extrudeWing(d.orig, d.vi, d.side, d.a, d.b, depth, d.shift);
-    if (!next.ok) { if (next.why) this.toast(next.why); return; }
-    if (JSON.stringify(next.volumes) === JSON.stringify(h.volumes)) return;
-    const result = this.app.ops.reshapeHouse(d.orig, next.volumes);
-    // Partial overlap is expected while pulling a wing across a walk.
-    if (!result.ok) return;
-    if (d.shift) {
-      this.sel = { ...s, vi: next.volumes.length - 1 };
-      this.refreshHandles();
-    }
-    this.housesChanged = true;
-    this.app.recordChange(result.change);
-    this.refreshHighlight();
-  }
-  /** Raise or lower one stretch of a volume: it splits into up to three parts; the parts left lower become flat roof terraces. */
-  private dragLift(d: Extract<Drag, { t: "lift" }>, e: PointerEvent) {
-    const s = this.sel; if (s?.kind !== "house") return;
-    const h = this.world.houses.get(s.id); if (!h) return;
-    const lifted = liftVolumes(d.orig, d.vi, d.alongX, d.a, d.b, (d.y0 - e.clientY) / 45);
-    if (!lifted || lifted.df === d.df) return;
-    const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: lifted.volumes });
-    if (!result.ok) { this.toastSoft(result.why); return; }
-    d.df = lifted.df;
-    this.sel = { kind: "house", id: h.id, vi: lifted.vi };
-    this.housesChanged = true;
-    this.app.recordChange(result.change);
-    this.refreshHighlight(); this.onChange?.();
-  }
-  /** Pull a new walkway segment out of a dead end. */
-  private dragExtend(d: Extract<Drag, { t: "extend" }>) {
-    const from = this.world.nodes.get(d.from); if (!from) return;
-    const g = this.surface(); if (!g) return;
-    // pulled up to a house it docks at the wall, so it really opens a door
-    const dock = this.bypassSnap ? null : this.boardingHit() ?? tavernAt(this.world, g.x, g.z) ?? nearestWallDock(this.world, g, () => from.y);
-    const x = dock?.x ?? Math.round(g.x * 4) / 4, z = dock?.z ?? Math.round(g.z * 4) / 4;
-    if (Math.hypot(x - from.x, z - from.z) < 0.6) return;
-    const result = this.app.ops.previewExtension(from.id, x, z, d.node?.id, dock?.y);
-    if (!result.ok) { this.toastSoft(result.why); return; }
-    d.node = result.value;
-    d.changed = true;
-    this.app.recordChange(result.change);
-  }
-  private dragSide(d: Extract<Drag, { t: "side" }>) {
-    const s = this.sel; if (s?.kind !== "house") return;
-    const h = this.world.houses.get(s.id); if (!h) return;
-    const hit = this.planeHit(d.plane); if (!hit) return;
-    const local = houseLocal(h, hit.x, hit.z);
-    const val = snap((d.side % 2 ? local.x : local.z) - d.grab);
-    const volumes = resizeVolume(h, s.vi, d.side, val);
-    if (!volumes) return;
-    const result = this.app.ops.reshapeHouse(d.orig, volumes, d.doors);
-    if (!result.ok) { this.toastSoft(result.why); return; }
-    this.housesChanged = true;
-    this.app.recordChange(result.change);
-    this.refreshHandles(); this.refreshHighlight();
-  }
-  private dragMove(d: Extract<Drag, { t: "move" }>) {
-    const s = this.sel; if (s?.kind !== "house") return;
-    const h = this.world.houses.get(s.id); if (!h) return;
-    const g = this.planeHit(d.start.y); if (!g) return;
-    const candidate = translateHouse(h, d.orig, snap(g.x - d.start.x), snap(g.z - d.start.z));
-    if (!candidate) return;
-    const result = this.app.ops.replaceHouse(h.id, candidate, { origin: d.orig, doors: d.doors });
-    if (!result.ok) return;
-    this.housesChanged = true;
-    this.app.recordChange(result.change);
-    this.refreshHandles(); this.refreshHighlight();
-  }
-  private dragFloors(d: Extract<Drag, { t: "floors" }>, e: PointerEvent) {
-    const s = this.sel; if (s?.kind !== "house") return;
-    const h = this.world.houses.get(s.id); if (!h) return;
-    const v = h.volumes[s.vi];
-    const f = Math.max(1, Math.min(4, d.floors0 + Math.round((d.y0 - e.clientY) / 45)));
-    if (f !== v.floors) {
-      const result = this.app.ops.replaceHouse(h.id, { ...h, volumes: h.volumes.map((part, i) => i === s.vi ? { ...part, floors: f } : part) });
-      if (!result.ok) return;
-      this.housesChanged = true; this.app.recordChange(result.change); this.refreshHandles(); this.onChange?.();
-    }
-  }
 
   // ---------- walkways ----------
   private walkDragged(e: PointerEvent, start: THREE.Vector3, end: THREE.Vector3) {
@@ -916,24 +774,6 @@ export class Tools {
     this.chain = result.value; this.chainTemp = null; this.walkLift = 0;
     this.app.recordChange(result.change);
     this.app.commit();
-  }
-
-  // ---------- terrain + paint ----------
-  private applyStroke(p: THREE.Vector3, first: boolean) {
-    const d = this.drag as Extract<Drag, { t: "stroke" }>;
-    const now = performance.now();
-    if (this.tool === "terrain") {
-      if (!first && now - d.last < (this.terrainOp === "smooth" || this.terrainOp === "flatten" ? 60 : 170)) return;
-      d.last = now;
-      const change = this.app.ops.terrainStroke(this.terrainOp, p.x, p.z, this.brush, d.flat);
-      if (change) { d.changed = true; this.app.recordChange(change); }
-    } else {
-      if (!first && now - d.last < 30) return;
-      d.last = now;
-      const change = this.app.ops.paintDisc(this.paintType, p.x, p.z, this.brush * 0.8, this.paintType === "erase" ? 0.5 : 1);
-      d.changed = true;
-      this.app.recordChange(change);
-    }
   }
 
   // ---------- props + erase ----------
@@ -1052,25 +892,5 @@ export class Tools {
   }
 
   /** WASD / arrow keys pan the camera target; called every frame. */
-  panCamera(dt: number) {
-    const k = this.keys;
-    if (!k.size) return;
-    const typing = typingIn(document.activeElement);
-    if (typing === "text") return;
-    // A focused slider or dial keeps its arrow keys; WASD still pans.
-    const arrows = typing === null;
-    let fx = 0, fz = 0;
-    if (k.has("KeyW") || (arrows && k.has("ArrowUp"))) fz -= 1;
-    if (k.has("KeyS") || (arrows && k.has("ArrowDown"))) fz += 1;
-    if (k.has("KeyA") || (arrows && k.has("ArrowLeft"))) fx -= 1;
-    if (k.has("KeyD") || (arrows && k.has("ArrowRight"))) fx += 1;
-    if (!fx && !fz) return;
-    const cam = this.app.d.camera, ctl = this.app.d.controls;
-    const fwd = new THREE.Vector3().subVectors(ctl.target, cam.position); fwd.y = 0; fwd.normalize();
-    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-    const dist = cam.position.distanceTo(ctl.target);
-    const mv = new THREE.Vector3().addScaledVector(right, fx).addScaledVector(fwd, -fz).multiplyScalar(dt * (6 + dist * 0.5));
-    ctl.target.add(mv); cam.position.add(mv);
-    ctl.target.x = Math.min(N + 4, Math.max(-4, ctl.target.x)); ctl.target.z = Math.min(N + 4, Math.max(-4, ctl.target.z));
-  }
+  panCamera(dt: number) { this.pan.pan(this.app, dt); }
 }
