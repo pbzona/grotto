@@ -202,11 +202,23 @@ export function renderPanel(host: PanelHost) {
     });
     while (options.nextElementSibling) options.append(options.nextElementSibling);
   };
-  const randomize = (fn: () => void) => {
+  const headerAction = (icon: string, label: string, tip: string, fn: () => void) => {
     const head = p.querySelector<HTMLElement>(".ph, .shelf-head")!;
+    let box = head.querySelector<HTMLElement>(".ph-actions");
+    if (!box && head.classList.contains("ph")) {
+      box = document.createElement("div"); box.className = "ph-actions"; head.appendChild(box);
+    }
+    const button = chip(box ?? head, icon, false, fn, tip, "randomize");
+    button.setAttribute("aria-label", label);
+    return button;
+  };
+  const randomize = (fn: () => void) => {
     const die = I('<g transform="rotate(-12 12 12)"><rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3" d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01"/></g>');
-    const button = chip(head, die, false, fn, "Randomize", "randomize");
-    button.setAttribute("aria-label", "Randomize");
+    headerAction(die, "Randomize", "Randomize", fn);
+  };
+  const copyStyle = (target: NonNullable<typeof s>) => {
+    const dropper = I('<path d="M19 3a2.8 2.8 0 0 1 2 4.8L16.5 12.3l1.2 1.2-1.4 1.4-1.2-1.2-6.8 6.8L4 21l.5-4.3 6.8-6.8-1.2-1.2 1.4-1.4 1.2 1.2L17.2 4a2.8 2.8 0 0 1 1.8-1z"/>');
+    headerAction(dropper, "Copy style", "Copy style into placement tool (Alt-click)", () => t.sample(target));
   };
 
   if (t.tool === "select" && s) {
@@ -219,6 +231,7 @@ export function renderPanel(host: PanelHost) {
       title(`${HOUSE_PRESETS[art].label}${part ? ` <small>${part}</small>` : ""}`,
         [["#fff1c9", "stretch"], ["#8fd3f0", "move"], ["#e6a676", "floors"]]);
       illustration(art);
+      copyStyle(s);
       randomize(() => t.houseEdit("reroll"));
       heading("Colours & walls", part && "Whole house");
       const g = document.createElement("div"); g.className = "sws";
@@ -272,6 +285,7 @@ export function renderPanel(host: PanelHost) {
     } else if (s.kind === "edge") {
       const e = app.world.edges.get(s.id); if (!e) return;
       title("Walkway", [["#8fd3f0", "move ends"]]);
+      copyStyle(s);
       walkStyles(e.style, v => host.edgeEdit(s.id, "style", v));
       slider(row("Width"), 0.7, 2, 0.1, e.width, x => host.edgeEdit(s.id, "width", x));
       if (e.style !== "rope") rail(e.rail, v => host.edgeEdit(s.id, "rail", v));
@@ -285,6 +299,7 @@ export function renderPanel(host: PanelHost) {
         if (!result.ok) { app.cancel(); host.toast(result.why); host.refresh(); return; }
         app.recordChange(result.change); t.refreshHandles(); t.refreshHighlight(); host.refresh();
       };
+      copyStyle(s);
       randomize(() => regrow({ seed: Math.random(), opts: undefined }));
       variantRows(pr, (k, v) => regrow({ opts: { ...pr.opts, [k]: v } }));
       if (isShop(pr.type)) bearing(pr.rot);
@@ -307,7 +322,7 @@ export function renderPanel(host: PanelHost) {
 
   switch (t.tool) {
     case "house": {
-      const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.houseHeading = t.shopHeading = null; t.ghostOpts = {}; host.refresh(); t.updateGhost(); };
+      const choose = (v: string) => { t.buildingChoice = v; if (v in HOUSE_PRESETS) t.preset = v; t.houseSample = null; t.houseHeading = t.shopHeading = null; t.ghostOpts = {}; host.refresh(); t.updateGhost(); };
       buildCatalog(host, "Buildings", BUILDINGS, t.buildingChoice, choose);
       if (!t.placingSpecial || isShop(t.placingType)) {
         bearing(t.placingSpecial ? t.shopHeading : t.houseHeading, true);
@@ -318,7 +333,7 @@ export function renderPanel(host: PanelHost) {
     }
     case "walk":
       title("Walkways");
-      walkStyles(t.walkStyle, v => { t.walkStyle = v; t.updateGhost(); host.refresh(); });
+      walkStyles(t.walkStyle, v => { t.walkStyle = v; t.walkWidthOverride = null; t.updateGhost(); host.refresh(); });
       if (t.walkStyle !== "rope") rail(t.walkRail, v => { t.walkRail = v; t.updateGhost(); host.refresh(); });
       if (t.chain) chip(p.querySelector(".ph")!, "Finish", false, () => t.endChain());
       break;
