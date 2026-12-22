@@ -24,6 +24,7 @@ export class UI {
   help!: HTMLDivElement;
   private menu!: HTMLDivElement;
   private lastCatalogItem = new Map<string, string>();
+  private edgeScope: { id: string; run: boolean } = { id: "", run: false };
 
   constructor(private app: App, private tools: Tools, private cam: { tour: () => void; orbit: (d: number) => void; zoom: (d: number) => void; reset: () => void }, private sound?: Ambience) {
     const el = (html: string) => { const d = document.createElement("div"); d.innerHTML = html.trim(); const n = d.firstElementChild as HTMLDivElement; document.body.appendChild(n); return n; };
@@ -270,11 +271,15 @@ export class UI {
     p.classList.toggle("inspector", !!key);
     const restore = (same || shelf || document.activeElement instanceof HTMLInputElement) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
     p.classList.toggle("shelf", shelf);
+    const selEdge = sel?.kind === "edge" ? sel.id : "";
+    if (selEdge !== this.edgeScope.id) this.edgeScope = { id: selEdge, run: false };
     renderPanel({
       panel: this.panel,
       app: this.app,
       tools: this.tools,
       lastCatalogItem: this.lastCatalogItem,
+      edgeRun: this.edgeScope.run,
+      setEdgeRun: run => { this.edgeScope.run = run; this.refresh(); },
       refresh: () => this.refresh(),
       toast: msg => this.toast(msg),
       nodeEdit: (id, op, v) => this.nodeEdit(id, op, v),
@@ -297,7 +302,7 @@ export class UI {
   private edgeEdit(id: string, op: "style" | "width" | "rail", v: string | number | boolean) {
     if (!this.app.edits.active) this.app.begin();
     const patch = op === "style" ? { style: v as WalkStyle } : op === "width" ? { width: v as number } : { rail: v as boolean };
-    const result = this.app.ops.editEdge(id, patch);
+    const result = this.edgeScope.run && this.edgeScope.id === id ? this.app.ops.editWalkRun(id, patch) : this.app.ops.editEdge(id, patch);
     if (!result.ok) {
       if (op !== "width") { this.app.cancel(); this.refresh(); }
       this.toast(result.why); return;

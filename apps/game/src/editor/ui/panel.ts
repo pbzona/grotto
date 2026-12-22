@@ -15,6 +15,8 @@ export interface PanelHost {
   app: App;
   tools: Tools;
   lastCatalogItem: Map<string, string>;
+  edgeRun: boolean;
+  setEdgeRun(run: boolean): void;
   refresh(): void;
   toast(msg: string): void;
   nodeEdit(id: string, op: "y" | "pad", v: number): void;
@@ -289,12 +291,16 @@ export function renderPanel(host: PanelHost) {
       seg(row("Landing"), [["0", "Auto"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
     } else if (s.kind === "edge") {
       const e = app.world.edges.get(s.id); if (!e) return;
+      const run = app.ops.walkRun(e.id);
       title("Walkway", [["#8fd3f0", "move ends"]]);
       walkView(s);
       copyStyle(s);
       walkStyles(e.style, v => host.edgeEdit(s.id, "style", v));
       slider(row("Width"), 0.7, 2, 0.1, e.width, x => host.edgeEdit(s.id, "width", x));
       if (e.style !== "rope") rail(e.rail, v => host.edgeEdit(s.id, "rail", v));
+      if (run.length > 1) {
+        seg(row("Apply"), [["span", "This span"], ["run", `Apply to run (${run.length})`]], host.edgeRun ? "run" : "span", v => host.setEdgeRun(v === "run"));
+      }
     } else if (s.kind === "prop") {
       const pr = app.world.props.get(s.id); if (!pr) return;
       title(pr.type === "market" ? `${MARKET_VENDORS[marketVendor(pr.seed, pr.opts?.vendor as string | undefined)]}'s market` : PROP_INFO[pr.type].label);

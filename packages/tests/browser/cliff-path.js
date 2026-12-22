@@ -88,6 +88,11 @@
   ok('redo restores the through stair', world.edges.get(upper.id)?.style === 'path' && !platformOutline(world, mid));
   ui.undo(); ui.undo(); app.update(0);
   ok('both flights are timber before extending the lower turn', world.edges.get(lower.id)?.style === 'deck' && world.edges.get(upper.id)?.style === 'deck');
+  tools.select({ kind: 'edge', id: lower.id });
+  press('Apply to run (2)'); press('None'); app.update(0);
+  ok('Apply to run updates rails across both connected flights in one edit', !world.edges.get(lower.id)?.rail && !world.edges.get(upper.id)?.rail);
+  ui.undo(); app.update(0);
+  ok('one undo restores rails across the whole run', world.edges.get(lower.id)?.rail && world.edges.get(upper.id)?.rail);
   tools.setTool('walk'); tools.walkStyle = 'deck'; tools.walkLift = 0;
   camera.position.set(7, 21, 55); controls.target.set(4, 2, 49); controls.update(); camera.updateMatrixWorld();
   const count = world.edges.size;
