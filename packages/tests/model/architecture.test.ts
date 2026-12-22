@@ -10,6 +10,7 @@ import { villagerHomes, houseLayout, makeHouse, roofTop, terraceLayout } from "@
 import { doorEnds } from "@grotto/game/model/house-ops.ts";
 import { ropeSag, ROPE_CLEAR } from "@grotto/game/model/walkway-rules.ts";
 import { previewWorld, shallowWorld } from "@grotto/game/model/walk-settle.ts";
+import { houseRoofInfo, planRoofJoins } from "@grotto/game/geometry/roof-joins.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
 
@@ -456,4 +457,63 @@ test("editWalkRun edits a connected same-style run atomically with cliff carving
   const fail = ops.editWalkRun(e1.id, { style: "path" });
   assert.equal(fail.ok, false);
   assert.deepEqual(world.save(), waterBefore);
+});
+
+test("pitched wing roofs suppress upper windows where they meet a taller wall", () => {
+  const { world } = blank();
+  const main = newVolume(10, 10, 14, 12, 2, "flat");
+  // Force windows on every bay of side 0, floor 1 so we verify both procedural and explicit openings are suppressed.
+  main.openings = { "0:1:1": "window", "0:1:4": "window", "0:1:7": "window" };
+  const wing = newVolume(10, 12, 12, 15, 1, "gable"); // ridge runs along Z into main's side 0 left half
+  const h = makeHouse("h", 0.5, [main, wing]);
+  const upperBays = houseLayout(world, h).bays.filter(b => b.vi === 0 && b.side === 0 && b.floor === 1);
+  assert.ok(upperBays.length >= 2);
+  // Bays over the wing's gable ridge are blocked and turned to plain wall.
+  const overWing = upperBays.filter(b => (b.a[0] + b.b[0]) / 2 < 12.1);
+  const clearOfWing = upperBays.filter(b => (b.a[0] + b.b[0]) / 2 > 12.5);
+  assert.ok(overWing.length > 0 && overWing.every(b => b.kind === "wall" && b.blocked));
+  assert.ok(clearOfWing.length > 0 && clearOfWing.every(b => b.kind === "window" && !b.blocked));
+  // Removing the wing restores the explicit openings immediately.
+  const plainBays = houseLayout(world, { ...h, volumes: [main] }).bays.filter(b => b.side === 0 && b.floor === 1);
+  assert.ok(plainBays.every(b => !b.blocked));
+});
+
+test("procedural roof joins miter L-corners, valley-notch T-junctions, and trim wall butts", () => {
+  // L-corner: two perpendicular equal-height gable wings sharing outer wall z=10 (plus a tall wall at z=15).
+  const a = newVolume(10, 10, 14, 12, 1, "gable"); // alongX=true, cx=12, cz=11
+  const b = newVolume(14, 10, 16, 15, 1, "gable"); // alongX=false, cx=15, cz=12.5
+  const tall = newVolume(13, 15, 17, 18, 2, "flat");
+  const lHouse = makeHouse("l", 0.2, [a, b, tall]);
+  const ybs = [FLOOR_H, FLOOR_H, 2 * FLOOR_H];
+  const infos = houseRoofInfo(lHouse, ybs, [-Infinity, -Infinity, -Infinity]);
+  const pa = planRoofJoins(lHouse, 0, infos);
+  const pb = planRoofJoins(lHouse, 1, infos);
+  // Wing A's +x end joins B as a mitered L-corner: no verge, ridge stops at B's ridge (x=15 -> a=+3), emits hip cap.
+  assert.equal(pa.vergeLo, true);
+  assert.equal(pa.vergeHi, false);
+  assert.ok(Math.abs(pa.ridgeHi - 3) < 1e-6);
+  assert.equal(pa.hipCaps.length, 1);
+  // Wing B's -z end mirrors the exact L-corner (ridge starts at z=11 -> a=-1.5), and +z butts the tall wall cleanly.
+  assert.equal(pb.vergeLo, false);
+  assert.equal(pb.vergeHi, false);
+  assert.ok(Math.abs(pb.ridgeLo - (-1.5)) < 1e-6);
+  assert.ok(Math.abs(pb.ridgeHi - 2.52) < 1e-6);
+  // Exact 3D match at outer eave corner and inner valley corner between A and B.
+  const aOuterX = 12 + pa.slopeHi[-1].eave, bOuterZ = 12.5 + pb.slopeLo[1].eave;
+  const aInnerX = 12 + pa.slopeHi[1].eave, bInnerZ = 12.5 + pb.slopeLo[-1].eave;
+  assert.ok(Math.abs(aOuterX - (16 + b.overhang)) < 1e-6 && Math.abs(bOuterZ - (10 - a.overhang)) < 1e-6);
+  assert.ok(Math.abs(aInnerX - (14 - b.overhang)) < 1e-6 && Math.abs(bInnerZ - (12 + a.overhang)) < 1e-6);
+
+  // T-junction: gable wing hitting the middle of a perpendicular gable roof cuts a matching V-notch.
+  const stem = newVolume(10, 12, 14, 14, 1, "gable");
+  const bar = newVolume(14, 10, 16, 16, 1, "gable");
+  const tHouse = makeHouse("t", 0.2, [stem, bar]);
+  const tInfos = houseRoofInfo(tHouse, [FLOOR_H, FLOOR_H], [-Infinity, -Infinity]);
+  const pStem = planRoofJoins(tHouse, 0, tInfos);
+  const pBar = planRoofJoins(tHouse, 1, tInfos);
+  assert.equal(pStem.vergeHi, false);
+  assert.equal(pStem.hipCaps.length, 0);
+  assert.equal(pBar.notches[-1].length, 1);
+  assert.ok(Math.abs(pBar.notches[-1][0].center - 0) < 1e-6);
+  assert.ok(Math.abs(pBar.notches[-1][0].tMeet - 1) < 1e-6);
 });
