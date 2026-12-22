@@ -192,14 +192,14 @@ async function boot() {
       villagers.sync(paths, villagerHomes(world), villagerVisits(world));
     }
     if (world.version !== seenVersion && sinceSync > 0.3) { seenVersion = world.version; sinceSync = 0;
-      const homes = villagerHomes(world);
+      const homes = villagerHomes(world), visits = villagerVisits(world);
       sloop.replan(world);
       smuggling.replan(world, lookoutLanterns(world), homes, sloop.berth, paths);
       const schools = planSchools(world, seagrassCells(world));
       fish.plan(schools);
-      harbour.plan(world, villagers.people, schools, id => app.chimney(id));
+      harbour.plan(world, villagers.people, schools, id => app.chimney(id), homes, visits);
     }
-    villagers.update(paths, dt);
+    villagers.update(paths, dt, app.hour);
     const resident = tools.resident;
     if (resident && (resident.gone || !resident.vis || !villagers.people.includes(resident))) {
       street.exit(); tools.select(null);
@@ -274,7 +274,7 @@ async function boot() {
     updateVillagers(step);
     updateSound(step);
     if (!street.following) { controls.update(step); keepAboveGround(); }
-    harbour.update(app.time, U.night.value, camera);
+    harbour.update(app.time, U.night.value, camera, app.hour);
     tools.frame();
     applyShading();
     pipeline.render();
@@ -296,7 +296,7 @@ async function boot() {
       if (hour !== undefined) { app.hour = hour; ui.refreshTime(); }
       app.update(0); applySky(app.hour); gulls.update(app.time + 3, U.night.value); updateVillagers(0); fish.update(app.time + 3, U.night.value);
       if (!street.following) { controls.update(0); keepAboveGround(); }
-      harbour.update(app.time + 3, U.night.value, camera); tools.frame(); applyShading();
+      harbour.update(app.time + 3, U.night.value, camera, app.hour); tools.frame(); applyShading();
       await renderer.compileAsync(scene, camera).catch(() => {});
       pipeline.render();
       return renderer.domElement.toDataURL("image/png");

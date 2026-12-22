@@ -1,7 +1,8 @@
 import { hullAccess } from "./hull-access.ts";
-import { DECK_Y, type World, type WalkNode, type WalkEdge } from "./world.ts";
+import { DECK_Y, type ShopType, type World, type WalkNode, type WalkEdge } from "./world.ts";
 import { grottoTieAt, grottoDockWalk } from "./grotto.ts";
 import { isShop, shopEntrance, shopBase } from "./shop-rules.ts";
+import { shopActivityAt } from "./shop-life.ts";
 import { isStairs, ropeSag } from "./walkway-rules.ts";
 
 /** The builder knows where landings end. Keep its geometry out of the simulation. */
@@ -34,7 +35,7 @@ function stairHeight(low: number, high: number, progress: number, steps: number)
 export interface Home { house: string; node: string; seed: number; size: number }
 
 export type Phase = "in" | "walk" | "idle" | "out" | "home" | "visit" | "enter" | "inside" | "emerge";
-export interface Visit { id: string; node: string; mode: "linger" | "enter" }
+export interface Visit { id: string; node: string; mode: "linger" | "enter"; type?: ShopType | "hull" | "lighthouse" }
 
 /** Only real walkway ends at an accessible entrance attract residents. */
 export function villagerVisits(world: World): Visit[] {
@@ -52,7 +53,7 @@ export function villagerVisits(world: World): Visit[] {
       y = world.height(point.x, point.z) + 0.2; reach = 0.65;
     } else continue;
     const at = live.find(n => Math.hypot(n.x - point.x, n.z - point.z) < reach && Math.abs(n.y - y) < 0.45);
-    if (at) out.push({ id: p.id, node: at.id, mode: p.type === "market" || p.type === "netYard" || p.type === "lighthouse" ? "linger" : "enter" });
+    if (at) out.push({ id: p.id, node: at.id, mode: p.type === "market" || p.type === "netYard" || p.type === "lighthouse" ? "linger" : "enter", type: p.type });
   }
   return out;
 }
@@ -156,6 +157,7 @@ export class Villagers {
   private homes = new Map<string, Home>();
   private visits = new Map<string, Visit>();
   private r = rand(7);
+  private hour?: number;
   /** People per unit of walkway; see CROWDS. */
   density: number = CROWDS[DEFAULT_CROWD].density;
 
@@ -211,7 +213,8 @@ export class Villagers {
     if (v.phase !== "home") v.phase = "out";
   }
 
-  update(world: Paths, dt: number) {
+  update(world: Paths, dt: number, hour?: number) {
+    this.hour = hour;
     dt = Math.min(dt, 0.25);
     for (const v of this.people) this.step(world, v, dt);
     this.people = this.people.filter(v => !(v.gone && v.phase === "home"));
@@ -273,7 +276,13 @@ export class Villagers {
     let target: string;
     const destinations = [...this.visits.values()].filter(s => reach.includes(s.node) && s.node !== v.from);
     if (destinations.length && this.r() < 0.5) {
-      const dest = destinations[Math.floor(this.r() * destinations.length)];
+      const weights = destinations.map(d => this.hour === undefined || !d.type || d.type === "lighthouse" ? 1 : 0.1 + shopActivityAt(d.type, this.hour));
+      const total = weights.reduce((a, b) => a + b, 0);
+      let pick = this.r() * total, dest = destinations[destinations.length - 1];
+      for (let i = 0; i < destinations.length; i++) {
+        pick -= weights[i];
+        if (pick <= 0) { dest = destinations[i]; break; }
+      }
       target = dest.node; v.visit = dest.id;
     } else if (!atHome && this.r() < 0.3) target = home.node;
     else {
