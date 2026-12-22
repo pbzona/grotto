@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { World } from "@grotto/game/model/world.ts";
 import { carveCove } from "@grotto/game/model/coves.ts";
 import { ambienceMix, type Mix } from "@grotto/game/model/ambience.ts";
+import type { VenueCue } from "@grotto/game/model/shop-life.ts";
 
 const cove = () => { const w = new World(); carveCove(w); return w; };
 const inRange = (m: Mix) => Object.values(m).every(v => v >= 0 && v <= 1 && Number.isFinite(v));
@@ -38,4 +39,25 @@ test("ambience: decks creak, people whistle, a lighthouse rings a bell", () => {
   w.props.set("lh", { id: "lh", type: "lighthouse", x: 5, z: 5, rot: 0, seed: 1 });
   const busy = ambienceMix(w, { ...l, people: [{ x: 24, z: 30, vis: 1 }, { x: 25, z: 30, vis: 1 }] });
   assert.ok(busy.creaks > 0.2 && busy.voices > 0.2 && busy.bell > 0);
+});
+
+test("ambience: active connected shops, taverns and sailing boats weight bustle, craft and creaks", () => {
+  const w = cove();
+  const venues: VenueCue[] = [
+    { id: "mkt", type: "market", node: "n1", connected: true, x: 24, y: 1, z: 30, seed: 0.1 },
+    { id: "yd", type: "boatyard", node: "n2", connected: true, x: 25, y: 1, z: 30, seed: 0.2 },
+    { id: "tav", type: "hull", node: "n3", connected: true, x: 24, y: 1, z: 30, seed: 0.3 },
+    { id: "dead", type: "market", node: null, connected: false, x: 24, y: 1, z: 30, seed: 0.4 },
+  ];
+  const midday = ambienceMix(w, { x: 24, z: 30, dist: 10, night: 0, hour: 12, venues });
+  const night = ambienceMix(w, { x: 24, z: 30, dist: 10, night: 1, hour: 21, venues });
+  const far = ambienceMix(w, { x: 4, z: 4, dist: 10, night: 0, hour: 12, venues });
+  const silent = ambienceMix(w, { x: 24, z: 30, dist: 10, night: 0, hour: 12, venues: [venues[3]] });
+  const sailing = ambienceMix(w, { x: 24, z: 30, dist: 10, night: 0, hour: 12, sailing: 1.6 });
+  assert.ok(inRange(midday) && inRange(night) && inRange(sailing));
+  assert.ok(midday.bustle > 0.4 && midday.craft > 0.4, "midday market and boatyard are audible nearby");
+  assert.ok(night.bustle > 0.4 && night.craft === 0, "evening tavern stays lively while boatyard sleeps");
+  assert.equal(far.bustle, 0);
+  assert.equal(silent.bustle, 0);
+  assert.ok(sailing.creaks > ambienceMix(w, { x: 24, z: 30, dist: 10, night: 0, hour: 12 }).creaks);
 });

@@ -17,7 +17,7 @@ export class Ambience {
   private surf!: GainNode; private wind!: GainNode; private insects!: GainNode;
   private noise!: AudioBuffer;
   private mix: Mix | null = null;
-  private timers: Record<string, number> = { gulls: 3, creaks: 5, voices: 9, owl: 14, bell: 20, ropes: 7, cricket: 0 };
+  private timers: Record<string, number> = { gulls: 3, creaks: 5, voices: 9, owl: 14, bell: 20, ropes: 7, bustle: 8, craft: 10, cricket: 0 };
   private on: boolean;
 
   constructor(on = readSound()) {
@@ -110,6 +110,8 @@ export class Ambience {
     if (due("voices", mix.voices, [12, 26])) this.whistle(mix.voices);
     if (due("owl", mix.owl, [16, 34])) this.owl(mix.owl);
     if (due("bell", mix.bell, [18, 40])) this.bell(mix.bell);
+    if (due("bustle", mix.bustle, [7, 15])) this.chime(mix.bustle);
+    if (due("craft", mix.craft, [6, 14])) this.knock(mix.craft);
     if (due("cricket", mix.insects, [0.5, 0.9])) this.cricket();
   }
 
@@ -188,6 +190,29 @@ export class Ambience {
       const { o, e } = this.tone(out, "sine", t, d);
       o.frequency.value = f * m;
       this.env(e.gain, t, a, 0.005, 0, d);
+    }
+  }
+  /** Warm pottery/glass clink from a lively market stall or evening tavern. */
+  private chime(level: number) {
+    const ctx = this.ctx!, out = this.voice(0.028 * level), t0 = ctx.currentTime + 0.05;
+    const base = rand(680, 960);
+    for (let i = 0; i < 2; i++) {
+      const t = t0 + i * rand(0.11, 0.19), { o, e } = this.tone(out, "triangle", t, 0.28);
+      o.frequency.setValueAtTime(base * (i ? 1.25 : 1), t);
+      this.env(e.gain, t, 1, 0.008, 0.02, 0.25);
+    }
+  }
+  /** Soft wooden mallet knocks carrying across the harbour from a boatyard or net yard. */
+  private knock(level: number) {
+    const ctx = this.ctx!, t0 = ctx.currentTime + 0.05;
+    const f = ctx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = rand(360, 520); f.Q.value = 3;
+    f.connect(this.voice(0.06 * level));
+    const hits = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < hits; i++) {
+      const t = t0 + i * rand(0.22, 0.34), { o, e } = this.tone(f, "triangle", t, 0.08);
+      o.frequency.setValueAtTime(rand(150, 210), t);
+      o.frequency.exponentialRampToValueAtTime(90, t + 0.07);
+      this.env(e.gain, t, 1, 0.004, 0.01, 0.065);
     }
   }
   /** One cricket chirp: three quick pulses of a high trill. */
