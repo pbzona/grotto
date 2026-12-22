@@ -308,6 +308,23 @@
     ok('JSON import restores cove metadata, world and hour', snapshot() === original);
   }
   {
+    // Targeted structure caches: recoloring a house or placing one prop skips rebuilding walks and unrelated props.
+    reset();
+    const h = [...w.houses.values()][0];
+    const s0 = { ...a.cacheStats };
+    a.ops.editHouse(h.id, 0, { kind: 'palette', value: (h.palette + 1) % 8 });
+    a.changed({ structures: true }); a.update(0);
+    ok('house cosmetic edit rebuilds only that house, not walks or props',
+      a.cacheStats.houses === s0.houses + 1 && a.cacheStats.walks === s0.walks && a.cacheStats.props === s0.props,
+      JSON.stringify({ before: s0, after: a.cacheStats }));
+    const s1 = { ...a.cacheStats };
+    const placed = a.ops.placeProp('barrels', 12, 26, 0, 0.25);
+    if (placed.ok) { a.recordChange(placed.change); a.update(0); }
+    ok('placing a prop builds only that prop, not houses or walks',
+      placed.ok && a.cacheStats.props === s1.props + 1 && a.cacheStats.houses === s1.houses && a.cacheStats.walks === s1.walks,
+      JSON.stringify({ before: s1, after: a.cacheStats }));
+  }
+  {
     const { UI } = await import('/src/editor/ui/ui.ts');
     const getItem = Storage.prototype.getItem, setItem = Storage.prototype.setItem;
     Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError'); };

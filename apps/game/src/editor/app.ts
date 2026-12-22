@@ -1,8 +1,10 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { passages } from "../model/passages.ts";
-import { nearWalls, World } from "../model/world.ts";
+import { nearWalls, World, type Prop } from "../model/world.ts";
 import { carveCove, COVES, type CoveKind } from "../model/coves.ts";
+import { isGreenery, isLandmark, isShop, shopBase } from "../model/shop-rules.ts";
+import { hullAccess } from "../model/hull-access.ts";
 import { Terrain } from "../scene/terrain.ts";
 import type { Materials } from "../scene/materials.ts";
 import { LightMap } from "../scene/lighting.ts";
@@ -10,10 +12,10 @@ import { MeshBuilder, mergeParts, type Part, type Light, type Face } from "../ge
 import { buildHouse, type HouseBuild } from "../geometry/houses.ts";
 import { seedCove, seedStarter } from "../model/seed.ts";
 import { buildWalks } from "../geometry/walks.ts";
-import { buildProps } from "../geometry/props.ts";
+import { buildOneProp, climbWall, type PropBuild } from "../geometry/props.ts";
 import { buildBoat, updateBoat, type Boat } from "../geometry/boats.ts";
 import { stringLights, washingLines, buildScatter } from "../geometry/scatter.ts";
-import { PROP_INFO } from "../model/prop-rules.ts";
+import { PROP_INFO, greeneryHidden, propBase } from "../model/prop-rules.ts";
 import { Edits } from "../model/edits.ts";
 import { WorldOps, type WorldChange } from "../model/world-ops.ts";
 import { PlacementEffects } from "../scene/placement-effects.ts";
@@ -178,9 +180,11 @@ export class App {
   interacting = false;
   private houseCache = new Map<string, { key: string; part: Part; b: Omit<HouseBuild, "mb"> }>();
   chimney(id: string) { return this.houseCache.get(id)?.b.chimney; }
-  private restCache: { key: string; part: Part; b: Omit<HouseBuild, "mb"> } | null = null;
+  private walkCache: { key: string; part: Part; b: PropBuild } | null = null;
+  private propCache = new Map<string, { key: string; part: Part; b: PropBuild }>();
   private scatterCache: { key: string; part: Part } | null = null;
   private boatCache = new Map<string, { key: string; boat: Boat }>();
+  cacheStats = { houses: 0, walks: 0, props: 0, scatter: 0 };
   lastBuildMs = 0;
 
   buildStructures() {
@@ -188,41 +192,93 @@ export class App {
     const w = this.world;
     const parts: Part[] = [];
     const out: Omit<HouseBuild, "mb"> & { faces: Face[] } = { lights: [], anchors: [], foam: [], faces: [] };
-    const merge = (b: Omit<HouseBuild, "mb">) => { out.lights.push(...b.lights); out.anchors.push(...b.anchors); out.foam.push(...b.foam); out.faces.push(...b.faces ?? []); };
+    const merge = (b: { lights: Light[]; anchors?: HouseBuild["anchors"]; foam: HouseBuild["foam"]; faces?: Face[] }) => {
+      out.lights.push(...b.lights);
+      if (b.anchors) out.anchors.push(...b.anchors);
+      out.foam.push(...b.foam);
+      if (b.faces) out.faces.push(...b.faces);
+    };
     const liveNodes = [...w.nodes.values()].filter(n => w.edgesOf(n.id).length);
     // houses: each cached on its own description, the terrain and the walkways that can open doors in it
-    const seen = new Set<string>();
+    const seenHouses = new Set<string>();
+    const houseSigs: string[] = [];
+    const walkHouseSigs: string[] = [];
     for (const h of w.houses.values()) {
-      seen.add(h.id);
+      seenHouses.add(h.id);
       const near = liveNodes.filter(n => nearWalls(h, n.x, n.z, 1.2));
       // A long walk can open a passage while both endpoints lie far from the walls.
       const cuts = h.volumes.length > 1 ? JSON.stringify([...passages(w, h)]) : "";
-      const key = JSON.stringify(h) + "|" + this.terrainVersion + "|" + JSON.stringify(near) + "|" + cuts;
+      const hSig = JSON.stringify(h);
+      houseSigs.push(hSig);
+      if (near.length || h.volumes.length > 1) {
+        const { id, frame, seed, foundation, benchY, extension, volumes } = h;
+        walkHouseSigs.push(JSON.stringify({ id, frame, seed, foundation, benchY, extension, volumes }));
+      }
+      const key = `${hSig}|${this.terrainVersion}|${JSON.stringify(near)}|${cuts}`;
       let c = this.houseCache.get(h.id);
       if (!c || c.key !== key) {
         const hb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
         buildHouse(w, h, hb);
         c = { key, part: hb.mb.freeze(), b: { chimney: hb.chimney, lights: hb.lights, anchors: hb.anchors, foam: hb.foam, faces: hb.faces } };
         this.houseCache.set(h.id, c);
+        this.cacheStats.houses++;
       }
       parts.push(c.part); merge(c.b);
     }
-    for (const id of [...this.houseCache.keys()]) if (!seen.has(id)) this.houseCache.delete(id);
-    // walkways + props
+    for (const id of [...this.houseCache.keys()]) if (!seenHouses.has(id)) this.houseCache.delete(id);
+
+    // walkways: rebuild only when the graph, terrain, landmarks, or walkway-touching house shells change
     const walkSig = JSON.stringify([...w.nodes.values()]) + JSON.stringify([...w.edges.values()]);
-    const restKey = walkSig + JSON.stringify([...w.props.values()]) + "|" + this.terrainVersion + "|" + JSON.stringify([...w.houses.values()]);
-    if (!this.restCache || this.restCache.key !== restKey) {
-      const rb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
-      buildWalks(w, rb.mb, rb);
-      buildProps(w, rb.mb, rb);
-      this.restCache = { key: restKey, part: rb.mb.freeze(), b: { lights: rb.lights, anchors: [], foam: rb.foam } };
+    const landmarkSigs: string[] = [];
+    const propSigs: string[] = [];
+    const seenProps = new Set<string>();
+    const propKey = (p: Prop, plain: string): string => {
+      const base = `${plain}|${this.terrainVersion}`;
+      if (p.type === "grotto") return base;
+      if (p.type === "hull") return `${base}|${hullAccess(w, p).landing.y}`;
+      if (isShop(p.type)) return `${base}|${shopBase(w, p)}`;
+      if (p.type === "bougainvillea") return `${base}|${JSON.stringify(climbWall(w, p))}`;
+      if (isGreenery(p.type)) return base;
+      const y = propBase(w, p);
+      return p.type === "nets" || p.type === "laundry" || p.type === "fruitGarland" ? `${base}|${y}|${walkSig}` : `${base}|${y}`;
+    };
+    for (const p of w.props.values()) {
+      const { carved: _, ...rest } = p;
+      const plain = JSON.stringify(rest);
+      propSigs.push(plain);
+      if (isLandmark(p.type)) landmarkSigs.push(plain);
+      if (PROP_INFO[p.type]?.water || greeneryHidden(w, p)) continue;
+      seenProps.add(p.id);
+      const key = propKey(p, plain);
+      let c = this.propCache.get(p.id);
+      if (!c || c.key !== key) {
+        const mb = new MeshBuilder();
+        const pb: PropBuild = { lights: [], foam: [] };
+        buildOneProp(w, mb, p, pb);
+        c = { key, part: mb.freeze(), b: pb };
+        this.propCache.set(p.id, c);
+        this.cacheStats.props++;
+      }
+      parts.push(c.part); merge(c.b);
     }
-    parts.push(this.restCache.part); merge(this.restCache.b);
+    for (const id of [...this.propCache.keys()]) if (!seenProps.has(id)) this.propCache.delete(id);
+
+    const walkKey = `${walkSig}|${this.terrainVersion}|${walkHouseSigs.join(";")}|${landmarkSigs.join(";")}`;
+    if (!this.walkCache || this.walkCache.key !== walkKey) {
+      const mb = new MeshBuilder();
+      const wb: PropBuild = { lights: [], foam: [] };
+      buildWalks(w, mb, wb);
+      this.walkCache = { key: walkKey, part: mb.freeze(), b: wb };
+      this.cacheStats.walks++;
+    }
+    parts.push(this.walkCache.part); merge(this.walkCache.b);
+
     // natural scatter keeps clear of everything; it catches up once a drag ends
-    const scKey = restKey + w.paint.length + hashBytes(w.paint);
+    const scKey = `${walkSig}|${this.terrainVersion}|${houseSigs.join(";")}|${propSigs.join(";")}|${w.paint.length}|${hashBytes(w.paint)}`;
     if (!this.scatterCache || (this.scatterCache.key !== scKey && !this.interacting)) {
       const sm = new MeshBuilder(); buildScatter(w, sm);
       this.scatterCache = { key: scKey, part: sm.freeze() };
+      this.cacheStats.scatter++;
     } else if (this.scatterCache.key !== scKey) this.dirtyLater = true;
     parts.push(this.scatterCache.part);
     const smb = new MeshBuilder();
