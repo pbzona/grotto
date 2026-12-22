@@ -1,23 +1,32 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import type { Villager } from "../model/villagers.ts";
+import type { Paths, Villager } from "../model/villagers.ts";
+import { startStroll, stepStroll, type StrollState } from "../model/stroll.ts";
 import { EYE_HEIGHT, figureScale } from "../scene/life.ts";
 
-/** Own the perspective camera only for the duration of a walk. */
+const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+
+/** Own the perspective camera only for the duration of a walk (following a villager or strolling freely). */
 export class StreetView {
   private map?: { position: THREE.Vector3; target: THREE.Vector3; rotation: THREE.Quaternion; fov: number; near: number };
   private overlay = document.createElement("div");
+  private prompt!: HTMLSpanElement;
   private drag?: { id: number; x: number; y: number };
+  private keys = new Set<string>();
   private heading = 0;
   private yaw = 0;
   private pitch = 0;
   private linger = 0;
   following?: Villager;
+  stroll?: StrollState;
+
+  get active() { return !!(this.following || this.stroll); }
 
   constructor(private camera: THREE.PerspectiveCamera, private controls: OrbitControls) {
     const el = this.overlay;
     el.id = "street-view";
-    el.innerHTML = `<div class="card">Drag to look around <button class="chip">Back to map · Esc</button></div>`;
+    el.innerHTML = `<div class="card"><span></span> <button class="chip">Back to map · Esc</button></div>`;
+    this.prompt = el.querySelector("span")!;
     el.querySelector("button")!.onclick = () => this.exit();
     el.onpointerdown = e => {
       if (e.target !== el || this.drag) return;
@@ -35,14 +44,20 @@ export class StreetView {
       if (this.drag?.id === e.pointerId) { this.drag = undefined; this.linger = 1; }
     };
     window.addEventListener("keydown", e => {
-      if (!this.following) return;
+      if (!this.active) return;
       e.stopImmediatePropagation();
-      if (e.key === "Escape") { e.preventDefault(); this.exit(); }
+      if (e.key === "Escape") { e.preventDefault(); this.exit(); return; }
+      if (MOVE_KEYS.has(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, true);
+    window.addEventListener("keyup", e => {
+      if (this.keys.size) this.keys.delete(e.code);
+    }, true);
+    const clearKeys = () => this.keys.clear();
+    window.addEventListener("blur", clearKeys);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) clearKeys(); });
   }
 
-  enter(v: Villager) {
-    if (this.following || v.gone || !v.vis) return;
+  private captureCamera() {
     const { camera, controls } = this;
     this.map = { position: camera.position.clone(), target: controls.target.clone(), rotation: camera.quaternion.clone(), fov: camera.fov, near: camera.near };
     // Consume residual orbit inertia before taking over, not after restoring the map.
@@ -52,27 +67,71 @@ export class StreetView {
     controls.enableDamping = damping;
     controls.enabled = false;
     camera.fov = 70; camera.near = 0.035; camera.updateProjectionMatrix();
-    this.following = v;
-    this.heading = v.heading;
-    this.yaw = this.pitch = this.linger = 0;
     document.body.classList.add("walking");
     document.body.append(this.overlay);
+  }
+
+  enter(v: Villager) {
+    if (this.active || v.gone || !v.vis) return;
+    this.captureCamera();
+    this.following = v;
+    this.stroll = undefined;
+    this.heading = v.heading;
+    this.yaw = this.pitch = this.linger = 0;
+    this.prompt.textContent = "Drag to look around · WASD to walk freely";
     this.update(0);
   }
 
-  update(dt: number) {
-    const v = this.following;
-    if (!v) return;
-    const turn = v.heading - this.heading;
-    this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * dt));
-    if (!this.drag && (this.linger -= dt) <= 0) {
-      this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)) * Math.exp(-4 * dt);
-      this.pitch *= Math.exp(-4 * dt);
-    }
+  enterWalk(paths: Paths, target: { kind: "node" | "edge"; id: string }) {
+    const start = startStroll(paths, target);
+    if (!start) return false;
+    if (!this.active) this.captureCamera();
+    this.following = undefined;
+    this.stroll = start;
+    this.yaw = start.yaw;
+    this.pitch = this.linger = 0;
+    this.prompt.textContent = "WASD / arrows to walk · Drag to look around";
+    this.update(0, paths);
+    return true;
+  }
+
+  update(dt: number, paths?: Paths) {
     const c = this.camera;
-    c.position.set(v.x, v.y + EYE_HEIGHT * figureScale(v.seed), v.z);
-    // Villagers face local +Z, whereas a Three camera looks down -Z.
-    c.rotation.set(this.pitch - 0.075, this.heading + Math.PI + this.yaw, 0, "YXZ");
+    const v = this.following;
+    if (v) {
+      // Pressing a movement key while following a resident steps off onto their walkway.
+      if (this.keys.size && paths) {
+        const start = startStroll(paths, { kind: "node", id: v.from }, this.heading + this.yaw);
+        if (start) {
+          this.following = undefined;
+          this.stroll = start;
+          this.yaw = start.yaw;
+          this.prompt.textContent = "WASD / arrows to walk · Drag to look around";
+        }
+      } else {
+        const turn = v.heading - this.heading;
+        this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * dt));
+        if (!this.drag && (this.linger -= dt) <= 0) {
+          this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)) * Math.exp(-4 * dt);
+          this.pitch *= Math.exp(-4 * dt);
+        }
+        c.position.set(v.x, v.y + EYE_HEIGHT * figureScale(v.seed), v.z);
+        // Villagers face local +Z, whereas a Three camera looks down -Z.
+        c.rotation.set(this.pitch - 0.075, this.heading + Math.PI + this.yaw, 0, "YXZ");
+        c.getWorldDirection(this.controls.target).add(c.position);
+        return;
+      }
+    }
+    if (!this.stroll || !paths) return;
+    const k = this.keys;
+    const forward = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
+    const strafe = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+    this.stroll.yaw = this.yaw;
+    const next = stepStroll(paths, this.stroll, forward, strafe, dt);
+    if (!next) { this.exit(); return; }
+    this.stroll = next;
+    c.position.set(next.x, next.y + EYE_HEIGHT, next.z);
+    c.rotation.set(this.pitch - 0.05, next.yaw + Math.PI, 0, "YXZ");
     c.getWorldDirection(this.controls.target).add(c.position);
   }
 
@@ -84,7 +143,8 @@ export class StreetView {
     camera.updateMatrixWorld();
     camera.fov = m.fov; camera.near = m.near; camera.updateProjectionMatrix();
     controls.target.copy(m.target); controls.enabled = true;
-    this.map = this.drag = this.following = undefined;
+    this.map = this.drag = this.following = this.stroll = undefined;
+    this.keys.clear();
     this.overlay.remove();
     document.body.classList.remove("walking");
   }

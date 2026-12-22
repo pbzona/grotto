@@ -49,6 +49,18 @@
   ok('touch exit restores the map too', restored());
   follow(); v.phase = 'enter'; v.vis = 0.1; g.updateVillagers(0.2);
   ok('going indoors ends street view and clears selection', restored() && !tools.resident && !panel.isConnected);
+  // Free street view from a selected walkway edge: walk with W, restore on Esc, and exit if deleted.
+  const edge = [...g.world.edges.values()].find(e => e.style === 'deck');
+  tools.select({ kind: 'edge', id: edge.id });
+  document.querySelector('#panel [aria-label="Street view"]').click();
+  const walkStart = camera.position.clone();
+  ok('free street view enters on a selected walkway', state().streetView && !controls.enabled);
+  window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' }));
+  for (let i = 0; i < 6; i++) g.updateVillagers(0.1);
+  window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' }));
+  ok('holding W walks along the walkway', walkStart.distanceTo(camera.position) > 0.5);
+  key('Escape');
+  ok('Escape exits free street view cleanly', restored());
   ok('inspection never edits the saved world', saved === JSON.stringify(g.world.save()));
   return results.join('\n');
 })()
