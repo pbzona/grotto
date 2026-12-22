@@ -228,7 +228,13 @@ async function boot() {
     sinceMix += dt;
     if (sinceMix > 0.4 && sound.enabled) {
       sinceMix = 0;
-      heard = ambienceMix(world, { x: controls.target.x, z: controls.target.z, dist: camera.position.distanceTo(controls.target), night: U.night.value, people: villagers.people, sailing: sloop.moving ? 1 : 0 });
+      heard = ambienceMix(world, {
+        x: controls.target.x, z: controls.target.z,
+        dist: camera.position.distanceTo(controls.target),
+        night: U.night.value, hour: app.hour,
+        people: villagers.people, venues: harbour.venues,
+        sailing: (sloop.moving ? 1 : 0) + skiffs.moving * 0.6,
+      });
     }
     sound.update(dt, heard);
   }
