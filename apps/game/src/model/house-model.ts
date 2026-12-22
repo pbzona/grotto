@@ -18,7 +18,7 @@ export const PALETTES: Palette[] = [
   { name: "Seaglass", wall: "#86b3a4", trim: "#f0e4c6", roof: "#b8603f" },
   { name: "Lime", wall: "#f1ead8", trim: "#3f8783", roof: "#c96b43" },
 ];
-export interface Bay { vi: number; side: number; floor: number; a: [number, number]; b: [number, number]; n: [number, number]; key: string; kind: "window" | "wall" | "door"; y0: number }
+export interface Bay { vi: number; side: number; floor: number; a: [number, number]; b: [number, number]; n: [number, number]; key: string; kind: "window" | "wall" | "door"; y0: number; blocked?: boolean }
 export interface Layout { passages: Map<number, Passage>; base: number; gmin: number; gmax: number; over: boolean; stilts: boolean; plinth: boolean; rock: boolean; bays: Bay[]; lean: [number, number]; top: number; lived: boolean }
 
 export const SIDES: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
@@ -41,6 +41,74 @@ export const vkind = (v: Volume) => v.kind ?? "room";
 
 /** Storeys that have walls: a lookout's top storey is its open deck. */
 export const walledFloors = (v: Volume) => vkind(v) === "lookout" ? Math.max(1, v.floors - 1) : v.floors;
+/** Roof profile: t=0 at the eave, 1 at the ridge. Negative curve = upswept (concave) eaves. */
+export const roofProfile = (t: number, curve: number) =>
+  t + curve * 0.22 * Math.sin(Math.PI * t) + (curve < 0 ? -curve * 0.06 * (1 - t) * (1 - t) * (1 - t) : 0);
+
+/** Vertical span [lo, hi] of a volume's roof at local point (x, z), or null if outside its roof footprint. */
+export function roofHeightAt(v: Volume, yb: number, x: number, z: number, pad = 0.05): { lo: number; hi: number } | null {
+  const kind = vkind(v);
+  if (kind === "lookout") {
+    const m = LOOKOUT_DECK + 0.25;
+    if (x < v.x0 - m || x > v.x1 + m || z < v.z0 - m || z > v.z1 + m) return null;
+    const r = lookoutRoof(v);
+    return { lo: yb, hi: yb + r.posts + r.rise };
+  }
+  const roofType = kind === "tower" ? "hip" : v.roof;
+  if (roofType === "flat") {
+    if (x < v.x0 - pad || x > v.x1 + pad || z < v.z0 - pad || z > v.z1 + pad) return null;
+    return { lo: yb - 0.14, hi: yb + 0.08 };
+  }
+  const w = v.x1 - v.x0, d = v.z1 - v.z0, alongX = v.ridgeX ?? w >= d;
+  const cx = (v.x0 + v.x1) / 2, cz = (v.z0 + v.z1) / 2;
+  const lenA = alongX ? w : d, span = alongX ? d : w, half = span / 2;
+  const da = alongX ? x - cx : z - cz, dc = alongX ? z - cz : x - cx;
+  const ov = v.overhang, endOv = ov * 0.7, rise = ridgeRise(v);
+  let t: number;
+  if (roofType === "gable") {
+    if (Math.abs(da) > lenA / 2 + endOv + pad || Math.abs(dc) > half + ov + pad) return null;
+    t = Math.max(0, Math.min(1, 1 - Math.abs(dc) / (half + ov)));
+  } else if (roofType === "shed") {
+    if (Math.abs(da) > lenA / 2 + endOv + pad || dc < -half - 0.05 - pad || dc > half + ov + pad) return null;
+    t = Math.max(0, Math.min(1, (half + ov - dc) / (span + ov + 0.05)));
+  } else {
+    if (Math.abs(da) > lenA / 2 + ov + pad || Math.abs(dc) > half + ov + pad) return null;
+    const ridgeHalf = Math.max(0, lenA / 2 - half);
+    const tA = Math.abs(da) <= ridgeHalf ? 1 : Math.max(0, Math.min(1, (lenA / 2 + ov - Math.abs(da)) / (half + ov)));
+    const tC = Math.max(0, Math.min(1, 1 - Math.abs(dc) / (half + ov)));
+    t = Math.min(tA, tC);
+  }
+  return { lo: yb - 0.14, hi: yb + 0.08 + rise * roofProfile(t, v.curve) };
+}
+
+/** True when an adjoining volume's roof or gable intersects this bay's window/opening zone. */
+function bayBlockedByRoof(
+  h: House, vi: number, a: [number, number], b: [number, number], n: [number, number],
+  y0: number, base: number, openings: Map<number, Passage>,
+) {
+  if (h.volumes.length < 2) return false;
+  const bw = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (bw < 1e-4) return false;
+  const ux = (b[0] - a[0]) / bw, uz = (b[1] - a[1]) / bw;
+  const ow = Math.min(0.5, bw * 0.48);
+  const s0 = Math.max(0, (bw - ow) / 2 - 0.08), s1 = Math.min(bw, (bw + ow) / 2 + 0.08);
+  const winLo = y0 + 0.32, winHi = y0 + 0.98;
+  for (let oi = 0; oi < h.volumes.length; oi++) {
+    if (oi === vi) continue;
+    const other = h.volumes[oi];
+    const p = openings.get(oi);
+    const yb = base + (p ? passageLift(p, base) : 0) + walledFloors(other) * FLOOR_H;
+    for (const out of [0.06, 0.25]) {
+      for (let i = 0; i <= 4; i++) {
+        const s = s0 + (s1 - s0) * (i / 4);
+        const span = roofHeightAt(other, yb, a[0] + ux * s + n[0] * out, a[1] + uz * s + n[1] * out);
+        if (span && span.hi > winLo && span.lo < winHi) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** How far a pitched roof climbs from its seat on the walls to the ridge. A tower always wears a steep hip. */
 export function ridgeRise(v: Volume) {
   const tower = vkind(v) === "tower", w = v.x1 - v.x0, d = v.z1 - v.z0;
@@ -243,13 +311,19 @@ export function houseLayout(world: World, h: House, local = false): Layout {
           const t0 = r0 + b * bw, t1 = t0 + bw;
           const slot = Math.round((t0 + t1));
           const key = `${s}:${f}:${slot}`;
-          let kind2: Bay["kind"] = bw < 0.7 || vkind(v) === "tower" && f === 0 ? "wall" : hsh(h.seed * 13.1 + vi * 7.7 + s * 3.3 + f * 1.9 + slot * 0.71) < 0.64 ? "window" : "wall";
-          if (doorBays.has(b)) kind2 = "door";
-          const o = v.openings?.[key];
-          if (o) kind2 = o;
+          const a: [number, number] = [L.a[0] + ux * t0, L.a[1] + uz * t0];
+          const bPt: [number, number] = [L.a[0] + ux * t1, L.a[1] + uz * t1];
+          const y0 = base + lift + f * FLOOR_H;
+          const blocked = bayBlockedByRoof(h, vi, a, bPt, L.n, y0, base, openings);
+          let kind2: Bay["kind"] = blocked || bw < 0.7 || vkind(v) === "tower" && f === 0 ? "wall" : hsh(h.seed * 13.1 + vi * 7.7 + s * 3.3 + f * 1.9 + slot * 0.71) < 0.64 ? "window" : "wall";
+          if (!blocked) {
+            if (doorBays.has(b)) kind2 = "door";
+            const o = v.openings?.[key];
+            if (o) kind2 = o;
+          }
           bays.push({
-            vi, side: s, floor: f, key, kind: kind2, y0: base + lift + f * FLOOR_H,
-            a: [L.a[0] + ux * t0, L.a[1] + uz * t0], b: [L.a[0] + ux * t1, L.a[1] + uz * t1], n: L.n,
+            vi, side: s, floor: f, key, kind: kind2, y0,
+            a, b: bPt, n: L.n, ...(blocked ? { blocked: true } : {}),
           });
         }
         k = e;
@@ -261,7 +335,7 @@ export function houseLayout(world: World, h: House, local = false): Layout {
     const { x: cx, z: cz } = houseLocal(h, N / 2, N * 0.62);
     let best: Bay | null = null, bs = -Infinity;
     for (const b of bays) {
-      if (b.floor !== 0 || b.b[0] === b.a[0] && b.b[1] === b.a[1]) continue;
+      if (b.blocked || b.floor !== 0 || b.b[0] === b.a[0] && b.b[1] === b.a[1]) continue;
       if (h.volumes[b.vi].openings?.[b.key] === "window" || h.volumes[b.vi].openings?.[b.key] === "wall") continue;
       const mx = (b.a[0] + b.b[0]) / 2, mz = (b.a[1] + b.b[1]) / 2;
       const dx = cx - mx, dz = cz - mz, dl = Math.hypot(dx, dz) || 1;
@@ -275,7 +349,7 @@ export function houseLayout(world: World, h: House, local = false): Layout {
   // walls that open onto a lower part's flat roof get a terrace door on that floor
   const runs = new Map<string, Bay[]>();
   for (const b of bays) {
-    if (b.floor < 1) continue;
+    if (b.blocked || b.floor < 1) continue;
     const mx = (b.a[0] + b.b[0]) / 2 + b.n[0] * 0.3, mz = (b.a[1] + b.b[1]) / 2 + b.n[1] * 0.3;
     const o = h.volumes.find((q, qi) => qi !== b.vi && q.floors === b.floor && q.roof === "flat" && (q.kind ?? "room") === "room" && mx > q.x0 && mx < q.x1 && mz > q.z0 && mz < q.z1);
     if (!o) continue;

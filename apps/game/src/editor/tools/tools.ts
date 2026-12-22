@@ -582,6 +582,7 @@ export class Tools {
       if (off < bd) { bd = off; best = b; }
     }
     if (!best) return false;
+    if (best.blocked) { this.toast("Covered by adjoining roof"); return true; }
     this.app.begin();
     const next = best.kind === "window" ? "wall" : best.kind === "wall" ? (best.floor === 0 ? "door" : "window") : "window";
     const change = this.app.ops.setOpening(id, best.vi, best.key, next);

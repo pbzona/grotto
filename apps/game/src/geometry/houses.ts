@@ -2,7 +2,8 @@ import { arcade, arcadeWalls } from "./arcade.ts";
 import { passageLift } from "../model/passages.ts";
 import { housePoint, World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "../model/world.ts";
 import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3, type Light, type Anchor, type Face } from "./mesh.ts";
-import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, ridgeRise, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Bay } from "../model/house-model.ts";
+import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, roofProfile, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Bay } from "../model/house-model.ts";
+import { ROOF_ROWS, roofSeat, houseRoofInfo, planRoofJoins, subtractSpans, type RoofJoinPlan, type SlopeBound, type SlopeNotch } from "./roof-joins.ts";
 
 /**
  * Parametric houses. A house is a few rectangular volumes plus parameters; everything visible —
@@ -143,6 +144,12 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     wallBay(mb, bay, wm, wc, trim, wood, h, r, out, lay.lived);
   }
   // corner posts, floor bands and eave beams (skip for stone)
+  const ybs = h.volumes.map((v, vi) => {
+    const passage = lay.passages.get(vi);
+    return base + (passage ? passageLift(passage, base) : 0) + walledFloors(v) * FLOOR_H;
+  });
+  const clearances = h.volumes.map((_, vi) => lay.passages.get(vi)?.ceiling ?? -Infinity);
+  const roofInfos = houseRoofInfo(h, ybs, clearances);
   h.volumes.forEach((v, vi) => {
     mb.setOwner(`h:${h.id}:${vi}`);
     mb.xf = frames[vi];
@@ -151,7 +158,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     const passage = lay.passages.get(vi);
     const floorBase = base + (passage ? passageLift(passage, base) : 0);
     const wallBase = passage ? floorBase + FLOOR_H : base;
-    const topY = floorBase + wallFloors * FLOOR_H;
+    const topY = ybs[vi];
     const pitched = kind === "tower" || (kind === "room" && v.roof !== "flat");
     const seat = pitched ? roofSeat(v) : null;
     const tc = kind === "tower" ? stone : h.style === "plank" ? hexRGB(pal.trim, 0.9) : wood;
@@ -172,7 +179,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
     }
     // ---------- roofs ----------
     if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, h, out);
-    else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, passage?.ceiling);
+    else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, clearances[vi], planRoofJoins(h, vi, roofInfos));
     const enclosed = wallFloors - (passage ? 1 : 0);
     if (kind === "room" && enclosed > 0) for (let sd = 0; sd < 4; sd++) {
       const L = sideLine(v, sd, h);
@@ -278,29 +285,7 @@ function flowerBox(mb: MeshBuilder, a: V3, b: V3, n: V3, r: () => number) {
   }
 }
 
-/** Roof profile: t=0 at the eave, 1 at the ridge. Negative curve = upswept (concave) eaves. */
-const profile = (t: number, curve: number) => t + curve * 0.22 * Math.sin(Math.PI * t) + (curve < 0 ? -curve * 0.06 * (1 - t) * (1 - t) * (1 - t) : 0);
-
-const ROOF_ROWS = 7;
-/** Sample the same straight strips as the tiles, at the outer face of the trim.
- * Keep the ridge fixed and limit eave drop only if the wall itself would emerge. */
-function roofSeat(v: Volume) {
-  const w = v.x1 - v.x0, d = v.z1 - v.z0, alongX = v.ridgeX ?? w >= d;
-  const shed = vkind(v) !== "tower" && v.roof === "shed";
-  const run = (alongX ? d : w) / (shed ? 1 : 2);
-  const rise = ridgeRise(v), ov = v.overhang;
-  const sample = (out: number) => {
-    const row = Math.max(0, ov - out) / (run + ov + (shed ? 0.05 : 0)) * ROOF_ROWS;
-    const i = Math.floor(row), f = row - i;
-    return profile(i / ROOF_ROWS, v.curve) * (1 - f) + profile((i + 1) / ROOF_ROWS, v.curve) * f;
-  };
-  const wall = sample(0);
-  const drop = Math.min(0.2, ov * rise / run, (0.045 + rise * wall) / (1 - wall));
-  const clearance = (out: number) => 0.06 - drop + (rise + drop) * sample(out) - 0.015;
-  return { alongX, shed, drop, rise, clearance };
-}
-
-function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => number, roofC: V3, wood: V3, wall: V3, trim: V3, out: HouseBuild, clearance = -Infinity) {
+function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => number, roofC: V3, wood: V3, wall: V3, trim: V3, out: HouseBuild, clearance = -Infinity, join?: RoofJoinPlan) {
   const kind = vkind(v);
   const w = v.x1 - v.x0, d = v.z1 - v.z0;
   const alongX = v.ridgeX ?? w >= d;
@@ -321,12 +306,14 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
   const W = (a: number, c: number, y: number): V3 => [cx + A[0] * a + C[0] * c, y, cz + A[2] * a + C[2] * c];
   const rows = ROOF_ROWS;
   const tile = roofC, under = hexRGB("#6b4a33");
+  const dotA = (p: V3) => p[0] * A[0] + p[2] * A[2];
+  const dn = (p: V3): V3 => [p[0], p[1] - 0.08, p[2]];
   const plane = (E0: V3, E1: V3, R0: V3, R1: V3, out3: V3, lenFn: number) => {
     // rows from eave (t=0) to ridge (t=1); y from the profile
     const pts: V3[][] = [];
     for (let k = 0; k <= rows; k++) {
       const t = k / rows;
-      const y = yE + Ht * profile(t, v.curve);
+      const y = yE + Ht * roofProfile(t, v.curve);
       const p0 = lerp3(E0, R0, t), p1 = lerp3(E1, R1, t);
       pts.push([[p0[0], y, p0[2]], [p1[0], y, p1[2]]]);
     }
@@ -337,7 +324,6 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
       mb.paint(tile, M.tile);
       mb.quad([a0, a1, b1, b0], add(out3, [0, 1.5, 0]), [[ua0, lenFn - s0], [ua1, lenFn - s0], [ub1, lenFn - s1], [ub0, lenFn - s1]]);
       mb.paint(under, M.plank);
-      const dn = (p: V3): V3 => [p[0], p[1] - 0.08, p[2]];
       mb.quad([dn(a0), dn(a1), dn(b1), dn(b0)], [0, -1, 0]);
     }
     // fascia along the eave
@@ -346,35 +332,100 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     mb.quad([e0, e1, [e1[0], e1[1] - 0.13, e1[2]], [e0[0], e0[1] - 0.13, e0[2]]], out3);
     return pts;
   };
-  const dotA = (p: V3) => p[0] * A[0] + p[2] * A[2] + (p[0] * C[0] + p[2] * C[2]) * 0.0;
+  /** Build one gable/shed slope with exact linear end bounds and optional V-notches for T-junctions. */
+  const joinedSlope = (cE: number, cR: number, out3: V3, lo: SlopeBound, hi: SlopeBound, notches: SlopeNotch[]) => {
+    const lenFn = Math.abs(cE - cR);
+    const topOut = add(out3, [0, 1.5, 0]);
+    const at = (t: number, a: number): V3 => W(a, cE + (cR - cE) * t, yE + Ht * roofProfile(t, v.curve));
+    const aLo = (t: number) => lo.eave + (lo.ridge - lo.eave) * t;
+    const aHi = (t: number) => hi.eave + (hi.ridge - hi.eave) * t;
+    const pts: V3[][] = [];
+    for (let k = 0; k <= rows; k++) {
+      const t = k / rows;
+      pts.push([at(t, aLo(t)), at(t, aHi(t))]);
+    }
+    for (let k = 0; k < rows; k++) {
+      const t0 = k / rows, t1 = (k + 1) / rows;
+      const ts = [t0];
+      for (const n of notches) if (n.tMeet > t0 + 1e-4 && n.tMeet < t1 - 1e-4) ts.push(n.tMeet);
+      ts.push(t1);
+      ts.sort((a, b) => a - b);
+      for (let ti = 0; ti < ts.length - 1; ti++) {
+        const ta = ts[ti], tb = ts[ti + 1];
+        if (tb - ta < 1e-5) continue;
+        const loA = aLo(ta), hiA = aHi(ta), loB = aLo(tb), hiB = aHi(tb);
+        const s0 = ta * lenFn, s1 = tb * lenFn;
+        const active = notches.filter(n => ta < n.tMeet - 1e-5);
+        for (let m = 0; m <= active.length; m++) {
+          const lA = m === 0 ? loA : Math.max(loA, active[m - 1].center + active[m - 1].halfWidth * (1 - ta / active[m - 1].tMeet));
+          const rA = m === active.length ? hiA : Math.min(hiA, active[m].center - active[m].halfWidth * (1 - ta / active[m].tMeet));
+          const lB = m === 0 ? loB : Math.max(loB, active[m - 1].center + active[m - 1].halfWidth * (1 - tb / active[m - 1].tMeet));
+          const rB = m === active.length ? hiB : Math.min(hiB, active[m].center - active[m].halfWidth * (1 - tb / active[m].tMeet));
+          const wA = rA - lA, wB = rB - lB;
+          if (wA <= 1e-4 && wB <= 1e-4) continue;
+          if (wA <= 1e-4) {
+            const pA = at(ta, (lA + rA) / 2), b0 = at(tb, lB), b1 = at(tb, rB);
+            mb.paint(tile, M.tile);
+            mb.tri([pA, b1, b0], topOut, [[dotA(pA), lenFn - s0], [dotA(b1), lenFn - s1], [dotA(b0), lenFn - s1]]);
+            mb.paint(under, M.plank);
+            mb.tri([dn(pA), dn(b1), dn(b0)], [0, -1, 0]);
+          } else if (wB <= 1e-4) {
+            const a0 = at(ta, lA), a1 = at(ta, rA), pB = at(tb, (lB + rB) / 2);
+            mb.paint(tile, M.tile);
+            mb.tri([a0, a1, pB], topOut, [[dotA(a0), lenFn - s0], [dotA(a1), lenFn - s0], [dotA(pB), lenFn - s1]]);
+            mb.paint(under, M.plank);
+            mb.tri([dn(a0), dn(a1), dn(pB)], [0, -1, 0]);
+          } else {
+            const a0 = at(ta, lA), a1 = at(ta, rA), b0 = at(tb, lB), b1 = at(tb, rB);
+            mb.paint(tile, M.tile);
+            mb.quad([a0, a1, b1, b0], topOut, [[dotA(a0), lenFn - s0], [dotA(a1), lenFn - s0], [dotA(b1), lenFn - s1], [dotA(b0), lenFn - s1]]);
+            mb.paint(under, M.plank);
+            mb.quad([dn(a0), dn(a1), dn(b1), dn(b0)], [0, -1, 0]);
+          }
+        }
+      }
+    }
+    // fascia along visible (unnotched) eave segments
+    mb.paint(wood, M.plank);
+    const cuts: [number, number][] = notches.map(n => [n.center - n.halfWidth, n.center + n.halfWidth]);
+    for (const [f0, f1] of subtractSpans(lo.eave, hi.eave, cuts)) {
+      const e0 = at(0, f0), e1 = at(0, f1);
+      mb.quad([e0, e1, [e1[0], e1[1] - 0.13, e1[2]], [e0[0], e0[1] - 0.13, e0[2]]], out3);
+    }
+    return pts;
+  };
   const endOv = ov * 0.7;
-  const ridgeY = yE + Ht * profile(1, v.curve);
+  const ridgeY = yE + Ht * roofProfile(1, v.curve);
+  const aL = -lenA / 2 - endOv, aR = lenA / 2 + endOv;
   if (roofType === "gable" || roofType === "shed") {
-    const aL = -lenA / 2 - endOv, aR = lenA / 2 + endOv;
-    const slopes: { cE: number; cR: number; out: V3 }[] = roofType === "gable"
-      ? [{ cE: half + ov, cR: 0, out: C }, { cE: -half - ov, cR: 0, out: scl(C, -1) }]
-      : [{ cE: half + ov, cR: -half - 0.05, out: C }];
+    const vergeLo = join?.vergeLo ?? true, vergeHi = join?.vergeHi ?? true;
+    const slopes: { cE: number; cR: number; out: V3; side: -1 | 1 }[] = roofType === "gable"
+      ? [{ cE: half + ov, cR: 0, out: C, side: 1 }, { cE: -half - ov, cR: 0, out: scl(C, -1), side: -1 }]
+      : [{ cE: half + ov, cR: -half - 0.05, out: C, side: 1 }];
     for (const s of slopes) {
-      const pts = plane(W(aL, s.cE, 0), W(aR, s.cE, 0), W(aL, s.cR, 0), W(aR, s.cR, 0), s.out, Math.abs(s.cE - s.cR));
-      // barge boards along both verges (chunky, trim coloured)
+      const lo = join?.slopeLo[s.side] ?? { eave: aL, ridge: aL };
+      const hi = join?.slopeHi[s.side] ?? { eave: aR, ridge: aR };
+      const pts = joinedSlope(s.cE, s.cR, s.out, lo, hi, join?.notches[s.side] ?? []);
+      // barge boards along exposed verges only (chunky, trim coloured)
       mb.paint(trim, M.plank);
       for (let k = 0; k < rows; k++) for (const e of [0, 1]) {
+        if ((e === 0 && !vergeLo) || (e === 1 && !vergeHi)) continue;
         const p = pts[k][e], q = pts[k + 1][e];
         const dir: V3 = e === 0 ? scl(A, -1) : A;
         mb.quad([[p[0], p[1] + 0.03, p[2]], [q[0], q[1] + 0.03, q[2]], [q[0], q[1] - 0.14, q[2]], [p[0], p[1] - 0.14, p[2]]], dir);
       }
-      // gable-end walls under this slope, clipped to the wall line
+      // gable-end walls under exposed ends only, clipped to the wall line
       mb.paint(h.style === "plank" ? hexRGB(PALETTES[h.palette % PALETTES.length].wall) : wall, h.style === "plank" ? M.plank : M.plaster);
       for (const aw of [-lenA / 2, lenA / 2]) {
+        if ((aw < 0 && !vergeLo) || (aw > 0 && !vergeHi)) continue;
         const dir: V3 = aw < 0 ? scl(A, -1) : A;
         for (let k = 0; k < rows; k++) {
           const ca = s.cE + (s.cR - s.cE) * (k / rows), cb = s.cE + (s.cR - s.cE) * ((k + 1) / rows);
-          const lo = Math.min(Math.abs(ca), Math.abs(cb)), hi = Math.max(Math.abs(ca), Math.abs(cb));
-          if (lo >= half) continue;
+          const loC = Math.min(Math.abs(ca), Math.abs(cb));
+          if (loC >= half) continue;
           const clip = (c: number) => Math.sign(c) * Math.min(Math.abs(c), half);
           const c0 = clip(ca), c1 = clip(cb);
-          const yAt = (c: number) => { const t = (c - s.cE) / (s.cR - s.cE); return yE + Ht * profile(Math.min(1, Math.max(0, t)), v.curve) - 0.08; };
-          void hi;
+          const yAt = (c: number) => { const t = (c - s.cE) / (s.cR - s.cE); return yE + Ht * roofProfile(Math.min(1, Math.max(0, t)), v.curve) - 0.08; };
           mb.quad([W(aw, c0, yb), W(aw, c1, yb), W(aw, c1, yAt(c1)), W(aw, c0, yAt(c0))], dir);
         }
       }
@@ -386,7 +437,21 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     }
     if (roofType === "gable") {
       mb.paint(hexRGB(PALETTES[h.palette % PALETTES.length].roof, 0.78), M.tile);
-      mb.beam(W(aL - 0.02, 0, ridgeY + 0.02), W(aR + 0.02, 0, ridgeY + 0.02), C, 0.09, 0.07);
+      const rLo = join?.ridgeLo ?? (aL - 0.02), rHi = join?.ridgeHi ?? (aR + 0.02);
+      if (rHi - rLo > 0.05) mb.beam(W(rLo, 0, ridgeY + 0.02), W(rHi, 0, ridgeY + 0.02), C, 0.09, 0.07);
+      for (const cap of join?.hipCaps ?? []) {
+        for (let k = 0; k < rows; k++) {
+          const t0 = k / rows, t1 = (k + 1) / rows;
+          const pt = (t: number): V3 => W(
+            cap.a1 + (cap.a0 - cap.a1) * t,
+            cap.c1 + (cap.c0 - cap.c1) * t,
+            yE + Ht * roofProfile(t, v.curve) + 0.02,
+          );
+          const p0 = pt(t0), p1 = pt(t1);
+          const side: V3 = norm([-(p1[2] - p0[2]), 0, p1[0] - p0[0]]);
+          mb.beam(p0, p1, side, 0.08, 0.065);
+        }
+      }
     }
   } else {
     // hip: four planes meeting a (possibly zero-length) ridge
@@ -409,17 +474,23 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
     const a = (hsh(h.seed + v.x1) < 0.5 ? -1 : 1) * lenA * 0.28;
     const c = half * 0.35;
     const t = 1 - c / (half + ov);
-    const yRoof = yE + Ht * profile(t, v.curve);
-    const p = W(a, c, 0);
-    mb.paint(hexRGB(PALETTES[h.palette % PALETTES.length].wall, 1.05), M.plaster);
-    mb.box([p[0] - 0.17, Math.max(yRoof - 0.4, clearance + 0.01), p[2] - 0.17], [p[0] + 0.17, ridgeY + 0.45, p[2] + 0.17]);
-    mb.paint(hexRGB("#8d7f6c"), M.stone);
-    mb.box([p[0] - 0.21, ridgeY + 0.45, p[2] - 0.21], [p[0] + 0.21, ridgeY + 0.52, p[2] + 0.21]);
-    mb.paint(hexRGB("#a55a3a"), M.plain);
-    mb.cyl(p[0], p[2], ridgeY + 0.52, ridgeY + 0.66, 0.06, 0.05, 6);
-    // Keep one smoke source per house, including the mesh's actual lean.
-    const vent: V3 = [p[0], ridgeY + 0.66, p[2]];
-    out.chimney ??= mb.xf ? mb.xf(vent) : vent;
+    const loB = join?.slopeLo[1], hiB = join?.slopeHi[1];
+    const minA = loB ? loB.eave + (loB.ridge - loB.eave) * t : aL;
+    const maxA = hiB ? hiB.eave + (hiB.ridge - hiB.eave) * t : aR;
+    const inNotch = (join?.notches[1] ?? []).some(n => t < n.tMeet && Math.abs(a - n.center) < n.halfWidth * (1 - t / n.tMeet) + 0.25);
+    if (a > minA + 0.22 && a < maxA - 0.22 && !inNotch) {
+      const yRoof = yE + Ht * roofProfile(t, v.curve);
+      const p = W(a, c, 0);
+      mb.paint(hexRGB(PALETTES[h.palette % PALETTES.length].wall, 1.05), M.plaster);
+      mb.box([p[0] - 0.17, Math.max(yRoof - 0.4, clearance + 0.01), p[2] - 0.17], [p[0] + 0.17, ridgeY + 0.45, p[2] + 0.17]);
+      mb.paint(hexRGB("#8d7f6c"), M.stone);
+      mb.box([p[0] - 0.21, ridgeY + 0.45, p[2] - 0.21], [p[0] + 0.21, ridgeY + 0.52, p[2] + 0.21]);
+      mb.paint(hexRGB("#a55a3a"), M.plain);
+      mb.cyl(p[0], p[2], ridgeY + 0.52, ridgeY + 0.66, 0.06, 0.05, 6);
+      // Keep one smoke source per house, including the mesh's actual lean.
+      const vent: V3 = [p[0], ridgeY + 0.66, p[2]];
+      out.chimney ??= mb.xf ? mb.xf(vent) : vent;
+    }
   }
 }
 
