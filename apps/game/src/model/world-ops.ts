@@ -376,36 +376,86 @@ export class WorldOps {
     return { ok: true, value: { node: next, clamped }, change: this.structureChange(path) };
   }
 
-  editEdge(id: string, patch: Partial<Pick<WalkEdge, "style" | "width" | "rail">>): EditResult<WalkEdge> {
-    const edge = this.world.edges.get(id);
-    if (!edge) return { ok: false, why: "Walkway no longer exists" };
+  /** Collect inline, same-style connected edges passing through `id`, stopping at junctions, pads, or style changes. */
+  walkRun(id: string): WalkEdge[] {
+    const start = this.world.edges.get(id);
+    if (!start) return [];
+    const seen = new Set<string>([start.id]);
+    const out: WalkEdge[] = [start];
+    const step = (nodeId: string, prevEdge: WalkEdge) => {
+      let cur = nodeId, prev = prevEdge;
+      for (;;) {
+        const n = this.world.nodes.get(cur);
+        if (!n || n.pad > 0) break;
+        const es = this.world.edgesOf(cur);
+        if (es.length !== 2) break;
+        const next = es[0].id === prev.id ? es[1] : es[0];
+        if (seen.has(next.id) || next.style !== start.style) break;
+        seen.add(next.id);
+        out.push(next);
+        cur = next.a === cur ? next.b : next.a;
+        prev = next;
+      }
+    };
+    step(start.a, start);
+    step(start.b, start);
+    return out;
+  }
+
+  private applyEdgePatch(targets: WalkEdge[], patch: Partial<Pick<WalkEdge, "style" | "width" | "rail">>): EditResult<WalkEdge[]> {
+    if (!targets.length) return { ok: false, why: "Walkway no longer exists" };
     if (patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 0.1 || patch.width > 5) ||
         patch.style !== undefined && !WALK_STYLES.includes(patch.style) ||
         patch.rail !== undefined && typeof patch.rail !== "boolean") return { ok: false, why: "Invalid walkway edit" };
-    const next = { ...edge, ...patch };
     const clear = clearLandmarks(this.world);
-    if (next.style === "path") {
-      const why = pathProblem(this.world, this.world.nodes.get(next.a)!, this.world.nodes.get(next.b)!, next.width);
-      if (why) return { ok: false, why };
+    const updated = targets.map(edge => ({ ...edge, ...patch }));
+    for (const next of updated) {
+      if (next.style === "path") {
+        const why = pathProblem(this.world, this.world.nodes.get(next.a)!, this.world.nodes.get(next.b)!, next.width);
+        if (why) return { ok: false, why };
+      }
     }
     const candidate = previewWorld(this.world);
-    candidate.edges.set(id, next);
-    if (next.width !== edge.width || next.style !== edge.style) {
-      const a = candidate.nodes.get(next.a), b = candidate.nodes.get(next.b);
-      const house = a && b && walkwayHouseProblem(candidate, a, b, next.style, next.width);
-      if (house) return { ok: false, why: house };
-      const why = junctionProblem(candidate, [next.a, next.b], this.world);
+    const affected = new Set<string>();
+    let geometryChanged = false;
+    let path = false;
+    for (let i = 0; i < targets.length; i++) {
+      const edge = targets[i], next = updated[i];
+      candidate.edges.set(edge.id, next);
+      affected.add(next.a); affected.add(next.b);
+      if (next.width !== edge.width || next.style !== edge.style) {
+        geometryChanged = true;
+        const a = candidate.nodes.get(next.a), b = candidate.nodes.get(next.b);
+        const house = a && b && walkwayHouseProblem(candidate, a, b, next.style, next.width);
+        if (house) return { ok: false, why: house };
+      }
+      if (edge.style === "path" || next.style === "path") path = true;
+    }
+    if (geometryChanged) {
+      const why = junctionProblem(candidate, affected, this.world);
       if (why) return { ok: false, why };
     }
-    const path = edge.style === "path" || onPath(candidate, edge.a) || onPath(candidate, edge.b);
+    if (!path) for (const nid of affected) if (onPath(candidate, nid)) { path = true; break; }
     // Converting stone to timber restores the hillside before settling the deck.
     if (path) candidate.rebuildCarving();
-    if (next.style !== "path") settleWalks(candidate, new Set([next.a, next.b]));
+    if (updated.some(e => e.style !== "path")) settleWalks(candidate, affected);
     const why = walkwayClash(candidate, clear) ?? passageChangeProblem(this.world, candidate);
     if (why) return { ok: false, why };
     this.world.nodes = candidate.nodes;
     this.world.edges = candidate.edges;
-    return { ok: true, value: next, change: this.structureChange(path) };
+    return { ok: true, value: updated, change: this.structureChange(path) };
+  }
+
+  editEdge(id: string, patch: Partial<Pick<WalkEdge, "style" | "width" | "rail">>): EditResult<WalkEdge> {
+    const edge = this.world.edges.get(id);
+    if (!edge) return { ok: false, why: "Walkway no longer exists" };
+    const result = this.applyEdgePatch([edge], patch);
+    return result.ok ? { ok: true, value: result.value[0], change: result.change } : result;
+  }
+
+  /** Atomically apply a walkway edit across every inline, same-style span connected to `id`. */
+  editWalkRun(id: string, patch: Partial<Pick<WalkEdge, "style" | "width" | "rail">>): EditResult<WalkEdge[]> {
+    return this.applyEdgePatch(this.walkRun(id), patch);
   }
 
   // ---------- terrain & paint ----------

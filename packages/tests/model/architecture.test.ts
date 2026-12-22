@@ -424,3 +424,36 @@ test("edgesOf adjacency index stays exact across mutations, overlays, rollbacks 
   loaded.clear();
   same(loaded, a.id, b.id);
 });
+
+test("editWalkRun edits a connected same-style run atomically with cliff carving and single-step undo", () => {
+  const { world, ops } = blank(); // flat land at level 8 (y = 1.5)
+  const n0 = ops.addNode(10, 20, 1.7), n1 = ops.addNode(15, 20, 1.7), n2 = ops.addNode(20, 20, 1.7);
+  const n3 = ops.addNode(25, 20, 1.7), n4 = ops.addNode(20, 25, 1.7);
+  const e1 = ops.addEdge(n0, n1, "deck", 1.1, false);
+  const e2 = ops.addEdge(n1, n2, "deck", 1.1, false);
+  // n2 is a 3-way junction, so e3 and e4 are outside e1/e2's inline run.
+  const e3 = ops.addEdge(n2, n3, "deck", 1.1, false);
+  const e4 = ops.addEdge(n2, n4, "deck", 1.1, false);
+  assert.deepEqual(ops.walkRun(e1.id).map(e => e.id).sort(), [e1.id, e2.id].sort());
+
+  const edits = new Edits(world), before = world.save();
+  edits.begin();
+  const carved = ops.editWalkRun(e1.id, { style: "path", rail: true });
+  assert.equal(carved.ok, true);
+  if (carved.ok) assert.deepEqual(carved.change, { structures: true, terrain: true });
+  assert.equal(world.edges.get(e1.id)?.style, "path");
+  assert.equal(world.edges.get(e2.id)?.style, "path");
+  assert.equal(world.edges.get(e2.id)?.rail, true);
+  assert.equal(world.edges.get(e3.id)?.style, "deck", "stops at 3-way junction");
+  assert.equal(world.edges.get(e4.id)?.style, "deck");
+  assert.equal(edits.commit(), true);
+  edits.undo();
+  assert.deepEqual(world.save(), before);
+
+  // Atomic rejection: if one span in a run crosses water, converting the run to cliff path leaves every span unchanged.
+  for (let z = 18; z <= 22; z++) for (let x = 16; x <= 20; x++) world.setLevel(x, z, 0);
+  const waterBefore = world.save();
+  const fail = ops.editWalkRun(e1.id, { style: "path" });
+  assert.equal(fail.ok, false);
+  assert.deepEqual(world.save(), waterBefore);
+});
