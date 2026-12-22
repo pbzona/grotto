@@ -211,5 +211,24 @@
     a.undo(); a.update(0);
     ok(`${type} undoes cleanly inland`, !w.props.size);
   }
+  // Connected bakery chimney smokes in the morning and goes quiet at night; unconnected stays quiet.
+  w.clear(); w.heights.fill(8);
+  const { makeHouse, houseLayout } = await import('/src/model/house-model.ts');
+  const home = makeHouse('h_day', 0.2, [{ x0: 14, z0: 20, x1: 17, z1: 23, floors: 1, roof: 'gable', ridgeX: null, pitch: 1, curve: 0.3, overhang: 0.22 }]);
+  w.houses.set(home.id, home);
+  const bak = a.addProp('bakery', 24, 20, 0, 0.3);
+  a.markAll(); a.update(0); g.updateVillagers(0.4);
+  g.harbour.update(1, 0, g.camera, 8);
+  const unconnectedVents = g.harbour.vents.filter(v => v.venue?.id === bak.id).length;
+  const door = a.addNode(17.5, 21.5, houseLayout(w, home).base);
+  const entry = shopEntrance(bak);
+  const sill = a.addNode(entry.x, entry.z, shopBase(w, bak));
+  a.addEdge(door, sill);
+  a.markAll(); a.update(0); g.updateVillagers(0.4);
+  g.harbour.update(1, 0, g.camera, 8);
+  const morningSmoke = g.harbour.smoke.mesh.count;
+  g.harbour.update(1, 1, g.camera, 21);
+  const nightSmoke = g.harbour.smoke.mesh.count;
+  ok('connected bakery smokes in morning and quiets at night', unconnectedVents === 0 && morningSmoke > nightSmoke, `unconnected=${unconnectedVents} morning=${morningSmoke} night=${nightSmoke}`);
   return R.join('\n');
 })()
