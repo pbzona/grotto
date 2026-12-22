@@ -220,6 +220,10 @@ export function renderPanel(host: PanelHost) {
     const dropper = I('<path d="M19 3a2.8 2.8 0 0 1 2 4.8L16.5 12.3l1.2 1.2-1.4 1.4-1.2-1.2-6.8 6.8L4 21l.5-4.3 6.8-6.8-1.2-1.2 1.4-1.4 1.2 1.2L17.2 4a2.8 2.8 0 0 1 1.8-1z"/>');
     headerAction(dropper, "Copy style", "Copy style into placement tool (Alt-click)", () => t.sample(target));
   };
+  const walkView = (target: { kind: "node" | "edge"; id: string }) => {
+    const cam = I('<path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>');
+    headerAction(cam, "Street view", "Walk here at eye level", () => t.onWalk?.(target));
+  };
 
   if (t.tool === "select" && s) {
     if (s.kind === "house") {
@@ -280,11 +284,13 @@ export function renderPanel(host: PanelHost) {
     } else if (s.kind === "node") {
       const n = app.world.nodes.get(s.id); if (!n) return;
       title(app.world.edgesOf(n.id).some(e => e.style === "path") ? "Path point" : "Post", [["#8fd3f0", "move"], ["#e6a676", "height"], ["#fff1c9", "extend"]]);
+      walkView(s);
       stepper(row("Height"), n.y.toFixed(2), () => host.nodeEdit(s.id, "y", -0.25), () => host.nodeEdit(s.id, "y", 0.25));
       seg(row("Landing"), [["0", "Auto"], ["1", "S"], ["1.5", "L"]], String(n.pad), v2 => host.nodeEdit(s.id, "pad", +v2));
     } else if (s.kind === "edge") {
       const e = app.world.edges.get(s.id); if (!e) return;
       title("Walkway", [["#8fd3f0", "move ends"]]);
+      walkView(s);
       copyStyle(s);
       walkStyles(e.style, v => host.edgeEdit(s.id, "style", v));
       slider(row("Width"), 0.7, 2, 0.1, e.width, x => host.edgeEdit(s.id, "width", x));

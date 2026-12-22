@@ -46,6 +46,7 @@ export interface HouseSample {
 export class Tools {
   resident: Villager | null = null;
   onFollow?: (resident: Villager) => void;
+  onWalk?: (target: { kind: "node" | "edge"; id: string }) => void;
   tool: ToolId = "select";
   brush = 2;
   terrainOp: TerrainOp = "raise";
