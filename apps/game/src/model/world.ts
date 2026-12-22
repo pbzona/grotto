@@ -86,6 +86,75 @@ export function pathTrim(w: World, n: WalkNode, width: number, length: number, e
   return pathInset(n, width, length, junction);
 }
 
+/** Maintains a lazy, order-preserving per-node adjacency index for `World.edgesOf`. */
+class EdgeMap extends Map<string, WalkEdge> {
+  private byNode: Map<string, WalkEdge[]> | null = null;
+
+  private link(index: Map<string, WalkEdge[]>, nodeId: string, edge: WalkEdge) {
+    let list = index.get(nodeId);
+    if (!list) index.set(nodeId, list = []);
+    list.push(edge);
+  }
+  private unlink(index: Map<string, WalkEdge[]>, nodeId: string, edge: WalkEdge) {
+    const list = index.get(nodeId);
+    if (!list) return;
+    const i = list.indexOf(edge);
+    if (i < 0) return;
+    if (list.length === 1) index.delete(nodeId);
+    else list.splice(i, 1);
+  }
+  private replace(index: Map<string, WalkEdge[]>, nodeId: string, prev: WalkEdge, next: WalkEdge) {
+    const list = index.get(nodeId);
+    if (!list) return;
+    const i = list.indexOf(prev);
+    if (i >= 0) list[i] = next;
+  }
+  private ensure(): Map<string, WalkEdge[]> {
+    if (this.byNode) return this.byNode;
+    const index = new Map<string, WalkEdge[]>();
+    for (const e of this.values()) {
+      this.link(index, e.a, e);
+      if (e.b !== e.a) this.link(index, e.b, e);
+    }
+    return this.byNode = index;
+  }
+
+  override set(id: string, edge: WalkEdge): this {
+    const prev = this.byNode ? this.get(id) : undefined;
+    super.set(id, edge);
+    const index = this.byNode;
+    if (!index) return this;
+    if (!prev) {
+      this.link(index, edge.a, edge);
+      if (edge.b !== edge.a) this.link(index, edge.b, edge);
+    } else if (prev.a === edge.a && prev.b === edge.b) {
+      this.replace(index, edge.a, prev, edge);
+      if (edge.b !== edge.a) this.replace(index, edge.b, prev, edge);
+    } else {
+      // Endpoint relink can change incident order; rebuild lazily in exact Map order.
+      this.byNode = null;
+    }
+    return this;
+  }
+  override delete(id: string): boolean {
+    const prev = this.byNode ? this.get(id) : undefined;
+    const removed = super.delete(id);
+    if (removed && prev && this.byNode) {
+      this.unlink(this.byNode, prev.a, prev);
+      if (prev.b !== prev.a) this.unlink(this.byNode, prev.b, prev);
+    }
+    return removed;
+  }
+  override clear(): void {
+    super.clear();
+    this.byNode?.clear();
+  }
+  of(nodeId: string): WalkEdge[] {
+    const list = this.ensure().get(nodeId);
+    return list ? list.slice() : [];
+  }
+}
+
 export class World {
   heights = new Uint8Array(N * N);
   private carveCaps = new Uint8Array(N * N).fill(MAX_LEVEL);
@@ -95,7 +164,9 @@ export class World {
   paint = new Uint8Array(N * N * 4);
   houses = new Map<string, House>();
   nodes = new Map<string, WalkNode>();
-  edges = new Map<string, WalkEdge>();
+  private _edges = new EdgeMap();
+  get edges(): Map<string, WalkEdge> { return this._edges; }
+  set edges(value: Map<string, WalkEdge>) { this._edges = value instanceof EdgeMap ? value : new EdgeMap(value); }
   props = new Map<string, Prop>();
   version = 0;
 
@@ -271,7 +342,7 @@ export class World {
   }
 
   // ---------- walkway helpers ----------
-  edgesOf(nodeId: string) { const out: WalkEdge[] = []; for (const e of this.edges.values()) if (e.a === nodeId || e.b === nodeId) out.push(e); return out; }
+  edgesOf(nodeId: string) { return this._edges.of(nodeId); }
   splitEdge(id: string, node: WalkNode): [WalkEdge, WalkEdge] {
     const e = this.edges.get(id);
     if (!e || !this.nodes.has(e.a) || !this.nodes.has(e.b) || !this.nodes.has(node.id) || node.id === e.a || node.id === e.b) throw new Error("Invalid edge split");

@@ -9,6 +9,7 @@ import { seedCove, seedStarter } from "@grotto/game/model/seed.ts";
 import { villagerHomes, houseLayout, makeHouse, roofTop, terraceLayout } from "@grotto/game/model/house-model.ts";
 import { doorEnds } from "@grotto/game/model/house-ops.ts";
 import { ropeSag, ROPE_CLEAR } from "@grotto/game/model/walkway-rules.ts";
+import { previewWorld, shallowWorld } from "@grotto/game/model/walk-settle.ts";
 
 function blank() { const world = new World(); world.heights.fill(8); return { world, ops: new WorldOps(world) }; }
 
@@ -377,4 +378,49 @@ test("keyed stone keeps the ground floor above a raised bank after reload", () =
   world.heights.fill(0);
   const quay = houseLayout(world, h);
   assert.ok(quay.plinth && !quay.stilts && quay.base === DECK_Y);
+});
+
+test("edgesOf adjacency index stays exact across mutations, overlays, rollbacks and load", () => {
+  const { world, ops } = blank();
+  const scan = (w: World, id: string) => [...w.edges.values()].filter(e => e.a === id || e.b === id);
+  const same = (w: World, ...ids: string[]) => { for (const id of ids) assert.deepEqual(w.edgesOf(id), scan(w, id), `edgesOf(${id})`); };
+
+  const a = ops.addNode(10, 10, DECK_Y), b = ops.addNode(14, 10, DECK_Y), c = ops.addNode(18, 10, DECK_Y), d = ops.addNode(14, 14, DECK_Y);
+  const ab = ops.addEdge(a, b), bc = ops.addEdge(b, c), bd = ops.addEdge(b, d);
+  same(world, a.id, b.id, c.id, d.id);
+
+  // In-place replacement preserves exact Map insertion order.
+  world.edges.set(ab.id, { ...ab, rail: true });
+  same(world, a.id, b.id, c.id, d.id);
+  assert.equal(world.edgesOf(b.id)[0].id, ab.id);
+
+  // shallowWorld and previewWorld isolate edge mutations from the live world.
+  const overlay = shallowWorld(world, { edges: new Map(world.edges) });
+  overlay.edges.delete(bc.id);
+  same(overlay, a.id, b.id, c.id, d.id);
+  same(world, a.id, b.id, c.id, d.id);
+  assert.equal(world.edgesOf(c.id).length, 1);
+
+  const preview = previewWorld(world);
+  preview.edges.delete(bd.id);
+  same(preview, b.id, d.id);
+  assert.equal(world.edgesOf(d.id).length, 1);
+
+  // Split, relink, rollback (Edits), and load stay consistent.
+  const m = ops.addNode(12, 10, DECK_Y);
+  world.splitEdge(ab.id, m);
+  same(world, a.id, m.id, b.id, c.id, d.id);
+
+  const edits = new Edits(world);
+  edits.begin();
+  world.edges.set(bc.id, { ...bc, a: a.id, b: c.id });
+  same(world, a.id, b.id, c.id);
+  edits.cancel();
+  same(world, a.id, m.id, b.id, c.id, d.id);
+
+  const loaded = new World();
+  loaded.load(world.save());
+  same(loaded, a.id, m.id, b.id, c.id, d.id);
+  loaded.clear();
+  same(loaded, a.id, b.id);
 });
