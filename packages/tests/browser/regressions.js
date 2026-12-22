@@ -235,6 +235,13 @@
     }
     ok('the wake follows the moving sloop', wake);
     ok('the village sloop sails out past the map edge over deep water', edge && worst > 0.4, `depth ${worst.toFixed(2)}`);
+    const sk = g.skiffs;
+    ok('daytime fishing skiffs plan clear berths on the starter cove', sk.plans.length >= 1);
+    if (sk.plans.length) {
+      const p0 = sk.plans[0];
+      a.hour = p0.depart + p0.travel * 0.4; g.updateVillagers(0);
+      ok('a fishing skiff sails out with wakes in the morning', sk.moving >= 1 && sk.wakes.visible);
+    }
     a.hour = hour; g.updateVillagers(0); reset();
   }
   {

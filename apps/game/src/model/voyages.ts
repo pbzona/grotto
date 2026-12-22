@@ -172,7 +172,7 @@ export function seaRoute(world: World, big: boolean, x: number, z: number, extra
   return gridRoute(navGrid(world, big), x, z, extra, reach, exact);
 }
 
-function gridRoute(g: NavGrid, x: number, z: number, extra: Pt[], reach: number, exact: boolean): Pt[] | null {
+export function gridRoute(g: NavGrid, x: number, z: number, extra: Pt[] = [], reach = 2.5, exact = true): Pt[] | null {
   let start = -1, best = Infinity;
   for (let j = Math.floor((z - reach) * RES); j <= Math.ceil((z + reach) * RES); j++) for (let i = Math.floor((x - reach) * RES); i <= Math.ceil((x + reach) * RES); i++) {
     if (i < 0 || j < 0 || i >= G || j >= G || !g.free[j * G + i]) continue;

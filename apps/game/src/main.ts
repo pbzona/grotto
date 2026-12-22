@@ -18,6 +18,7 @@ import { villagerHomes, lookoutLanterns } from "./model/house-model.ts";
 import { Contraband } from "./scene/contraband.ts";
 import { Harbour } from "./scene/harbour.ts";
 import { VillageSloop } from "./scene/sloop.ts";
+import { FishingSkiffs } from "./scene/skiffs.ts";
 import { Tools } from "./editor/tools/tools.ts";
 import { UI } from "./editor/ui/ui.ts";
 import { Ambience } from "./editor/sound.ts";
@@ -178,7 +179,8 @@ async function boot() {
   scene.add(smuggling.group);
   // the village sloop: out past the map edge by day, alongside the pier head at night
   const sloop = new VillageSloop(mats.building, terrain.waterTex.wake);
-  scene.add(sloop.group);
+  const skiffs = new FishingSkiffs(mats.building);
+  scene.add(sloop.group, skiffs.group);
   let seenVersion = -1, walkedVersion = -1, sinceSync = 1;
   let paths: Paths = world;
   function updateVillagers(dt: number) {
@@ -194,7 +196,8 @@ async function boot() {
     if (world.version !== seenVersion && sinceSync > 0.3) { seenVersion = world.version; sinceSync = 0;
       const homes = villagerHomes(world), visits = villagerVisits(world);
       sloop.replan(world);
-      smuggling.replan(world, lookoutLanterns(world), homes, sloop.berth, paths);
+      skiffs.replan(world, sloop.berth);
+      smuggling.replan(world, lookoutLanterns(world), homes, [...sloop.berth, ...skiffs.berths], paths);
       const schools = planSchools(world, seagrassCells(world));
       fish.plan(schools);
       harbour.plan(world, villagers.people, schools, id => app.chimney(id), homes, visits);
@@ -208,6 +211,7 @@ async function boot() {
     people.update(villagers.people, app.time, street.following);
     smuggling.update(app.hour, app.time);
     sloop.update(app.hour, app.time);
+    skiffs.update(app.hour, app.time);
   }
   /** Never let the camera sink into the land or the water; ease the target up with it so orbiting stays smooth. */
   function keepAboveGround() {
@@ -253,7 +257,7 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, villagers, updateVillagers, smuggling, sloop, fish, harbour, sound, ambienceMix };
+  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, villagers, updateVillagers, smuggling, sloop, skiffs, fish, harbour, sound, ambienceMix };
   const fpsCap = () => (document.hidden ? 0 : !document.hasFocus() || performance.now() - lastInput > 6000 ? Math.min(30, app.settings.fps) : app.settings.fps);
   function frame() {
     const now = performance.now();
