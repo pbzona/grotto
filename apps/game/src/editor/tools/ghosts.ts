@@ -75,7 +75,7 @@ export function portalMarkers(graph: World, start: string, end: string) {
   for (const h of graph.houses.values()) {
     if (h.volumes.length < 2) continue;
     for (const [vi, p] of passages(graph, h)) {
-      if (p.edge !== edge.id && p.continuation !== edge.id) continue;
+      if (p.edge !== edge.id && !p.edges?.includes(edge.id)) continue;
       const v = h.volumes[vi];
       for (const wall of p.alongX ? [v.x0, v.x1] : [v.z0, v.z1]) {
         const at = (u: number, y: number): V3 => {

@@ -1,5 +1,5 @@
 import { WALK_STYLES, cutFootprints } from "./schema.ts";
-import { isWing, passageChangeProblem, passageProblem } from "./passages.ts";
+import { isWing, passageChangeProblem, passageProblem, passages } from "./passages.ts";
 import { junctionProblem } from "./walk-profile.ts";
 import { World, N, uid, WATER_Y, validVolume, type House, type Volume, type PaintType, type PropType, type Prop, type WalkNode, type WalkEdge } from "./world.ts";
 import { isGreenery, houseRoofReach } from "./shop-rules.ts";
@@ -113,6 +113,10 @@ export class WorldOps {
     const pending = target.kind === "new" && !this.world.edgesOf(n.id).length ? n : null;
     if (pending) this.world.nodes.delete(n.id);
     const path = target.kind === "edge" && onPath(this.world, n.id);
+    if (target.kind === "edge" && [...this.world.houses.values()].some(h => [...passages(this.world, h).values()].some(p => p.inline?.includes(n.id)))) {
+      if (before) this.restoreWalk(before);
+      return { ok: false, why: "Keep the landing outside the wing" };
+    }
     const why = this.rollbackBlockedWalk(before, path);
     if (why) return { ok: false, why };
     return { ok: true, value: { node: n, pending }, change: this.structureChange(path) };

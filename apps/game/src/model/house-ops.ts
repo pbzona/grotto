@@ -1,6 +1,6 @@
 import { FOUNDATIONS, ROOF_TYPES, VOLUME_KINDS, WALL_STYLES, type VolumeKind } from "./schema.ts";
 import { benchProblem } from "./house-snap.ts";
-import { passageProblem } from "./passages.ts";
+import { isWing, passageProblem } from "./passages.ts";
 import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
 import { houseLayout, nearWalls, nodeWall, sideLine, SIDES } from "./house-model.ts";
 
@@ -139,6 +139,7 @@ export function resizeVolume(h: House, vi: number, side: number, val: number): V
   const v = h.volumes[vi];
   if (!v) return null;
   const test: Volume = { ...v };
+  if (test.wing === undefined && isWing(h, v)) test.wing = true;
   const minSize = 1;
   if (side === 0) test.z1 = Math.max(v.z0 + minSize, val);
   else if (side === 2) test.z0 = Math.min(v.z1 - minSize, val);
@@ -186,10 +187,15 @@ export function doorEnds(world: World, h: House): DoorEnd[] {
 
 export function followedDoors(world: World, h: House, orig: House, doors: DoorEnd[]): WalkNode[] {
   if (!doors.length) return [];
-  const base = houseLayout(world, h).base, updated: WalkNode[] = [];
+  const base = houseLayout(world, h).base, origBase = houseLayout(world, orig).base;
+  const sameBase = Math.abs(base - origBase) < 1e-6;
+  const sameFrame = (h.frame?.x ?? 0) === (orig.frame?.x ?? 0) &&
+    (h.frame?.z ?? 0) === (orig.frame?.z ?? 0) && (h.frame?.rot ?? 0) === (orig.frame?.rot ?? 0);
+  const updated: WalkNode[] = [];
   for (const dr of doors) {
     const n = world.nodes.get(dr.id), v = h.volumes[dr.vi], ov = orig.volumes[dr.vi];
     if (!n || !v || !ov) continue;
+    if (sameBase && sameFrame && v.x0 === ov.x0 && v.x1 === ov.x1 && v.z0 === ov.z0 && v.z1 === ov.z1 && v.floors === ov.floors) continue;
     const alongX = dr.side % 2 === 0;
     const lo = alongX ? v.x0 : v.z0, hi = alongX ? v.x1 : v.z1;
     const olo = alongX ? ov.x0 : ov.z0, ohi = alongX ? ov.x1 : ov.z1;
@@ -197,7 +203,9 @@ export function followedDoors(world: World, h: House, orig: House, doors: DoorEn
     // Keep the door's along-wall position in local coordinates while resizing.
     const { a, n: [nx, nz] } = sideLine(ov, dr.side);
     const at = (alongX ? a[0] + nz * dr.t : a[1] - nx * dr.t) + shift;
-    const c = Math.min(hi - 0.5, Math.max(lo + 0.5, at));
+    const padLo = Math.min(0.5, Math.max(0.25, at - (olo + shift)));
+    const padHi = Math.min(0.5, Math.max(0.25, (ohi + shift) - at));
+    const c = Math.min(hi - padHi, Math.max(lo + padLo, at));
     const wall = sideLine(v, dr.side).a;
     const point = housePoint(h, alongX ? c : wall[0], alongX ? wall[1] : c);
     const offset = houseVector(h, nx * dr.d, nz * dr.d);
