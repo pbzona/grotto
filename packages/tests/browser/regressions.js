@@ -330,6 +330,17 @@
     ok('placing a prop builds only that prop, not houses or walks',
       placed.ok && a.cacheStats.props === s1.props + 1 && a.cacheStats.houses === s1.houses && a.cacheStats.walks === s1.walks,
       JSON.stringify({ before: s1, after: a.cacheStats }));
+    // Postcard photo mode hides editor chrome, applies lighting presets, captures PNG, and restores prior tool/selection.
+    const priorHour = a.hour;
+    t.setTool('select'); t.select({ kind: 'house', id: h.id, vi: 0 });
+    g.postcard.enter();
+    ok('postcard mode clears selection and hides UI', g.postcard.active && !t.sel && document.body.classList.contains('postcard'));
+    [...document.querySelectorAll('#postcard button')].find(b => b.textContent === 'Golden hour').click();
+    const png = g.postcard.capture();
+    ok('postcard mode switches hour preset and captures clean PNG', Math.abs(a.hour - 17.2) < 0.05 && png.startsWith('data:image/png') && png.length > 1000);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    ok('Escape exits postcard mode and restores prior selection', !g.postcard.active && !document.body.classList.contains('postcard') && t.sel?.kind === 'house' && t.sel.id === h.id);
+    a.hour = priorHour;
   }
   {
     const { UI } = await import('/src/editor/ui/ui.ts');

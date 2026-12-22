@@ -25,6 +25,7 @@ export class UI {
   private menu!: HTMLDivElement;
   private lastCatalogItem = new Map<string, string>();
   private edgeScope: { id: string; run: boolean } = { id: "", run: false };
+  onPostcard?: () => void;
 
   constructor(private app: App, private tools: Tools, private cam: { tour: () => void; orbit: (d: number) => void; zoom: (d: number) => void; reset: () => void }, private sound?: Ambience) {
     const el = (html: string) => { const d = document.createElement("div"); d.innerHTML = html.trim(); const n = d.firstElementChild as HTMLDivElement; document.body.appendChild(n); return n; };
@@ -64,6 +65,7 @@ export class UI {
     this.menu.lastElementChild!.classList.add("warn");
     mbtn("Save to a file…", () => this.exportFile());
     mbtn("Open a file…", () => this.importFile());
+    mbtn("Postcard photo…", () => this.onPostcard?.());
     const crowdLabel = () => `Townsfolk: ${CROWDS[app.settings.crowd].name}`;
     mbtn(crowdLabel(), () => {
       app.settings.crowd = (app.settings.crowd + 1) % CROWDS.length;

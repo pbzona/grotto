@@ -1,4 +1,5 @@
 import { StreetView } from "./editor/street-view.ts";
+import { Postcard } from "./editor/postcard.ts";
 import * as THREE from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { inject, track } from "@vercel/analytics";
@@ -253,6 +254,20 @@ async function boot() {
   const analytics = createAnalytics(customEvents ? track : undefined);
   tools.onPlacement = analytics.placement;
   const ui = new UI(app, tools, cam, sound);
+  const renderClean = () => {
+    app.update(0);
+    applySky(app.hour);
+    gulls.update(app.time, U.night.value);
+    fish.update(app.time, U.night.value);
+    updateVillagers(0);
+    if (!street.active) { controls.update(0); keepAboveGround(); }
+    harbour.update(app.time, U.night.value, camera, app.hour);
+    tools.frame();
+    applyShading();
+    pipeline.render();
+  };
+  const postcard = new Postcard(app, tools, renderClean, () => ui.refreshTime(), msg => ui.toast(msg));
+  ui.onPostcard = () => postcard.enter();
   app.onSaveError = message => ui.toast(message);
   if (app.saveError) ui.toast(app.saveError);
   const flushSave = () => { tools.cancelDrag(); tools.endChain(); app.commit(); app.save(); };
@@ -268,7 +283,7 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, villagers, updateVillagers, smuggling, sloop, skiffs, fish, harbour, sound, ambienceMix };
+  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, postcard, villagers, updateVillagers, smuggling, sloop, skiffs, fish, harbour, sound, ambienceMix };
   const fpsCap = () => (document.hidden ? 0 : !document.hasFocus() || performance.now() - lastInput > 6000 ? Math.min(30, app.settings.fps) : app.settings.fps);
   function frame() {
     const now = performance.now();

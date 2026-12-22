@@ -176,8 +176,10 @@ kbd { font: 700 12px/1 var(--body); background: rgba(255,250,235,.7); border: 1p
 .resident h2 { color: var(--ink); }
 .resident .chip { display: grid; place-items: center; width: 44px; height: 44px; background: var(--sea); color: var(--acc-ink); border-radius: 5px; }
 .resident .chip:hover { background: var(--acc); }
-body.walking .ui { display: none !important; }
+body.walking .ui, body.postcard .ui:not(#toast) { display: none !important; }
 #street-view { position: fixed; inset: 0; z-index: 20; touch-action: none; cursor: grab; }
 #street-view:active { cursor: grabbing; }
-#street-view .card { position: absolute; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 6px 4px 12px; cursor: default; font-size: 14px; }
+#street-view .card, #postcard .card { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 5px 8px; cursor: default; font-size: 14px; z-index: 20; display: flex; align-items: center; gap: 6px; }
+#street-view .card { padding: 4px 6px 4px 12px; display: block; }
 #street-view .chip { color: var(--sea); margin-left: 6px; font-weight: 700; }
+#postcard .chip.primary { background: var(--sea); color: var(--acc-ink); border-color: var(--sea); font-weight: 700; }
