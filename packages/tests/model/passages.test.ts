@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { World, housePoint, newVolume, type WalkStyle } from "@grotto/game/model/world.ts";
 import { WorldOps } from "@grotto/game/model/world-ops.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "@grotto/game/model/house-model.ts";
+import { doorEnds, resizeVolume } from "@grotto/game/model/house-ops.ts";
 import { liftVolumes } from "@grotto/game/model/house-ops.ts";
 import { isWing, passages, passageProblem, PASSAGE_CLEAR } from "@grotto/game/model/passages.ts";
 import { route, walkGraph, walkingHeight } from "@grotto/game/model/villagers.ts";
@@ -158,3 +159,32 @@ for (const style of ["path", "deck"] as const) for (const rot of [0, 0.42]) {
     assert.equal(passages(w, w.houses.get(parent.id)!).get(1)?.threshold, door.id);
   });
 }
+
+test("passage wings stretch both parallel and perpendicular across straight multi-segment walkways", () => {
+  const w = new World();
+  w.heights.fill(0);
+  const ops = new WorldOps(w);
+  // Two-segment straight boardwalk with an inline joint (no landing) plus a corner-adjacent door on the main house.
+  const a = ops.addNode(10, 20, 0.95), mid = ops.addNode(17, 20, 0.95), b = ops.addNode(24, 20, 0.95);
+  ops.addEdge(a, mid, "deck", 1.1, false);
+  ops.addEdge(mid, b, "deck", 1.1, false);
+  const main = newVolume(14, 16, 20, 19, 2, "flat");
+  const wing = { ...newVolume(14, 19, 16.5, 21.5, 1, "gable"), wing: true };
+  const h = makeHouse("p", 0.5, [main, wing]);
+  w.houses.set("p", h);
+  assert.ok(passages(w, h).has(1));
+
+  // Perpendicular stretch (widening across the walk) succeeds even with inline node 0.5m outside.
+  const perp = resizeVolume(h, 1, 0, 23);
+  assert.ok(perp);
+  const rPerp = ops.reshapeHouse(h, perp, doorEnds(w, h));
+  assert.equal(rPerp.ok, true);
+
+  // Parallel stretch right across the inline node succeeds as one continuous passage.
+  const h2 = w.houses.get("p")!;
+  const par = resizeVolume(h2, 1, 1, 19);
+  assert.ok(par);
+  const rPar = ops.reshapeHouse(h2, par, doorEnds(w, h2));
+  assert.equal(rPar.ok, true);
+  assert.equal(passages(w, w.houses.get("p")!).get(1)?.edges?.length, 2);
+});

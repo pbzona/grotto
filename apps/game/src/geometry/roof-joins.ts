@@ -171,15 +171,15 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
       const cOverlap = Math.min(vC1, oC1) - Math.max(vC0, oC0);
       if (cOverlap < 0.25) continue;
 
-      // 1a. Taller wall butt (e.g. wing meeting a 2-storey wall): flush seam, no overhang/bargeboard.
-      if (oiInfo.yb > info.yb + 0.12) {
+      // 1a. Taller wall butt (e.g. wing meeting a 2-storey or passage-lifted wall): flush seam, no overhang/bargeboard.
+      if (oiInfo.yb > info.yb + 0.03) {
         bestWall = true;
         continue;
       }
 
       // 1b. Collinear same-axis matching gable/shed: seamless inline continuation.
       if (oiInfo.alongX === alongX && oiInfo.roofType === info.roofType &&
-          Math.abs(oiInfo.yb - info.yb) <= 0.12 && Math.abs(oiInfo.ridgeY - info.ridgeY) <= 0.15 &&
+          Math.abs(oiInfo.yb - info.yb) <= 0.03 && Math.abs(oiInfo.ridgeY - info.ridgeY) <= 0.15 &&
           Math.abs(oC0 - vC0) <= EPS && Math.abs(oC1 - vC1) <= EPS) {
         const b: SlopeBound = { eave: dir * (lenA / 2), ridge: dir * (lenA / 2) };
         setEnd(dir, b, b, dir * (lenA / 2));
@@ -190,19 +190,20 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
       // 1c. Perpendicular gable/hip join (L-corner miter or T-junction valley).
       if (info.roofType === "gable" && oiInfo.alongX !== alongX &&
           (oiInfo.roofType === "gable" || oiInfo.roofType === "hip") &&
-          Math.abs(oiInfo.yE - info.yE) <= 0.12) {
+          Math.abs(oiInfo.yb - info.yb) <= 0.03 && Math.abs(oiInfo.yE - info.yE) <= 0.03) {
         const oHalf = Math.abs(oFar - oNear) / 2;
         const oRidgeA = toA((oNear + oFar) / 2);
         const oNearA = toA(oNear);
         const oFarA = toA(oFar);
         const oOv = o.overhang;
 
-        // Check for a true L-corner: equal-ish ridge height, gable neighbour, exactly one flush outer side.
+        // Check for a true L-corner: equal-ish ridge height, gable neighbour extending past `v`, exactly one flush outer side.
         const flushNeg = Math.abs(vC0 - oC0) <= EPS;
         const flushPos = Math.abs(vC1 - oC1) <= EPS;
         const withinO = vC0 >= oC0 - EPS && vC1 <= oC1 + EPS;
+        const oExtendsPastV = (oC1 - oC0) > (vC1 - vC0) + 0.25;
         const flushFace = flushNeg ? oC0 : oC1;
-        if (oiInfo.roofType === "gable" && withinO && flushNeg !== flushPos &&
+        if (oiInfo.roofType === "gable" && withinO && oExtendsPastV && flushNeg !== flushPos &&
             Math.abs(oiInfo.ridgeY - info.ridgeY) <= 0.15 &&
             !hasEndNeighbour(oi, oiInfo.alongX, flushFace, oA0, oA1)) {
           const sOuter: -1 | 1 = flushNeg ? -1 : 1;
@@ -229,7 +230,7 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
       }
 
       // Any other same-height roof contact (e.g. shed into perpendicular roof): trim flush.
-      if (oiInfo.roofType !== "flat" && oiInfo.yb >= info.yb - 0.12) {
+      if (oiInfo.roofType !== "flat" && oiInfo.yb >= info.yb - 0.03) {
         bestWall = true;
       }
     }
@@ -247,7 +248,7 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
     if (oi === vi) continue;
     const o = h.volumes[oi], oiInfo = infos[oi];
     if (oiInfo.roofType !== "gable" || oiInfo.alongX === alongX) continue;
-    if (Math.abs(oiInfo.yE - info.yE) > 0.12) continue;
+    if (Math.abs(oiInfo.yb - info.yb) > 0.03 || Math.abs(oiInfo.yE - info.yE) > 0.03) continue;
 
     // `o` runs along `v`'s C axis; check if `o`'s end touches `v`'s -C or +C side wall.
     const oC0 = alongX ? o.z0 : o.x0, oC1 = alongX ? o.z1 : o.x1;
@@ -262,10 +263,11 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
     const oHalf = (oA1 - oA0) / 2;
     const oCenterA = toA((oA0 + oA1) / 2);
 
-    // 2a. Symmetric L-corner owner: `o` is flush with one of `v`'s exposed gable ends and has equal-ish ridge height.
+    // 2a. Symmetric L-corner owner: `v` extends past `o`, `o` is flush with one exposed gable end, equal-ish ridge height.
     const flushLo = Math.abs(oA0 - vA0) <= EPS;
     const flushHi = Math.abs(oA1 - vA1) <= EPS;
-    if (flushLo !== flushHi && Math.abs(oiInfo.ridgeY - info.ridgeY) <= 0.15 &&
+    if ((vA1 - vA0) > (oA1 - oA0) + 0.25 && flushLo !== flushHi &&
+        Math.abs(oiInfo.ridgeY - info.ridgeY) <= 0.15 &&
         (flushLo ? plan.vergeLo : plan.vergeHi)) {
       const dir: -1 | 1 = flushLo ? -1 : 1;
       const outerA = toA(dir < 0 ? oA0 : oA1);
@@ -277,14 +279,28 @@ export function planRoofJoins(h: House, vi: number, infos: VolumeRoofInfo[]): Ro
       continue;
     }
 
-    // 2b. T-junction host: cut a V-notch out of `v`'s `cSide` slope where `o` penetrates.
-    if (info.ridgeY >= oiInfo.ridgeY - 0.08) {
+    // 2b. T-junction host: cut a V-notch only when `o` sits strictly inside `v`'s ridge span so ends never collapse.
+    const halfWidth = oHalf + oOv;
+    if (info.ridgeY >= oiInfo.ridgeY - 0.08 &&
+        oA0 > vA0 + 0.15 && oA1 < vA1 - 0.15 &&
+        oCenterA - halfWidth > plan.slopeLo[cSide].eave + 0.05 &&
+        oCenterA + halfWidth < plan.slopeHi[cSide].eave - 0.05) {
       const tMeet = Math.min(1, oiInfo.rise / Math.max(0.01, info.rise));
       plan.notches[cSide].push({
         center: oCenterA,
-        halfWidth: oHalf + oOv,
+        halfWidth,
         tMeet,
       });
+    }
+  }
+
+  // Invariant: never emit a degenerate or inverted slope regardless of multi-way join geometry.
+  for (const s of [-1, 1] as const) {
+    if (plan.slopeLo[s].eave >= plan.slopeHi[s].eave - 0.05 || plan.slopeLo[s].ridge >= plan.slopeHi[s].ridge - 0.05) {
+      plan.slopeLo[s] = { eave: -lenA / 2, ridge: -lenA / 2 };
+      plan.slopeHi[s] = { eave: lenA / 2, ridge: lenA / 2 };
+      plan.notches[s] = [];
+      plan.hipCaps = [];
     }
   }
 

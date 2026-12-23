@@ -516,4 +516,19 @@ test("procedural roof joins miter L-corners, valley-notch T-junctions, and trim 
   assert.equal(pBar.notches[-1].length, 1);
   assert.ok(Math.abs(pBar.notches[-1][0].center - 0) < 1e-6);
   assert.ok(Math.abs(pBar.notches[-1][0].tMeet - 1) < 1e-6);
+
+  // Equal-width perpendicular wings (flushLo && flushHi) and passage-lifted neighbours must never
+  // cut a destructive notch across the entire host slope or invert slopeLo >= slopeHi.
+  const sq = { ...newVolume(10, 10, 12, 12, 1, "gable"), ridgeX: false };
+  const side = { ...newVolume(12, 10, 15, 12, 1, "gable"), ridgeX: true };
+  const eqHouse = makeHouse("eq", 0.2, [sq, side]);
+  const eqInfos = houseRoofInfo(eqHouse, [FLOOR_H, FLOOR_H], [-Infinity, -Infinity]);
+  const pSq = planRoofJoins(eqHouse, 0, eqInfos);
+  assert.equal(pSq.notches[1].length, 0);
+  for (const s of [-1, 1] as const) {
+    assert.ok(pSq.slopeLo[s].eave < pSq.slopeHi[s].eave - 0.1);
+    assert.ok(pSq.slopeLo[s].ridge < pSq.slopeHi[s].ridge - 0.1);
+  }
+  const liftedInfos = houseRoofInfo(eqHouse, [FLOOR_H + 0.1, FLOOR_H], [-Infinity, -Infinity]);
+  assert.equal(planRoofJoins(eqHouse, 0, liftedInfos).notches[1].length, 0);
 });
