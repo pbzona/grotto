@@ -22,6 +22,7 @@ export interface PanelHost {
   toast(msg: string): void;
   nodeEdit(id: string, op: "y" | "pad", v: number): void;
   edgeEdit(id: string, op: "style" | "width" | "rail", v: string | number | boolean): void;
+  onUiSound?(): void;
 }
 
 const I = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -45,7 +46,7 @@ function buildCatalog(host: PanelHost, label: string, groups: CatalogGroup[], cu
     const b = document.createElement("button"), selected = group === active;
     b.textContent = group.name; b.dataset.group = group.name; b.dataset.focus = `group:${group.name}`;
     b.className = `chip${selected ? " on" : ""}`; b.setAttribute("aria-pressed", String(selected));
-    b.onclick = () => { if (!selected) choose(host.lastCatalogItem.get(group.name) ?? group.items[0][0]); };
+    b.onclick = () => { if (!selected) { host.onUiSound?.(); choose(host.lastCatalogItem.get(group.name) ?? group.items[0][0]); } };
     tabs.appendChild(b);
   }
   head.appendChild(tabs);
@@ -55,7 +56,7 @@ function buildCatalog(host: PanelHost, label: string, groups: CatalogGroup[], cu
     const b = document.createElement("button"); b.className = "catalog-item"; b.dataset.item = id; b.dataset.focus = `item:${id}`;
     b.setAttribute("aria-pressed", String(id === current)); b.innerHTML = catalogArt(id);
     const caption = document.createElement("span"); caption.textContent = name; b.appendChild(caption);
-    b.onclick = () => { if (id !== current) choose(id); }; grid.appendChild(b);
+    b.onclick = () => { if (id !== current) { host.onUiSound?.(); choose(id); } }; grid.appendChild(b);
   }
   host.panel.append(head, grid);
 }
@@ -97,7 +98,8 @@ export function renderPanel(host: PanelHost) {
   /** one labelled row; returns the control container */
   const row = (label: string) => { const r = document.createElement("div"); r.className = "pr"; r.innerHTML = `<span class="pl">${label}</span><div class="pc"></div>`; p.appendChild(r); return r.querySelector(".pc") as HTMLDivElement; };
   const chip = (container: HTMLElement, content: string, on: boolean, fn: () => void, tip?: string, cls = "") => {
-    const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip; b.onclick = fn;
+    const b = document.createElement("button"); b.className = `chip${on ? " on" : ""} ${cls}`; b.innerHTML = content; if (tip) b.title = tip;
+    b.onclick = () => { host.onUiSound?.(); fn(); };
     b.dataset.focus = `${container.parentElement?.querySelector(".pl")?.textContent ?? "action"}:${tip || content}`;
     if (tip && cls === "ic" && p.classList.contains("inspector")) {
       b.append(tip);

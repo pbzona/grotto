@@ -211,6 +211,7 @@ export class Tools {
       updateBrush: () => this.updateBrush(),
       select: s => this.select(s),
       notifyChange: () => this.onChange?.(),
+      playSound: verb => this.onSound?.(verb),
     };
   }
   private setRay(e: PointerEvent | WheelEvent | MouseEvent) {

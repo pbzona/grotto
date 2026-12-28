@@ -1,5 +1,6 @@
 import type * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
+import type { SoundVerb } from "../sound.ts";
 import { N, WATER_Y, houseLocal, snap, type PaintType } from "../../model/world.ts";
 import { isLandmark } from "../../model/shop-rules.ts";
 import { SIDES } from "../../model/house-model.ts";
@@ -30,6 +31,7 @@ export interface DragHost {
   updateBrush(): void;
   select(s: Selection | null): void;
   notifyChange(): void;
+  playSound?(verb: SoundVerb): void;
 }
 
 export function applyStroke(host: DragHost, d: Extract<Drag, { t: "stroke" }>, p: THREE.Vector3, first: boolean) {
@@ -38,12 +40,13 @@ export function applyStroke(host: DragHost, d: Extract<Drag, { t: "stroke" }>, p
     if (!first && now - d.last < (host.terrainOp === "smooth" || host.terrainOp === "flatten" ? 60 : 170)) return;
     d.last = now;
     const change = host.app.ops.terrainStroke(host.terrainOp, p.x, p.z, host.brush, d.flat);
-    if (change) { d.changed = true; host.app.playCarve(p.x, p.z, host.brush); host.app.recordChange(change); }
+    if (change) { d.changed = true; host.app.playCarve(p.x, p.z, host.brush); host.playSound?.("carve"); host.app.recordChange(change); }
   } else {
     if (!first && now - d.last < 30) return;
     d.last = now;
     const change = host.app.ops.paintDisc(host.paintType, p.x, p.z, host.brush * 0.8, host.paintType === "erase" ? 0.5 : 1);
     d.changed = true;
+    host.playSound?.("paint");
     host.app.recordChange(change);
   }
 }
@@ -57,10 +60,12 @@ export function dragExtend(host: DragHost, d: Extract<Drag, { t: "extend" }>) {
   const dock = host.bypassSnap ? null : host.boardingHit() ?? tavernAt(world, g.x, g.z) ?? nearestWallDock(world, g, () => from.y);
   const x = dock?.x ?? Math.round(g.x * 4) / 4, z = dock?.z ?? Math.round(g.z * 4) / 4;
   if (Math.hypot(x - from.x, z - from.z) < 0.6) return;
+  if (d.node && d.node.x === x && d.node.z === z && (dock?.y === undefined || d.node.y === dock.y)) return;
   const result = host.app.ops.previewExtension(from.id, x, z, d.node?.id, dock?.y);
   if (!result.ok) { host.toastSoft(result.why); return; }
   d.node = result.value;
   d.changed = true;
+  host.playSound?.(dock ? "snap" : "step");
   host.app.recordChange(result.change);
 }
 
@@ -84,6 +89,7 @@ function dragSeg(host: DragHost, d: Extract<Drag, { t: "seg" }>) {
     host.refreshHandles();
   }
   host.housesChanged = true;
+  host.playSound?.("step");
   host.app.recordChange(result.change);
   host.refreshHighlight();
 }
@@ -99,6 +105,7 @@ function dragLift(host: DragHost, d: Extract<Drag, { t: "lift" }>, e: PointerEve
   d.df = lifted.df;
   host.sel = { kind: "house", id: h.id, vi: lifted.vi };
   host.housesChanged = true;
+  host.playSound?.("step");
   host.app.recordChange(result.change);
   host.refreshHighlight(); host.notifyChange();
 }
@@ -114,6 +121,7 @@ function dragSide(host: DragHost, d: Extract<Drag, { t: "side" }>) {
   const result = host.app.ops.reshapeHouse(d.orig, volumes, d.doors);
   if (!result.ok) { host.toastSoft(result.why); return; }
   host.housesChanged = true;
+  host.playSound?.("step");
   host.app.recordChange(result.change);
   host.refreshHandles(); host.refreshHighlight();
 }
@@ -127,6 +135,7 @@ function dragMove(host: DragHost, d: Extract<Drag, { t: "move" }>) {
   const result = host.app.ops.replaceHouse(h.id, candidate, { origin: d.orig, doors: d.doors });
   if (!result.ok) return;
   host.housesChanged = true;
+  host.playSound?.("step");
   host.app.recordChange(result.change);
   host.refreshHandles(); host.refreshHighlight();
 }
@@ -139,7 +148,7 @@ function dragFloors(host: DragHost, d: Extract<Drag, { t: "floors" }>, e: Pointe
   if (f !== v.floors) {
     const result = host.app.ops.replaceHouse(h.id, { ...h, volumes: h.volumes.map((part, i) => i === s.vi ? { ...part, floors: f } : part) });
     if (!result.ok) return;
-    host.housesChanged = true; host.app.recordChange(result.change); host.refreshHandles(); host.notifyChange();
+    host.housesChanged = true; host.playSound?.("step"); host.app.recordChange(result.change); host.refreshHandles(); host.notifyChange();
   }
 }
 
@@ -166,7 +175,7 @@ export function updateDrag(host: DragHost, d: Drag, e: PointerEvent) {
       const ny = Math.max(floor, clampStair(world, n, Math.min(12, y)));
       if (ny !== n.y) {
         const result = host.app.ops.moveNode(n.id, n.x, n.z, ny);
-        if (result.ok) { d.changed = true; host.app.recordChange(result.change); host.refreshHandles(); host.refreshHighlight(); }
+        if (result.ok) { d.changed = true; host.playSound?.("step"); host.app.recordChange(result.change); host.refreshHandles(); host.refreshHighlight(); }
         else host.toastSoft(result.why);
       }
       break;
@@ -177,15 +186,20 @@ export function updateDrag(host: DragHost, d: Drag, e: PointerEvent) {
       if (d.t === "nodeMove") {
         const n = world.nodes.get(d.id); if (!n) break;
         const tie = !host.bypassSnap && world.edgesOf(n.id).length === 1 ? host.boardingHit() ?? tavernAt(world, x, z, 1) : null;
-        const result = host.app.ops.moveNode(n.id, tie?.x ?? Math.round(x * 4) / 4, tie?.z ?? Math.round(z * 4) / 4, tie?.y);
+        const nx = tie?.x ?? Math.round(x * 4) / 4, nz = tie?.z ?? Math.round(z * 4) / 4;
+        if (nx === n.x && nz === n.z && (tie?.y === undefined || tie.y === n.y)) break;
+        const result = host.app.ops.moveNode(n.id, nx, nz, tie?.y);
         if (!result.ok) { host.toastSoft(result.why); break; }
-        d.changed = true; host.app.recordChange(result.change);
+        d.changed = true; host.playSound?.(tie ? "snap" : "step"); host.app.recordChange(result.change);
         host.refreshHandles(); host.refreshHighlight();
         break;
       }
       const p = world.props.get(d.id); if (!p) break;
-      const result = host.app.ops.reviseProp(p.id, { x: isLandmark(p.type) ? x : Math.round(x * 10) / 10, z: isLandmark(p.type) ? z : Math.round(z * 10) / 10 }, host.bypassSnap);
+      const px = isLandmark(p.type) ? x : Math.round(x * 10) / 10, pz = isLandmark(p.type) ? z : Math.round(z * 10) / 10;
+      if (px === p.x && pz === p.z) break;
+      const result = host.app.ops.reviseProp(p.id, { x: px, z: pz }, host.bypassSnap);
       if (!result.ok) { host.toastSoft(result.why); break; }
+      if (result.value.x !== p.x || result.value.z !== p.z) host.playSound?.("step");
       d.changed = true; host.app.recordChange(result.change);
       host.refreshHandles(); host.refreshHighlight();
       break;

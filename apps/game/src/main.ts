@@ -94,6 +94,7 @@ async function boot() {
       mats.water.needsUpdate = true;
       terrain.setReflections(quality !== "Light");
     }
+    U.badHatch.value = FEEL.switches.patternInvalidGhost ? 1 : 0;
     setShading(app.settings.shading);
   }
 
@@ -261,6 +262,7 @@ async function boot() {
     sound.update(dt, heard);
   }
   const street = new StreetView(camera, controls);
+  street.onStep = style => sound.play(style === "path" ? "footStone" : style === "rope" ? "footRope" : "footDeck");
   const tools = new Tools(app, renderer.domElement, villagers);
   tools.onFollow = resident => {
     orbitPending = zoomPending = 0; resetAnim = null;

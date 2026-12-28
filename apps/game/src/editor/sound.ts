@@ -4,9 +4,13 @@
  * follow `ambienceMix`. Audio only starts after a user gesture, as browsers require.
  */
 import type { Mix } from "../model/ambience.ts";
-import { FEEL, StreakClock } from "../feel.ts";
+import { FEEL, StreakClock, VoiceLimiter } from "../feel.ts";
 
-export type SoundVerb = "placeWood" | "placeStone" | "placeWater" | "placeLeaf" | "snap" | "rotate" | "erase" | "undo" | "redo" | "refuse" | "ui";
+export type SoundVerb =
+  | "placeWood" | "placeStone" | "placeWater" | "placeLeaf"
+  | "snap" | "rotate" | "step" | "carve" | "paint"
+  | "footDeck" | "footStone" | "footRope"
+  | "erase" | "undo" | "redo" | "refuse" | "ui";
 
 const SOUND_KEY = "grotto.sound";
 const readSound = () => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } };
@@ -17,6 +21,7 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export class Ambience {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private bedsGain!: GainNode;
   private surf!: GainNode; private wind!: GainNode; private insects!: GainNode;
   private noise!: AudioBuffer;
   private mix: Mix | null = null;
@@ -24,6 +29,7 @@ export class Ambience {
   private suspendTimer = 0;
   private unlock: (() => void) | null = null;
   private streak = new StreakClock();
+  private limiter = new VoiceLimiter();
   private lastRefuseMs = -Infinity;
   private timers: Record<string, number> = { gulls: 3, creaks: 5, voices: 9, owl: 14, bell: 20, ropes: 7, bustle: 8, craft: 10, cricket: 0 };
   private on: boolean;
@@ -69,7 +75,9 @@ export class Ambience {
     this.detachUnlock();
     const ctx = this.ctx = new AC() as AudioContext;
     this.master = ctx.createGain(); this.master.gain.value = 0;
+    this.bedsGain = ctx.createGain(); this.bedsGain.gain.value = 1;
     const comp = ctx.createDynamicsCompressor();
+    this.bedsGain.connect(this.master);
     this.master.connect(comp).connect(ctx.destination);
     this.master.gain.setTargetAtTime(0.55, ctx.currentTime, 0.8);
 
@@ -91,7 +99,7 @@ export class Ambience {
     const sum = ctx.createGain(); sum.gain.value = 0.5;
     slow.connect(sum); slow2.connect(sum); sum.connect(gust).connect(wind.swell.gain); slow.start(); slow2.start();
     // night insects: a high trill, gated by scheduled chirps
-    this.insects = ctx.createGain(); this.insects.gain.value = 0; this.insects.connect(this.master);
+    this.insects = ctx.createGain(); this.insects.gain.value = 0; this.insects.connect(this.bedsGain);
   }
 
   private bed(ctx: AudioContext, type: BiquadFilterType, freq: number, q: number, mod?: (f: BiquadFilterNode) => void, base = 1) {
@@ -101,7 +109,7 @@ export class Ambience {
     mod?.(f);
     const level = ctx.createGain(); level.gain.value = 0;
     const g = ctx.createGain(); g.gain.value = base;
-    src.connect(f).connect(g).connect(level).connect(this.master);
+    src.connect(f).connect(g).connect(level).connect(this.bedsGain);
     // the swell LFOs modulate `swell`; `level` follows the mix
     return { level, swell: g };
   }
@@ -250,6 +258,14 @@ export class Ambience {
       this.env(e.gain, t, 1, 0.005, 0.01, 0.02);
     }
   }
+  private duckAmbient(t: number) {
+    if (!FEEL.switches.mixDucking || !this.bedsGain) return;
+    const g = this.bedsGain.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(FEEL.ambientDuckFactor, t, 0.02);
+    g.setTargetAtTime(1, t + FEEL.ambientDuckHoldSec, FEEL.ambientDuckReleaseSec);
+  }
+
   /** Reset the placement pitch streak (e.g. on tool switch, pause, or cancel). */
   resetStreak() { this.streak.reset(); }
 
@@ -267,6 +283,10 @@ export class Ambience {
     } else if (verb === "erase" || verb === "undo" || verb === "redo") {
       this.streak.reset();
     }
+    const minSpace = verb === "step" ? FEEL.dragTickCooldownMs
+      : verb === "carve" || verb === "paint" ? FEEL.brushSoundCooldownMs
+      : FEEL.verbMinSpacingMs;
+    if (FEEL.switches.mixDucking && !this.limiter.allow(verb, now, minSpace, FEEL.verbMaxConcurrentVoices)) return;
     const t = ctx.currentTime;
     const jitterP = 1 + (Math.random() * 2 - 1) * FEEL.verbPitchJitterPct;
     const jitterV = 1 + (Math.random() * 2 - 1) * FEEL.verbVolumeJitterPct;
@@ -289,6 +309,7 @@ export class Ambience {
 
     switch (verb) {
       case "placeWood": {
+        this.duckAmbient(t);
         const { o, e } = this.tone(out, "triangle", t, 0.095);
         o.frequency.setValueAtTime(195 * jitterP * streakMul, t);
         o.frequency.exponentialRampToValueAtTime(92 * jitterP * streakMul, t + 0.085);
@@ -297,6 +318,7 @@ export class Ambience {
         break;
       }
       case "placeStone": {
+        this.duckAmbient(t);
         const { o, e } = this.tone(out, "sine", t, 0.07);
         o.frequency.setValueAtTime(490 * jitterP * streakMul, t);
         o.frequency.exponentialRampToValueAtTime(310 * jitterP * streakMul, t + 0.06);
@@ -305,6 +327,7 @@ export class Ambience {
         break;
       }
       case "placeWater": {
+        this.duckAmbient(t);
         const { o, e } = this.tone(out, "sine", t, 0.09);
         o.frequency.setValueAtTime(240 * jitterP * streakMul, t);
         o.frequency.exponentialRampToValueAtTime(520 * jitterP * streakMul, t + 0.075);
@@ -334,7 +357,54 @@ export class Ambience {
         this.env(e.gain, t, 0.1, 0.002, 0.005, 0.024);
         break;
       }
+      case "step": {
+        if (!FEEL.switches.dragTicks) return;
+        const { o, e } = this.tone(out, "triangle", t, 0.026);
+        o.frequency.setValueAtTime(340 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(250 * jitterP, t + 0.022);
+        this.env(e.gain, t, 0.065, 0.002, 0.003, 0.018);
+        break;
+      }
+      case "carve": {
+        if (!FEEL.switches.dragTicks) return;
+        burst(680, 2.0, 0.09, 0.075);
+        const { o, e } = this.tone(out, "sine", t, 0.055);
+        o.frequency.setValueAtTime(175 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(115 * jitterP, t + 0.05);
+        this.env(e.gain, t, 0.08, 0.004, 0.008, 0.04);
+        break;
+      }
+      case "paint": {
+        if (!FEEL.switches.dragTicks) return;
+        burst(1450, 1.3, 0.06, 0.065);
+        break;
+      }
+      case "footDeck": {
+        const { o, e } = this.tone(out, "triangle", t, 0.055);
+        o.frequency.setValueAtTime(165 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(88 * jitterP, t + 0.048);
+        this.env(e.gain, t, 0.11, 0.003, 0.006, 0.042);
+        burst(420, 2.8, 0.045, 0.032);
+        break;
+      }
+      case "footStone": {
+        const { o, e } = this.tone(out, "sine", t, 0.036);
+        o.frequency.setValueAtTime(520 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(340 * jitterP, t + 0.03);
+        this.env(e.gain, t, 0.075, 0.002, 0.004, 0.026);
+        burst(1350, 3.0, 0.06, 0.028);
+        break;
+      }
+      case "footRope": {
+        const { o, e } = this.tone(out, "sawtooth", t, 0.07);
+        o.frequency.setValueAtTime(220 * jitterP, t);
+        o.frequency.linearRampToValueAtTime(175 * jitterP, t + 0.062);
+        this.env(e.gain, t, 0.045, 0.008, 0.014, 0.042);
+        burst(310, 2.2, 0.05, 0.045);
+        break;
+      }
       case "erase": {
+        this.duckAmbient(t);
         const { o, e } = this.tone(out, "triangle", t, 0.1);
         o.frequency.setValueAtTime(310 * jitterP, t);
         o.frequency.exponentialRampToValueAtTime(140 * jitterP, t + 0.09);

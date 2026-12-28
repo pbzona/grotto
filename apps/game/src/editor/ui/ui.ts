@@ -9,6 +9,7 @@ import { CROWDS, CROWD_KEY } from "../../model/villagers.ts";
 import { HELP_HTML, TOOLS, hintText, partOfDay, svg } from "./catalog.ts";
 import { renderPanel } from "./panel.ts";
 import { dialHour, wrapHour } from "./dial.ts";
+import { FEEL } from "../../feel.ts";
 
 export class UI {
   panel!: HTMLDivElement;
@@ -35,7 +36,7 @@ export class UI {
     for (const t of TOOLS) {
       const b = document.createElement("button");
       b.className = "tb"; b.setAttribute("aria-label", t.label); b.innerHTML = `${svg(t.id)}<span class="n">${t.tab}</span><span class="k">${t.key}</span>`;
-      b.onclick = () => { tools.setTool(t.id); this.sound?.play("ui"); };
+      b.onclick = () => { tools.setTool(t.id); if (FEEL.switches.menuFeel) this.sound?.play("ui"); };
       tb.appendChild(b); this.toolBtns.set(t.id, b);
     }
     const top = el(`<div id="top" class="ui card"></div>`);
@@ -307,6 +308,7 @@ export class UI {
       toast: msg => this.toast(msg),
       nodeEdit: (id, op, v) => this.nodeEdit(id, op, v),
       edgeEdit: (id, op, v) => this.edgeEdit(id, op, v),
+      onUiSound: () => { if (FEEL.switches.menuFeel) this.sound?.play("ui"); },
     });
     for (const details of p.querySelectorAll("details")) {
       if (expanded.has(details.querySelector("summary")?.dataset.focus)) details.open = true;

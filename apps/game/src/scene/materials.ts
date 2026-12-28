@@ -16,6 +16,7 @@ export const U = {
   brush: uniform(new THREE.Vector4(0, 0, 2, 0)), // x, z, radius, on
   brushColor: uniform(new THREE.Color("#fff1c9")),
   highlight: uniform(new THREE.Vector4(-100, -100, -100, -100)), // x0,z0,x1,z1 of a selection glow
+  badHatch: uniform(1), // 1 = diagonal hatch on invalid ghosts/footprints (never colour alone)
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -320,26 +321,39 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     return reflected.add(warmLamp.mul(win.add(lamp).add(g))).add(vec3(1.0, 0.9, 0.7).mul(hl.mul(pulse))).add(U.skyHorizon.mul(rim).mul(float(1).sub(isM(6)).sub(isM(12))));
   })();
 
-  // placement ghosts: the item's own colours, softly shaded and tinted (teal = fits, coral = won't), with a rim;
+  // placement ghosts: the item's own colours, softly shaded and tinted (teal = fits, coral + diagonal ink hatch = won't), with a rim;
   // the x-ray copies draw faintly through whatever is in front
-  const ghostMat = (tint: string, xray: boolean) => {
+  const ghostMat = (tint: string, xray: boolean, hatched = false) => {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: !xray });
     const t = hex(tint);
     m.colorNode = Fn(() => {
       const shade = max(dot(normalWorld, normalize(U.sunDir)), 0).mul(0.45).add(0.6);
       const view = normalize(cameraPosition.sub(positionWorld));
       const rim = pow(float(1).sub(max(dot(normalWorld, view), 0)), 2);
-      return mix(aCol.mul(shade), t, 0.38).add(t.mul(rim.mul(0.45)));
+      const base = mix(aCol.mul(shade), t, 0.38).add(t.mul(rim.mul(0.45)));
+      if (!hatched || xray) return base;
+      // Diagonal architectural hatching gives invalid placement a non-colour signal.
+      const stripe = smoothstep(0.42, 0.52, fract(positionWorld.x.add(positionWorld.y).add(positionWorld.z).mul(3.2)));
+      return mix(base, base.mul(0.58), stripe.mul(U.badHatch));
     })();
-    m.opacityNode = xray ? float(0.11) : Fn(() => sin(time.mul(3.5)).mul(0.035).add(0.52))();
+    m.opacityNode = xray ? float(0.11) : Fn(() => {
+      const base = sin(time.mul(3.5)).mul(0.035).add(0.52);
+      if (!hatched) return base;
+      const stripe = smoothstep(0.42, 0.52, fract(positionWorld.x.add(positionWorld.y).add(positionWorld.z).mul(3.2)));
+      return mix(base, base.add(0.14), stripe.mul(U.badHatch));
+    })();
     return m;
   };
-  const ghost = ghostMat("#8ff0dc", false), ghostBad = ghostMat("#ff6f5a", false);
-  const ghostX = ghostMat("#8ff0dc", true), ghostBadX = ghostMat("#ff6f5a", true);
+  const ghost = ghostMat("#8ff0dc", false), ghostBad = ghostMat("#ff6f5a", false, true);
+  const ghostX = ghostMat("#8ff0dc", true), ghostBadX = ghostMat("#ff6f5a", true, true);
   const footOk = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false });
   footOk.colorNode = hex("#8ff0dc"); footOk.opacityNode = float(0.9);
   const footBad = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false });
-  footBad.colorNode = hex("#ff6f5a"); footBad.opacityNode = float(0.9);
+  footBad.colorNode = hex("#ff6f5a");
+  footBad.opacityNode = Fn(() => {
+    const dash = step(0.45, fract(positionWorld.x.add(positionWorld.z).mul(2.4)));
+    return mix(float(0.9), mix(float(0.25), float(0.95), dash), U.badHatch);
+  })();
 
   // edit handles hide behind whatever is in front of them; a held or hovered one brightens
   const handle = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
