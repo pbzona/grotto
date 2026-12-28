@@ -5,8 +5,8 @@
  */
 import type { Mix } from "../model/ambience.ts";
 
-export const SOUND_KEY = "grotto.sound";
-export const readSound = () => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } };
+const SOUND_KEY = "grotto.sound";
+const readSound = () => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } };
 
 const PENTA = [0, 2, 4, 7, 9, 12, 14];
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -17,12 +17,16 @@ export class Ambience {
   private surf!: GainNode; private wind!: GainNode; private insects!: GainNode;
   private noise!: AudioBuffer;
   private mix: Mix | null = null;
+  private appliedMix: Mix | null = null;
+  private suspendTimer = 0;
+  private unlock: (() => void) | null = null;
   private timers: Record<string, number> = { gulls: 3, creaks: 5, voices: 9, owl: 14, bell: 20, ropes: 7, bustle: 8, craft: 10, cricket: 0 };
   private on: boolean;
 
   constructor(on = readSound()) {
     this.on = on;
     const start = () => { if (this.on) this.start(); };
+    this.unlock = start;
     for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, start, { passive: true });
     document.addEventListener("visibilitychange", () => {
       if (!this.ctx) return;
@@ -32,19 +36,32 @@ export class Ambience {
   get enabled() { return this.on; }
   set enabled(v: boolean) {
     this.on = v;
+    clearTimeout(this.suspendTimer); this.suspendTimer = 0;
     try { localStorage.setItem(SOUND_KEY, v ? "on" : "off"); } catch { /* no storage */ }
     if (v) this.start();
-    else if (this.ctx) { this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15); setTimeout(() => !this.on && this.ctx?.suspend(), 600); }
+    else if (this.ctx) {
+      this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+      this.suspendTimer = window.setTimeout(() => { this.suspendTimer = 0; if (!this.on) void this.ctx?.suspend(); }, 600);
+    }
+  }
+
+  private detachUnlock() {
+    if (!this.unlock) return;
+    for (const ev of ["pointerdown", "keydown"]) window.removeEventListener(ev, this.unlock);
+    this.unlock = null;
   }
 
   private start() {
+    clearTimeout(this.suspendTimer); this.suspendTimer = 0;
     if (this.ctx) {
+      this.detachUnlock();
       void this.ctx.resume();
       this.master.gain.setTargetAtTime(0.55, this.ctx.currentTime, 0.4);
       return;
     }
     const AC = window.AudioContext ?? (window as any).webkitAudioContext;
     if (!AC) return;
+    this.detachUnlock();
     const ctx = this.ctx = new AC() as AudioContext;
     this.master = ctx.createGain(); this.master.gain.value = 0;
     const comp = ctx.createDynamicsCompressor();
@@ -94,10 +111,13 @@ export class Ambience {
     this.mix = mix;
     const ctx = this.ctx;
     if (!ctx || !this.on || ctx.state !== "running") return;
-    const t = ctx.currentTime;
-    this.surf.gain.setTargetAtTime(mix.surf * 0.42, t, 0.8);
-    this.wind.gain.setTargetAtTime(mix.wind * 0.07, t, 1.2);
-    this.insects.gain.setTargetAtTime(mix.insects * 0.05, t, 1.5);
+    if (this.appliedMix !== mix) {
+      this.appliedMix = mix;
+      const t = ctx.currentTime;
+      this.surf.gain.setTargetAtTime(mix.surf * 0.42, t, 0.8);
+      this.wind.gain.setTargetAtTime(mix.wind * 0.07, t, 1.2);
+      this.insects.gain.setTargetAtTime(mix.insects * 0.05, t, 1.5);
+    }
     for (const k of Object.keys(this.timers)) this.timers[k] -= dt;
     const due = (k: keyof Mix | "cricket", level: number, every: [number, number]) => {
       if (this.timers[k] > 0) return false;

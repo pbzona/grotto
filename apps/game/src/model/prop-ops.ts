@@ -197,8 +197,9 @@ export function revisePropOp(world: World, id: string, patch: Partial<Pick<Prop,
     if (isShop(candidate.type) && patch.rot !== undefined && Math.cos(fit.rot - candidate.rot) < 0.99) return { ok: false, why: "That entrance won't fit here" };
     candidate.x = moving || conflicted ? fit.x : current.x;
     candidate.z = moving || conflicted ? fit.z : current.z;
-    if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0 ? Math.PI : 0);
-    if (!moving && !conflicted) {
+    const flipped = candidate.type === "hull" && Math.cos(fit.rot - candidate.rot) < 0;
+    if (candidate.type !== "lighthouse") candidate.rot = fit.rot + (flipped ? Math.PI : 0);
+    if ((!moving && !conflicted) || flipped) {
       const clash = landmarkClash(scratch ?? world, candidate);
       if (clash) return { ok: false, why: clash };
     }

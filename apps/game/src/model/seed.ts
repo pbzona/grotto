@@ -5,7 +5,7 @@ import { SHOP_DIMS, isLandmark, landmarkSamples } from "./shop-rules.ts";
 import { carveCove } from "./coves.ts";
 import { doorOf, houseLayout, makeHouse, villagerHomes } from "./house-model.ts";
 import { fitLandmark, grottoSites, landmarkClash } from "./placement.ts";
-import { planSloop, seaRoute } from "./voyages.ts";
+import { gridRoute, navGrid, planSloop } from "./voyages.ts";
 import { rng } from "./random.ts";
 import { defaultDeckY, MAX_STAIR, slopeOf } from "./walkway-rules.ts";
 
@@ -66,7 +66,7 @@ export function seedStarter(app: WorldOps) {
       const p = app.addProp(type, f.ok ? f.x : x, f.ok ? f.z : z, f.ok ? f.rot : 0, seed);
       p.opts = { ...opts };
       if (type === "grotto") {
-        app.carveGrotto(p);
+        w.rebuildCarving();
         const { x } = grottoTies(p)[0];
         const shore = app.addNode(x, pierEast.z, 1.65), foot = app.addNode(x, top.z, 2.6);
         app.addEdge(pierEast, shore); app.addEdge(shore, foot);
@@ -332,10 +332,10 @@ const toL = (p: Prop, x: number, z: number): [number, number] => {
 
 /** Can a rowboat come in from the open sea to every dock? */
 function seaReach(w: World, p: Prop) {
-  const g = grottoDims(p);
+  const g = grottoDims(p), grid = navGrid(w, false);
   return grottoDocks(p).every(lx => {
     const bx = (Math.sign(lx) || 1) * Math.max(0, g.chan - 0.45), [ax, az] = toW(p, bx, 3);
-    return !!seaRoute(w, false, ax, az, [toW(p, bx, 0.1)]);
+    return !!gridRoute(grid, ax, az, [toW(p, bx, 0.1)]);
   });
 }
 
@@ -350,20 +350,26 @@ function villageCentre(w: World): [number, number] {
  * Put a grotto in the cove, tied to the village by a walkway: the best cliff near the village, else a
  * headland raised for it. Returns null when nothing works, leaving the cove as it was.
  */
-export function seedGrotto(app: WorldOps, r: () => number): Prop | null {
+function seedGrotto(app: WorldOps, r: () => number): Prop | null {
   const w = app.world, near = villageCentre(w), seed = 0.2 + r() * 0.6;
   const sloop = !!planSloop(w);
   const homes = villagerHomes(w).length;
+  // Cache candidate sites across the strict/relaxed passes — the terrain is unchanged when strict fails.
+  const siteCache = new Map<0 | 1, ReturnType<typeof grottoSites>>();
+  let headlandCache: { x: number; z: number; rot: number; s: number }[] | null = null;
   // spare the village sloop its berth if at all possible; a grotto matters more than the sloop
   for (const strict of sloop ? [true, false] : [false]) {
     for (const size of [1, 0] as const) {
       const opts = { size, dock: "left" as const };
-      for (const f of grottoSites(w, seed, opts, near)) {
+      let sites = siteCache.get(size);
+      if (!sites) { sites = grottoSites(w, seed, opts, near); siteCache.set(size, sites); }
+      for (const f of sites) {
         const p = placeGrotto(app, f, seed, opts, near, homes, strict);
         if (p) return p;
       }
     }
-    const p = raiseHeadland(app, seed, near, homes, strict);
+    headlandCache ??= headlandCandidates(w, seed, near);
+    const p = raiseHeadland(app, seed, near, homes, strict, headlandCache);
     if (p) return p;
   }
   return null;
@@ -399,41 +405,53 @@ function placeGrotto(app: WorldOps, f: { x: number; z: number; rot: number }, se
     probe.opts = { ...opts, dock };
     if (landmarkClash(w, probe)) continue;
     const p = app.addProp("grotto", f.x, f.z, f.rot, seed);
-    p.opts = { ...probe.opts }; app.carveGrotto(p);
+    p.opts = { ...probe.opts }; w.rebuildCarving();
     if (seaReach(w, p) && tieOn(app, p, homes, keepSloop)) return p;
-    w.props.delete(p.id); app.carveGrotto(p);
+    w.props.delete(p.id); w.rebuildCarving();
   }
   return null;
+}
+
+function headlandCandidates(w: World, seed: number, near: [number, number]) {
+  const opts = { size: 0 as const, dock: "left" as const };
+  const probe: Prop = { id: "ghost", type: "grotto", x: 0, z: 0, rot: 0, seed, opts };
+  const g = grottoDims(probe), back = g.D + 1.6;
+  const cands: { x: number; z: number; rot: number; s: number }[] = [];
+  const stepX = (g.W + 0.6) / 2;
+  for (let z = 4.5; z < N - 4.5; z += 1) for (let x = 4.5; x < N - 4.5; x += 1) for (let i = 0; i < 16; i++) {
+    const rot = (i / 16) * Math.PI * 2, c = Math.cos(rot), sn = Math.sin(rot);
+    const G = (lx: number, lz: number) => w.height(x + lx * c - lz * sn, z + lx * sn + lz * c, true);
+    // Cheap shore check first: dry ground right behind the mouth so the raised rock joins the land.
+    if (G(0, -1) < WATER_Y || G(0, -back) < WATER_Y) continue;
+    let allWet = true;
+    for (let lx = -g.W - 0.6; lx <= g.W + 0.6 + 1e-6 && allWet; lx += stepX) {
+      for (let lz = 1; lz <= 5.6; lz += 0.9) if (G(lx, lz) >= WATER_Y - 0.3) { allWet = false; break; }
+    }
+    if (!allWet) continue;
+    cands.push({ x, z, rot, s: -Math.abs(Math.hypot(x - near[0], z - near[1]) - 9) });
+  }
+  cands.sort((a, b) => b.s - a.s);
+  return cands;
 }
 
 /**
  * No cliff will take a grotto: pick a stretch of shore with open, reachable water in front and raise
  * a rocky headland behind it, stepped down to the ground around so it reads as part of the coast.
  */
-function raiseHeadland(app: WorldOps, seed: number, near: [number, number], homes: number, keepSloop: boolean): Prop | null {
+function raiseHeadland(app: WorldOps, seed: number, near: [number, number], homes: number, keepSloop: boolean, cands: { x: number; z: number; rot: number; s: number }[]): Prop | null {
   const w = app.world, opts = { size: 0 as const, dock: "left" as const };
   const probe: Prop = { id: "ghost", type: "grotto", x: 0, z: 0, rot: 0, seed, opts };
   const g = grottoDims(probe), R = g.W + g.T + 1.4, back = g.D + 1.6;
   const top = Math.ceil((g.H + g.T + 0.9 - levelY(0)) / STEP);
-  const cands: { x: number; z: number; rot: number; s: number }[] = [];
-  for (let z = 4.5; z < N - 4.5; z += 1) for (let x = 4.5; x < N - 4.5; x += 1) for (let i = 0; i < 16; i++) {
-    const rot = (i / 16) * Math.PI * 2, c = Math.cos(rot), sn = Math.sin(rot);
-    const G = (lx: number, lz: number) => w.height(x + lx * c - lz * sn, z + lx * sn + lz * c, true);
-    let wet = 0, n = 0;
-    for (let lx = -g.W - 0.6; lx <= g.W + 0.6 + 1e-6; lx += (g.W + 0.6) / 2) for (let lz = 1; lz <= 5.6; lz += 0.9) { n++; if (G(lx, lz) < WATER_Y - 0.3) wet++; }
-    if (wet < n) continue;
-    // the shore: dry ground right behind the mouth, so the raised rock joins the land
-    if (G(0, -1) < WATER_Y || G(0, -back) < WATER_Y) continue;
-    cands.push({ x, z, rot, s: -Math.abs(Math.hypot(x - near[0], z - near[1]) - 9) });
-  }
-  cands.sort((a, b) => b.s - a.s);
+  if (!cands.length) return null;
+  const grid = navGrid(w, false);
   const tried: [number, number][] = [];
   for (const cd of cands) {
     if (tried.length >= 30) break;
     if (tried.some(([x, z]) => Math.hypot(x - cd.x, z - cd.z) < 3)) continue;
     Object.assign(probe, { x: cd.x, z: cd.z, rot: cd.rot });
     const [fx, fz] = toW(probe, 0, 3);
-    if (!seaRoute(w, false, fx, fz, [], 1.5)) continue;
+    if (!gridRoute(grid, fx, fz, [], 1.5)) continue;
     tried.push([cd.x, cd.z]);
     // the cells the headland covers, with the level each should reach
     const lift: [number, number, number][] = [];
@@ -467,7 +485,7 @@ function raiseHeadland(app: WorldOps, seed: number, near: [number, number], home
  * water that keeps out of the mouth's boat lane, off houses and other walkways, and climbs no steeper
  * than stairs. Returns whether it reached.
  */
-export function linkGrotto(app: WorldOps, p: Prop, water = true): boolean {
+function linkGrotto(app: WorldOps, p: Prop, water = true): boolean {
   const w = app.world, g = grottoDims(p), lane = g.W + 0.9;
   const goals = new Map<number, WalkNode>();
   const cell = (x: number, z: number) => Math.floor(z) * N + Math.floor(x);
@@ -477,18 +495,36 @@ export function linkGrotto(app: WorldOps, p: Prop, water = true): boolean {
     goals.set(cell(n.x, n.z), n);
   }
   if (!goals.size) return false;
-  const others = [...w.props.values()].filter(o => isLandmark(o.type) && o.id !== p.id).flatMap(o => landmarkSamples(o));
-  const own = landmarkSamples(p);
+  const boxOf = (pts: readonly [number, number][]) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [x, z] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    return { pts, x0, x1, z0, z1 };
+  };
+  const otherBoxes = [...w.props.values()].filter(o => isLandmark(o.type) && o.id !== p.id).map(o => boxOf(landmarkSamples(o)));
+  const ownBox = boxOf(landmarkSamples(p));
+  const hitBox = (box: ReturnType<typeof boxOf>, x: number, z: number, r: number) => {
+    if (x < box.x0 - r || x > box.x1 + r || z < box.z0 - r || z > box.z1 + r) return false;
+    const r2 = r * r;
+    for (const [sx, sz] of box.pts) { const dx = sx - x, dz = sz - z; if (dx * dx + dz * dz < r2) return true; }
+    return false;
+  };
   // walkways already laid are in the way, except right beside a node the link may join
   const gnodes = [...goals.values()];
+  const edgeSegs = [...w.edges.values()].map(e => {
+    const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!, ex = b.x - a.x, ez = b.z - a.z, invL2 = 1 / (ex * ex + ez * ez || 1);
+    return { aId: e.a, bId: e.b, ax: a.x, az: a.z, ex, ez, invL2, hw: e.width / 2, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) };
+  });
   const edgeNear = (x: number, z: number, d: number) => {
-    const g = gnodes.find(n => Math.hypot(n.x - x, n.z - z) < 1.5);
-    return [...w.edges.values()].some(e => {
-      const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!, ex = b.x - a.x, ez = b.z - a.z, L2 = ex * ex + ez * ez || 1;
-      const u = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / L2)), off = Math.hypot(a.x + ex * u - x, a.z + ez * u - z);
-      if (g && (e.a === g.id || e.b === g.id)) return off < 0.6 && Math.hypot(ex * u + a.x - g.x, ez * u + a.z - g.z) > 0.3;
-      return off < d + e.width / 2;
-    });
+    const gn = gnodes.find(n => Math.hypot(n.x - x, n.z - z) < 1.5);
+    for (const s of edgeSegs) {
+      const m = d + s.hw;
+      if (x < s.x0 - m || x > s.x1 + m || z < s.z0 - m || z > s.z1 + m) continue;
+      const u = Math.max(0, Math.min(1, ((x - s.ax) * s.ex + (z - s.az) * s.ez) * s.invL2));
+      const px = s.ax + s.ex * u, pz = s.az + s.ez * u, off = Math.hypot(px - x, pz - z);
+      if (gn && (s.aId === gn.id || s.bId === gn.id)) { if (off < 0.6 && Math.hypot(px - gn.x, pz - gn.z) > 0.3) return true; }
+      else if (off < m) return true;
+    }
+    return false;
   };
   const [cx, cz] = villageCentre(w);
   const tie = grottoTies(p).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
@@ -502,7 +538,7 @@ export function linkGrotto(app: WorldOps, p: Prop, water = true): boolean {
     if (Math.abs(lx) < lane && lz > -0.5 && lz < 6.5) continue; // the boat lane and the mouth
     if (!water && deck[k] <= DECK_Y + 1e-3 && Math.hypot(x - tie.x, z - tie.z) > 2.5) continue;
     if (w.houseAt(x, z, 0.75) || edgeNear(x, z, 0.75)) continue;
-    if (others.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 1) || (Math.hypot(x - tie.x, z - tie.z) > 1.6 && own.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 0.8))) continue;
+    if (otherBoxes.some(b => hitBox(b, x, z, 1)) || (Math.hypot(x - tie.x, z - tie.z) > 1.6 && hitBox(ownBox, x, z, 0.8))) continue;
     open[k] = 1;
   }
   // Dijkstra over (cell, heading); a turn costs extra so the walkway runs in long straight stretches

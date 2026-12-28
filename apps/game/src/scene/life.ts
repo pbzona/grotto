@@ -28,14 +28,15 @@ export class People {
   private s = new THREE.Vector3();
   private c = new THREE.Color();
   private leg = new THREE.Matrix4();
+  private lastSeeds: number[] = [];
   constructor(private cap = MAX_VILLAGERS, private dress?: { shirt: number; pants: number }) {
-    const mat = () => new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
     const bodyG = new THREE.CylinderGeometry(0.095, 0.13, 0.44, 7); bodyG.translate(0, 0.6, 0);
     const headG = new THREE.IcosahedronGeometry(0.085, 1); headG.translate(0, EYE_HEIGHT, 0);
     const legG = new THREE.BoxGeometry(0.075, 0.4, 0.08); legG.translate(0, -0.2, 0);
-    this.body = new THREE.InstancedMesh(bodyG, mat(), cap);
-    this.head = new THREE.InstancedMesh(headG, mat(), cap);
-    this.legs = new THREE.InstancedMesh(legG, mat(), cap * 2);
+    this.body = new THREE.InstancedMesh(bodyG, mat, cap);
+    this.head = new THREE.InstancedMesh(headG, mat, cap);
+    this.legs = new THREE.InstancedMesh(legG, mat, cap * 2);
     for (const im of [this.body, this.head, this.legs]) {
       im.count = 0; im.castShadow = true; im.frustumCulled = false;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -45,6 +46,7 @@ export class People {
   }
   update(people: Figure[], t: number, hidden?: Figure) {
     let n = 0;
+    let colorDirty = false;
     for (const v of people) {
       if (v === hidden || v.vis <= 0.001 || n >= this.cap) continue;
       const k = Math.floor(v.seed * 1e4);
@@ -58,67 +60,100 @@ export class People {
       const sc = figureScale(v.seed);
       this.s.set(sc * (0.6 + 0.4 * ease), sc * ease, sc * (0.6 + 0.4 * ease));
       this.m.compose(this.p, this.q, this.s);
-      this.body.setMatrixAt(n, this.m); this.body.setColorAt(n, this.c.set(this.dress?.shirt ?? SHIRTS[k % SHIRTS.length]));
-      this.head.setMatrixAt(n, this.m); this.head.setColorAt(n, this.c.set(SKIN[(k >> 3) % SKIN.length]));
+      this.body.setMatrixAt(n, this.m);
+      this.head.setMatrixAt(n, this.m);
+      const recolor = this.lastSeeds[n] !== v.seed;
+      if (recolor) {
+        this.lastSeeds[n] = v.seed;
+        colorDirty = true;
+        this.body.setColorAt(n, this.c.set(this.dress?.shirt ?? SHIRTS[k % SHIRTS.length]));
+        this.head.setColorAt(n, this.c.set(SKIN[(k >> 3) % SKIN.length]));
+      }
       for (let side = 0; side < 2; side++) {
         // hip pivot: offset sideways, swing about local x
         this.leg.makeRotationX(side ? swing : -swing).setPosition((side ? 1 : -1) * 0.05, 0.4, 0);
         this.legs.setMatrixAt(n * 2 + side, this.leg.premultiply(this.m));
-        this.legs.setColorAt(n * 2 + side, this.c.set(this.dress?.pants ?? PANTS[(k >> 5) % PANTS.length]));
+        if (recolor) this.legs.setColorAt(n * 2 + side, this.c.set(this.dress?.pants ?? PANTS[(k >> 5) % PANTS.length]));
       }
       n++;
     }
+    if (n === 0 && this.body.count === 0) return;
+    if (n < this.lastSeeds.length) this.lastSeeds.length = n;
     this.body.count = this.head.count = n; this.legs.count = n * 2;
-    for (const im of [this.body, this.head, this.legs]) {
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    this.group.visible = n > 0;
+    if (n > 0) {
+      for (const im of [this.body, this.head, this.legs]) {
+        im.instanceMatrix.needsUpdate = true;
+        if (colorDirty && im.instanceColor) im.instanceColor.needsUpdate = true;
+      }
     }
   }
 }
 
-/** A handful of gulls wheeling over the cove: one tiny mesh each, wings flapped by rotation. Cheap. */
+/** A handful of gulls wheeling over the cove: two instanced meshes (bodies + flapping wings). */
 export class Gulls {
   group = new THREE.Group();
-  private birds: { root: THREE.Object3D; l: THREE.Object3D; r: THREE.Object3D; cx: number; cz: number; rad: number; h: number; sp: number; ph: number }[] = [];
+  private bodies: THREE.InstancedMesh;
+  private wings: THREE.InstancedMesh;
+  private rootM = new THREE.Matrix4();
+  private wingM = new THREE.Matrix4();
+  private wingR = new THREE.Matrix4();
+  private p = new THREE.Vector3();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler();
+  private s = new THREE.Vector3(1.3, 1.3, 1.3);
+  private birds: { cx: number; cz: number; rad: number; h: number; sp: number; ph: number }[] = [];
   constructor(count = 7) {
-    const mat = new THREE.MeshStandardNodeMaterial({ color: 0xf2ece0, roughness: 0.8, side: THREE.DoubleSide });
-    const tip = new THREE.MeshStandardNodeMaterial({ color: 0x3a3a3e, roughness: 0.8, side: THREE.DoubleSide });
+    const bodyMat = new THREE.MeshStandardNodeMaterial({ color: 0xf2ece0, roughness: 0.8 });
+    const wingMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
     const body = new THREE.CapsuleGeometry(0.05, 0.22, 3, 6); body.rotateX(Math.PI / 2);
     const wing = new THREE.BufferGeometry();
-    wing.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0.06, 0, 0, -0.07, 0.34, 0.02, -0.05, 0.34, 0.02, -0.05, 0.52, 0.0, -0.12, 0, 0, 0.06], 3));
+    wing.setAttribute("position", new THREE.Float32BufferAttribute([
+      0, 0, 0.06, 0, 0, -0.07, 0.34, 0.02, -0.05,
+      0.34, 0.02, -0.05, 0.52, 0.0, -0.12, 0, 0, 0.06,
+      0.34, 0.02, -0.05, 0.52, 0.0, -0.12, 0.44, 0.01, -0.02,
+    ], 3));
+    const wCol = new THREE.Color(0xf2ece0), tCol = new THREE.Color(0x3a3a3e);
+    wing.setAttribute("color", new THREE.Float32BufferAttribute([
+      wCol.r, wCol.g, wCol.b, wCol.r, wCol.g, wCol.b, wCol.r, wCol.g, wCol.b,
+      wCol.r, wCol.g, wCol.b, wCol.r, wCol.g, wCol.b, wCol.r, wCol.g, wCol.b,
+      tCol.r, tCol.g, tCol.b, tCol.r, tCol.g, tCol.b, tCol.r, tCol.g, tCol.b,
+    ], 3));
     wing.computeVertexNormals();
-    const wingTip = new THREE.BufferGeometry();
-    wingTip.setAttribute("position", new THREE.Float32BufferAttribute([0.34, 0.02, -0.05, 0.52, 0.0, -0.12, 0.44, 0.01, -0.02], 3));
-    wingTip.computeVertexNormals();
+    this.bodies = new THREE.InstancedMesh(body, bodyMat, count);
+    this.wings = new THREE.InstancedMesh(wing, wingMat, count * 2);
+    for (const im of [this.bodies, this.wings]) {
+      im.frustumCulled = false;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.group.add(im);
+    }
     for (let i = 0; i < count; i++) {
-      const root = new THREE.Group();
-      root.add(new THREE.Mesh(body, mat));
-      const l = new THREE.Group(), r = new THREE.Group();
-      l.add(new THREE.Mesh(wing, mat), new THREE.Mesh(wingTip, tip));
-      r.add(new THREE.Mesh(wing, mat), new THREE.Mesh(wingTip, tip));
-      r.scale.x = -1;
-      root.add(l, r);
-      root.scale.setScalar(1.3);
-      this.group.add(root);
-      this.birds.push({ root, l, r, cx: N / 2 + (Math.random() - 0.5) * 10, cz: N * 0.6 + (Math.random() - 0.5) * 10, rad: 7 + Math.random() * 10, h: 7 + Math.random() * 6, sp: (0.12 + Math.random() * 0.1) * (Math.random() < 0.5 ? 1 : -1), ph: Math.random() * 10 });
+      this.birds.push({ cx: N / 2 + (Math.random() - 0.5) * 10, cz: N * 0.6 + (Math.random() - 0.5) * 10, rad: 7 + Math.random() * 10, h: 7 + Math.random() * 6, sp: (0.12 + Math.random() * 0.1) * (Math.random() < 0.5 ? 1 : -1), ph: Math.random() * 10 });
     }
   }
   update(t: number, night: number) {
     this.group.visible = night < 0.6;
     if (!this.group.visible) return;
-    for (const b of this.birds) {
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
       const a = t * b.sp + b.ph;
       const x = b.cx + Math.cos(a) * b.rad, z = b.cz + Math.sin(a) * b.rad * 0.8;
       const y = b.h + Math.sin(t * 0.4 + b.ph) * 0.8;
-      b.root.position.set(x, y, z);
-      // face along the circle, bank into the turn
       const dx = -Math.sin(a) * Math.sign(b.sp), dz = Math.cos(a) * 0.8 * Math.sign(b.sp);
-      b.root.rotation.set(0, Math.atan2(dx, dz), -0.35 * Math.sign(b.sp), "YXZ");
+      this.p.set(x, y, z);
+      this.q.setFromEuler(this.e.set(0, Math.atan2(dx, dz), -0.35 * Math.sign(b.sp), "YXZ"));
+      this.rootM.compose(this.p, this.q, this.s);
+      this.bodies.setMatrixAt(i, this.rootM);
       // flap in bursts, glide in between
       const burst = Math.max(0, Math.sin(t * 0.7 + b.ph * 3));
       const flap = Math.sin(t * 9 + b.ph) * 0.55 * burst + 0.12;
-      b.l.rotation.z = flap; b.r.rotation.z = -flap;
+      this.wingM.makeRotationZ(flap).premultiply(this.rootM);
+      this.wings.setMatrixAt(i * 2, this.wingM);
+      this.wingM.makeScale(-1, 1, 1).premultiply(this.wingR.makeRotationZ(-flap)).premultiply(this.rootM);
+      this.wings.setMatrixAt(i * 2 + 1, this.wingM);
     }
+    this.bodies.instanceMatrix.needsUpdate = true;
+    this.wings.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -128,7 +163,7 @@ export interface School { x: number; z: number; rad: number; sp: number; ph: num
 /** Pick a few meadows far apart and fit a circle that stays in water deep enough to swim. */
 export function planSchools(world: World, cells: [number, number][], max = 6): School[] {
   const out: School[] = [];
-  const order = cells.map((c, k) => ({ c, h: frac(Math.sin(c[0] * 12.9898 + c[1] * 78.233) * 43758.5453) + k * 0 })).sort((a, b) => a.h - b.h);
+  const order = cells.map(c => ({ c, h: frac(Math.sin(c[0] * 12.9898 + c[1] * 78.233) * 43758.5453) })).sort((a, b) => a.h - b.h);
   for (const { c: [x, z], h } of order) {
     if (out.length >= max) break;
     if (out.some(s => Math.hypot(s.x - x, s.z - z) < 6)) continue;
@@ -167,12 +202,15 @@ export class Fish {
     const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
     this.mesh = new THREE.InstancedMesh(g, mat, cap);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < cap; i++) this.mesh.setColorAt(i, this.flank);
     this.group.add(this.mesh);
   }
   get state() { return { schools: this.schools.length, fish: this.mesh.count }; }
   plan(schools: School[]) { this.schools = schools; }
   update(t: number, night: number) {
     this.group.visible = night < 0.7;
+    if (!this.group.visible) return;
     let k = 0;
     const cap = this.mesh.instanceMatrix.count;
     for (const s of this.schools) {
@@ -195,7 +233,9 @@ export class Fish {
       }
     }
     this.mesh.count = k;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    if (k > 0) {
+      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+      this.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }

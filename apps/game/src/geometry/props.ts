@@ -1,21 +1,15 @@
 import { FLOOR_H, WATER_Y, type World, type Prop } from "../model/world.ts";
 import { isGreenery, isShop, shopBase } from "../model/shop-rules.ts";
 import { MeshBuilder, M, barrel, hexRGB, rng, add, scl, type V3, type Light } from "./mesh.ts";
-import { houseLayout, sideLine } from "../model/house-model.ts";
+import { houseFoundation, sideLine } from "../model/house-model.ts";
 import { lanternPost } from "./walks.ts";
-import { PROP_INFO, surfaceAt, palmShape, groundBase, propBase, greeneryHidden } from "../model/prop-rules.ts";
+import { surfaceAt, palmShape, groundBase, propBase } from "../model/prop-rules.ts";
 import { buildHullTavern, buildGrotto, buildLighthouseBase } from "./landmarks.ts";
 import { buildShop } from "./shops/shops.ts";
 
 export interface PropBuild { lights: Light[]; foam: { x: number; z: number; r: number }[] }
 
 /** Static props merge into one mesh; boats are separate so they can bob. */
-export function buildProps(world: World, mb: MeshBuilder, out: PropBuild) {
-  for (const p of world.props.values()) {
-    if (PROP_INFO[p.type]?.water || greeneryHidden(world, p)) continue;
-    buildOneProp(world, mb, p, out);
-  }
-}
 export function buildOneProp(world: World, mb: MeshBuilder, p: Prop, out: PropBuild) {
   mb.setOwner(`p:${p.id}`);
   const y = p.type === "grotto" ? WATER_Y : isShop(p.type) ? shopBase(world, p)
@@ -41,7 +35,7 @@ export const CLIMB_REACH = 0.7;
 export function climbWall(world: World, p: Prop) {
   let best: { a: [number, number]; n: [number, number]; t: number; len: number; d: number; y0: number; y1: number } | null = null;
   for (const h of world.houses.values()) {
-    let L: ReturnType<typeof houseLayout> | null = null;
+    let base: number | null = null;
     for (const v of h.volumes) {
       if ((v.kind ?? "room") !== "room") continue;
       for (let s = 0; s < 4; s++) {
@@ -56,8 +50,8 @@ export function climbWall(world: World, p: Prop) {
         const tc = t;
         const fx = a[0] + ux * tc + n[0] * 0.15, fz = a[1] + uz * tc + n[1] * 0.15;
         if (world.houseAt(fx, fz, 0.05)) continue; // the face is against another room
-        L ??= houseLayout(world, h);
-        best = { a: [a[0] + ux * tc, a[1] + uz * tc], n, t: tc, len, d, y0: L.base, y1: L.base + Math.min(v.floors, 2) * FLOOR_H - 0.15 };
+        base ??= houseFoundation(world, h).base;
+        best = { a: [a[0] + ux * tc, a[1] + uz * tc], n, t: tc, len, d, y0: base, y1: base + Math.min(v.floors, 2) * FLOOR_H - 0.15 };
       }
     }
   }
@@ -72,7 +66,7 @@ function climb(world: World, mb: MeshBuilder, p: Prop, ground: number) {
   const [nx, nz] = w.n, ux = -nz, uz = nx;
   const at = (s: number, y: number, off = 0.07): V3 => [w.a[0] + ux * s + nx * off, y, w.a[1] + uz * s + nz * off];
   const top = Math.max(w.y0 + 0.8, w.y1 - r() * 0.5);
-  const leaf = (c: V3, k: number): V3 => (nx ? [0.07, 0.17 * k, 0.2 * k] : [0.2 * k, 0.17 * k, 0.07]);
+  const leaf = (k: number): V3 => [0.2 * k, 0.17 * k, 0.07];
   mb.paint(hexRGB("#5b4630"), M.plank);
   for (let i = 0; i < 3; i++) {
     const s0 = (i - 1) * 0.25 + (r() - 0.5) * 0.2, h = top - (i === 1 ? 0 : 0.2 + r() * 0.4);
@@ -82,13 +76,17 @@ function climb(world: World, mb: MeshBuilder, p: Prop, ground: number) {
   }
   const span = Math.max(0.2, Math.min(0.65, w.t - 0.15, w.len - w.t - 0.15)), y0 = Math.max(ground, w.y0) + 0.3;
   const n = Math.round(6 + (top - y0) * 3);
+  // Orient leaf/flower blobs in wall space (local X = wall tangent, local Z = wall normal) so rotated walls stay flat.
+  const prev = mb.xf;
+  mb.xf = (q: V3) => [w.a[0] + ux * q[0] + nx * q[2], q[1], w.a[1] + uz * q[0] + nz * q[2]];
   for (let i = 0; i < n; i++) {
     const y = y0 + (top - y0) * (i / n) + r() * 0.2, s = (r() - 0.5) * 2 * span * (0.5 + 0.5 * (y - y0) / (top - y0 + 1e-3));
-    mb.paint(hexRGB(i % 2 ? "#6c8743" : "#5d7a3c"), M.leaf); mb.blob(at(s, y, 0.1), leaf(at(s, y), 0.7 + r() * 0.4), r() * 99, 0);
-    if (r() < 0.7) { mb.paint(hexRGB(["#c9577a", "#d36f8f", "#b84a6a", "#e08aa0"][i % 4]), M.leaf); mb.blob(at(s + (r() - 0.5) * 0.25, y + 0.08, 0.16), leaf(at(0, 0), 0.42), r() * 99, 0); }
+    mb.paint(hexRGB(i % 2 ? "#6c8743" : "#5d7a3c"), M.leaf); mb.blob([s, y, 0.1], leaf(0.7 + r() * 0.4), r() * 99, 0);
+    if (r() < 0.7) { mb.paint(hexRGB(["#c9577a", "#d36f8f", "#b84a6a", "#e08aa0"][i % 4]), M.leaf); mb.blob([s + (r() - 0.5) * 0.25, y + 0.08, 0.16], leaf(0.42), r() * 99, 0); }
   }
   // a spill over the top of the climb
-  for (let i = 0; i < 3; i++) { const s = (r() - 0.5) * span * 1.6; mb.paint(hexRGB(["#c9577a", "#e08aa0", "#d36f8f"][i]), M.leaf); mb.blob(at(s, top + 0.05, 0.14), leaf(at(0, 0), 0.5), r() * 99, 0); }
+  for (let i = 0; i < 3; i++) { const s = (r() - 0.5) * span * 1.6; mb.paint(hexRGB(["#c9577a", "#e08aa0", "#d36f8f"][i]), M.leaf); mb.blob([s, top + 0.05, 0.14], leaf(0.5), r() * 99, 0); }
+  mb.xf = prev;
 }
 
 type FootFn = (lx: number, lz: number) => number;
@@ -150,7 +148,6 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], foot: FootFn) {
         for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push([X(-0.85 + 1.7 * t), 1.2 - 0.25 - Math.sin(Math.PI * t) * 0.25 - j * 0.1, zz]); }
         mb.paint(hexRGB(j ? "#5f6e57" : "#7a6a4e"), M.cloth);
         for (let i = 0; i < 8; i++) mb.quad([[pts[i][0], 1.22, zz], [pts[i + 1][0], 1.22, zz], pts[i + 1], pts[i]], [0, 0, j ? 1 : -1]);
-        for (let i = 0; i < 8; i++) mb.quad([[pts[i][0], 1.22, zz], [pts[i + 1][0], 1.22, zz], pts[i + 1], pts[i]], [0, 0, j ? -1 : 1]);
       }
       for (let i = 0; i < 4; i++) { mb.paint(hexRGB(i % 2 ? "#e08a4a" : "#efe4cc"), M.plain); mb.blob([X(-0.6 + i * 0.4), 0.78 - Math.sin(Math.PI * (i + 1) / 5) * 0.2, 0.1], [0.07, 0.07, 0.07], i, 0); }
       break;
@@ -167,7 +164,6 @@ function propMesh(mb: MeshBuilder, p: Prop, L: Light[], foot: FootFn) {
         const w = (0.14 + r() * 0.06) * k, hh = 0.25 + r() * 0.2;
         mb.paint(hexRGB(cloth[Math.floor(r() * cloth.length)]), M.cloth);
         mb.quad([[x - w, yy, 0], [x + w, yy, 0], [x + w, yy - hh, 0.02], [x - w, yy - hh, 0.02]], [0, 0, 1]);
-        mb.quad([[x - w, yy, 0], [x + w, yy, 0], [x + w, yy - hh, 0.02], [x - w, yy - hh, 0.02]], [0, 0, -1]);
       }
       break;
     }
@@ -239,13 +235,16 @@ function palm(mb: MeshBuilder, r: () => number, p: Prop) {
       const a0 = spine[i], a1 = spine[i + 1];
       for (const sgn of [-1, 1]) {
         const q: V3[] = [a0, a1, add(add(a1, scl(side, sgn * w1)), [0, -0.1, 0]), add(add(a0, scl(side, sgn * w0)), [0, -0.1, 0])];
-        mb.quad(q, [0, 1, 0]); mb.quad(q, [0, -1, 0]);
+        mb.quad(q, [0, 1, 0]);
       }
     }
   }
   mb.paint(hexRGB("#6b5a3a"), M.plain);
   for (let i = 0; i < 3; i++) mb.blob(add(top, [(r() - 0.5) * 0.2, -0.15, (r() - 0.5) * 0.2]), [0.08, 0.08, 0.08], i, 0);
 }
+
+/** Centre height of the lighthouse lantern above its base (shared by mesh and harbour beam). */
+export const LIGHTHOUSE_LAMP_Y = 6.76;
 
 function lighthouse(mb: MeshBuilder, L: Light[]) {
   const h = 6.2;
@@ -264,5 +263,5 @@ function lighthouse(mb: MeshBuilder, L: Light[]) {
   mb.paint(hexRGB("#c0643f"), M.tile); mb.cyl(0, 0, h + 1.1, h + 1.7, 0.6, 0.05, 12);
   mb.paint([0.2, 0.3, 0.33], M.glass);
   for (let i = 1; i < 4; i++) { const a = i * 2.1; const y = i * 1.4; mb.box([Math.cos(a) * 0.82 - 0.1, y, Math.sin(a) * 0.82 - 0.1], [Math.cos(a) * 0.82 + 0.1, y + 0.4, Math.sin(a) * 0.82 + 0.1]); }
-  L.push({ x: 0, y: h + 0.5, z: 0, r: 5.5, i: 1.2 });
+  L.push({ x: 0, y: LIGHTHOUSE_LAMP_Y, z: 0, r: 5.5, i: 1.2 });
 }

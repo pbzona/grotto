@@ -1,8 +1,11 @@
-import { propOpt, WATER_Y, DECK_Y, N, type Prop, type World } from "./world.ts";
-import { hullDims, HULL_OPTS } from "./shop-rules.ts";
+import { WATER_Y, DECK_Y, N, type Prop, type World } from "./world.ts";
+import { segDist } from "./schema.ts";
+import { hullDims, hullPlan, isGreenery } from "./shop-rules.ts";
 import { rng } from "./random.ts";
 import type { WalkTarget } from "./world-ops.ts";
 import { defaultDeckY } from "./walkway-rules.ts";
+
+export { hullPlan };
 
 type Point = { x: number; y: number; z: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -73,13 +76,11 @@ export function clearApproach(w: World, points: Point[], join: Point, target: Wa
       const t = k / count, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
       if (Math.min(x, z, N - x, N - z) < 0.55 || w.houseAt(x, z, 0.65)) return false;
       if (w.height(x, z) > a.y + (b.y - a.y) * t + 0.02) return false;
-      for (const p of w.props.values()) if (Math.hypot(p.x - x, p.z - z) < (p.type === "sloop" ? 1.8 : 0.85)) return false;
+      for (const p of w.props.values()) if (!isGreenery(p.type) && Math.hypot(p.x - x, p.z - z) < (p.type === "sloop" ? 1.8 : 0.85)) return false;
       for (const e of w.edges.values()) {
         if (i === points.length - 1 && (target.kind === "edge" ? e.id === target.id : target.kind === "node" && (e.a === target.id || e.b === target.id))) continue;
         const u = w.nodes.get(e.a)!, v = w.nodes.get(e.b)!;
-        const dx = v.x - u.x, dz = v.z - u.z;
-        const f = Math.max(0, Math.min(1, ((x - u.x) * dx + (z - u.z) * dz) / (dx * dx + dz * dz || 1)));
-        if (Math.hypot(x - u.x - f * dx, z - u.z - f * dz) < 0.5 + e.width / 2 || Math.hypot(x - u.x, z - u.z) < 0.5 + u.pad / 2 || Math.hypot(x - v.x, z - v.z) < 0.5 + v.pad / 2) return false;
+        if (segDist(x, z, u.x, u.z, v.x, v.z) < 0.5 + e.width / 2 || Math.hypot(x - u.x, z - u.z) < 0.5 + u.pad / 2 || Math.hypot(x - v.x, z - v.z) < 0.5 + v.pad / 2) return false;
       }
     }
   }
@@ -104,19 +105,6 @@ export function hullPose(w: World, p: Prop) {
   const roll = Math.max(-0.28, Math.min(0.28, side * 0.8 + cant));
   const keel = Math.max(mean - dep * 0.3, WATER_Y - dep * 0.6);
   return { pitch, roll, y0: keel + dep, len, wid, dep };
-}
-
-/** Local dimensions are independent of beach height. Invert this offset to
- * seat the stair on a pier without moving the player's existing graph. */
-export function hullPlan(p: Pick<Prop, "seed" | "opts">) {
-  const { wid, len } = hullDims(p);
-  const cabin = propOpt(p, "cabin", HULL_OPTS.cabin);
-  const cw = wid * 0.37;
-  const [cz0, cz1, ch] = cabin === "stern" ? [-len * 0.42, -len * 0.04, 1.8] : cabin === "tall" ? [-len * 0.28, len * 0.22, 2.35] : [-len * 0.32, len * 0.3, 1.25];
-  const base = 0.13, ry = base + ch, czm = (cz0 + cz1) / 2;
-  const dz = cabin === "stern" ? cz1 - 0.8 : propOpt(p, "annex", HULL_OPTS.annex) === "none" ? czm + 0.3 : -1.15;
-  const footLx = -wid / 2 - 1.65;
-  return { cw, cz0, cz1, ch, base, ry, czm, dz, footLx };
 }
 
 export function hullAccess(w: World, p: Prop) {

@@ -18,7 +18,8 @@ const SPEED = 2.4;
 
 function incident(paths: Paths, id: string): { edge: WalkEdge; other: WalkNode }[] {
   const out: { edge: WalkEdge; other: WalkNode }[] = [];
-  for (const e of paths.edges.values()) {
+  const edges = paths.edgesOf ? paths.edgesOf(id) : paths.edges.values();
+  for (const e of edges) {
     if (e.a !== id && e.b !== id) continue;
     const other = paths.nodes.get(e.a === id ? e.b : e.a);
     if (other) out.push({ edge: e, other });
@@ -105,17 +106,19 @@ export function stepStroll(paths: Paths, state: StrollState, forward: number, st
     const ux = dx / len, uz = dz / len;
     const align = vx * ux + vz * uz;
 
-    // Near either endpoint, allow turning onto a better-aligned branch at the junction.
-    if (t * len < 0.35 && align < 0.65) {
+    // Near either endpoint, allow turning onto a side branch when looking away from the current span.
+    if (t * len < 0.35 && Math.abs(align) < 0.65) {
       const turn = chooseBranch(paths, a, vx, vz, b.id);
-      if (turn && turn.dot > Math.max(0.25, align + 0.05)) {
+      if (turn && turn.dot > Math.max(0.25, Math.abs(align) + 0.05)) {
+        remain = Math.max(0, remain - t * len);
         b = turn.other; edge = turn.edge; t = 0;
         continue;
       }
     }
-    if ((1 - t) * len < 0.35 && align > -0.65) {
+    if ((1 - t) * len < 0.35 && Math.abs(align) < 0.65) {
       const turn = chooseBranch(paths, b, vx, vz, a.id);
-      if (turn && turn.dot > Math.max(0.25, -align + 0.05)) {
+      if (turn && turn.dot > Math.max(0.25, Math.abs(align) + 0.05)) {
+        remain = Math.max(0, remain - (1 - t) * len);
         a = b; b = turn.other; edge = turn.edge; t = 0;
         continue;
       }

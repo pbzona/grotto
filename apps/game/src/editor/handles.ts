@@ -93,9 +93,16 @@ export class HandleLayer {
   }
   /** Outline segments, as pairs of points. */
   setLines(pts: THREE.Vector3[]) {
+    if (!pts.length) {
+      if (!this.lines.visible) return;
+      this.lines.geometry.dispose();
+      this.lines.geometry = new THREE.BufferGeometry();
+      this.lines.visible = false;
+      return;
+    }
     this.lines.geometry.dispose();
     this.lines.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-    this.lines.visible = pts.length > 0;
+    this.lines.visible = true;
   }
   setRevealedWash(faces: THREE.Vector3[][]) {
     this.revealedWash = faces;
@@ -103,6 +110,13 @@ export class HandleLayer {
   }
   /** Convex faces on the affected surface; not part of the picking set. */
   private setWash(faces: THREE.Vector3[][]) {
+    if (!faces.length) {
+      if (!this.wash.visible) return;
+      this.wash.geometry.dispose();
+      this.wash.geometry = new THREE.BufferGeometry();
+      this.wash.visible = false;
+      return;
+    }
     this.wash.geometry.dispose();
     const pos: number[] = [];
     for (const face of faces) for (let i = 2; i < face.length; i++) {

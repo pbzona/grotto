@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { WATER_Y, type House, type Prop, type WalkNode, type World } from "../model/world.ts";
+import { WATER_Y, housePoint, type House, type Prop, type WalkNode, type World } from "../model/world.ts";
 import { PROP_INFO, surfaceAt } from "../model/prop-rules.ts";
 import { deckAt } from "../model/walk-profile.ts";
 
@@ -50,26 +50,29 @@ export class PlacementEffects {
 
   house(world: World, house: House) {
     const v = house.volumes[0];
-    this.burst(world, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2, (v.x1 - v.x0) / 2, (v.z1 - v.z0) / 2);
+    const c = housePoint(house, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2);
+    this.burst(world, c.x, c.z, (v.x1 - v.x0) / 2, (v.z1 - v.z0) / 2, house.frame?.rot ?? 0);
   }
   prop(world: World, p: Prop) {
     const r = PROP_INFO[p.type].r * (p.scale ?? 1);
-    this.burst(world, p.x, p.z, r, r);
+    this.burst(world, p.x, p.z, r, r, 0);
   }
-  private burst(world: World, x: number, z: number, rx: number, rz: number) {
-    const y = surfaceAt(world, x, z), m = new THREE.Matrix4();
+  private burst(world: World, x: number, z: number, rx: number, rz: number, rot = 0) {
+    const y = surfaceAt(world, x, z), m = new THREE.Matrix4(), c = Math.cos(rot), sn = Math.sin(rot);
     if (y < WATER_Y) {
+      const rMat = new THREE.Matrix4().makeRotationY(-rot);
       this.play(ripple, 0xbff9ef, 1, (mesh, t) => {
         const spread = 0.1 + 0.95 * t * (2 - t);
-        mesh.setMatrixAt(0, m.makeScale(rx + spread, 1, rz + spread).setPosition(x, WATER_Y + 0.035, z));
+        mesh.setMatrixAt(0, m.makeScale(rx + spread, 1, rz + spread).premultiply(rMat).setPosition(x, WATER_Y + 0.035, z));
       });
     } else {
       this.play(puff, 0xf8dcac, 8, (mesh, t) => {
         for (let i = 0; i < mesh.count; i++) {
           const a = i * Math.PI / 4, spread = 0.06 + 0.42 * t * (2 - t);
           const s = (0.12 + 0.04 * (i % 3)) * (1 - t * t);
+          const lx = Math.cos(a) * (rx + spread), lz = Math.sin(a) * (rz + spread);
           mesh.setMatrixAt(i, m.makeScale(s, s * 0.8, s).setPosition(
-            x + Math.cos(a) * (rx + spread), y + 0.08 + t * (0.24 + 0.12 * (i % 3)), z + Math.sin(a) * (rz + spread)));
+            x + lx * c - lz * sn, y + 0.08 + t * (0.24 + 0.12 * (i % 3)), z + lx * sn + lz * c));
         }
       });
     }

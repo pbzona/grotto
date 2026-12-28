@@ -13,7 +13,7 @@ interface Profile {
 type ProfileFor = (edge: WalkEdge, a: WalkNode, b: WalkNode) => Profile;
 
 /** The walkable network: walkway nodes and edges, plus any grotto docks they tie on to. */
-export type Paths = Pick<World, "nodes" | "edges"> & Partial<Pick<World, "height">> & {
+export type Paths = Pick<World, "nodes" | "edges"> & Partial<Pick<World, "height" | "edgesOf">> & {
   profile?: (edge: WalkEdge) => Profile | undefined;
 };
 
@@ -166,15 +166,36 @@ export class Villagers {
     this.homes = new Map(homes.map(h => [h.house, h]));
     const previous = this.visits;
     this.visits = new Map(visits.filter(v => world.nodes.has(v.node)).map(v => [v.id, v]));
+    const adj = adjacency(world);
+    const compCache = new Map<string, Set<string>>();
+    const comp = (id: string) => {
+      let c = compCache.get(id);
+      if (!c) {
+        c = componentFrom(adj, id);
+        for (const n of c) compCache.set(n, c);
+      }
+      return c;
+    };
     const want = headcount(homes, world, this.density);
     const have = new Map<string, number>();
     for (const v of this.people) {
-      if (v.gone) continue;
       const k = Number(v.id.split("#")[1]);
       const home = this.homes.get(v.house);
-      if (!home || k >= (want.get(v.house) ?? 0)) { this.leave(v, true); continue; }
+      const limit = want.get(v.house) ?? 0;
+      if (v.gone) {
+        if (home && k < limit) {
+          v.gone = false;
+          have.set(v.house, Math.max(have.get(v.house) ?? 0, k + 1));
+          const reach = comp(home.node);
+          if (!this.validWith(world, v, reach)) this.leave(v, false);
+          else { v.phase = v.path.length ? "walk" : "in"; this.place(world, v); }
+        }
+        continue;
+      }
+      if (!home || k >= limit) { this.leave(v, true); continue; }
       have.set(v.house, Math.max(have.get(v.house) ?? 0, k + 1));
-      if (!this.valid(world, v, home) || (v.visit && (!this.visits.has(v.visit) || previous.get(v.visit)?.node !== this.visits.get(v.visit)!.node || !component(world, home.node).has(this.visits.get(v.visit)!.node)))) this.leave(v, false);
+      const reach = comp(home.node);
+      if (!this.validWith(world, v, reach) || (v.visit && (!this.visits.has(v.visit) || previous.get(v.visit)?.node !== this.visits.get(v.visit)!.node || !reach.has(this.visits.get(v.visit)!.node)))) this.leave(v, false);
       else if (v.phase !== "home" && v.phase !== "out") this.place(world, v);
     }
     for (const [house, n] of want) for (let k = have.get(house) ?? 0; k < n; k++) {
@@ -195,11 +216,9 @@ export class Villagers {
   }
 
   /** Still standing on walkway that exists and reaches home? */
-  private valid(world: Paths, v: Villager, home: Home) {
+  private validWith(world: Paths, v: Villager, reach: Set<string>) {
     if (v.phase === "home" || v.phase === "out") return true;
-    if (!world.nodes.has(v.from)) return false;
-    const reach = component(world, home.node);
-    if (!reach.has(v.from)) return false;
+    if (!world.nodes.has(v.from) || !reach.has(v.from)) return false;
     if (v.path.length) {
       if (!edgeBetween(world, v.from, v.path[0])) return false;
       for (let i = 0; i < v.path.length; i++) if (!reach.has(v.path[i]) || (i && !edgeBetween(world, v.path[i - 1], v.path[i]))) return false;
@@ -270,11 +289,12 @@ export class Villagers {
   private plan(world: Paths, v: Villager) {
     const home = this.homes.get(v.house);
     if (!home) { this.leave(v, true); return; }
-    const reach = [...component(world, home.node)];
+    const adj = adjacency(world);
+    const reachSet = componentFrom(adj, home.node);
     const atHome = v.from === home.node;
     v.visit = undefined;
     let target: string;
-    const destinations = [...this.visits.values()].filter(s => reach.includes(s.node) && s.node !== v.from);
+    const destinations = [...this.visits.values()].filter(s => reachSet.has(s.node) && s.node !== v.from);
     if (destinations.length && this.r() < 0.5) {
       const weights = destinations.map(d => this.hour === undefined || !d.type || d.type === "lighthouse" ? 1 : 0.1 + shopActivityAt(d.type, this.hour));
       const total = weights.reduce((a, b) => a + b, 0);
@@ -286,11 +306,11 @@ export class Villagers {
       target = dest.node; v.visit = dest.id;
     } else if (!atHome && this.r() < 0.3) target = home.node;
     else {
-      const others = reach.filter(id => id !== v.from);
+      const others = [...reachSet].filter(id => id !== v.from);
       if (!others.length) { v.phase = "idle"; v.wait = 3 + this.r() * 4; return; }
       target = others[Math.floor(this.r() * others.length)];
     }
-    const path = route(world, v.from, target);
+    const path = routeWith(world, adj, v.from, target);
     if (!path) { this.leave(v, false); return; }
     v.path = path; v.d = 0; v.phase = "walk";
   }
@@ -357,7 +377,8 @@ export function walkingHeight(paths: Paths, e: WalkEdge, a: WalkNode, b: WalkNod
 }
 
 export function edgeBetween(world: Paths, a: string, b: string) {
-  for (const e of world.edges.values()) if ((e.a === a && e.b === b) || (e.a === b && e.b === a)) return e;
+  const edges = world.edgesOf ? world.edgesOf(a) : world.edges.values();
+  for (const e of edges) if ((e.a === a && e.b === b) || (e.a === b && e.b === a)) return e;
   return undefined;
 }
 
@@ -371,17 +392,14 @@ function adjacency(world: Paths) {
   return adj;
 }
 
-export function component(world: Paths, start: string) {
-  const adj = adjacency(world);
+function componentFrom(adj: Map<string, string[]>, start: string) {
   const seen = new Set<string>([start]), q = [start];
   while (q.length) for (const n of adj.get(q.pop()!) ?? []) if (!seen.has(n)) { seen.add(n); q.push(n); }
   return seen;
 }
 
-/** Shortest walk (by length) from a to b, excluding a; null if unreachable. */
-export function route(world: Paths, a: string, b: string): string[] | null {
+function routeWith(world: Paths, adj: Map<string, string[]>, a: string, b: string): string[] | null {
   if (a === b) return [];
-  const adj = adjacency(world);
   const dist = new Map<string, number>([[a, 0]]), prev = new Map<string, string>();
   const open = new Set([a]);
   const P = (id: string) => world.nodes.get(id) as WalkNode;
@@ -390,8 +408,9 @@ export function route(world: Paths, a: string, b: string): string[] | null {
     for (const id of open) { const d = dist.get(id)!; if (d < best) { best = d; cur = id; } }
     open.delete(cur);
     if (cur === b) break;
+    const A = P(cur);
     for (const n of adj.get(cur) ?? []) {
-      const d = best + Math.hypot(P(n).x - P(cur).x, P(n).z - P(cur).z, P(n).y - P(cur).y);
+      const B = P(n), d = best + Math.hypot(B.x - A.x, B.z - A.z, B.y - A.y);
       if (d < (dist.get(n) ?? Infinity)) { dist.set(n, d); prev.set(n, cur); open.add(n); }
     }
   }
@@ -399,6 +418,12 @@ export function route(world: Paths, a: string, b: string): string[] | null {
   const out: string[] = [];
   for (let c = b; c !== a; c = prev.get(c)!) out.unshift(c);
   return out;
+}
+
+/** Shortest walk (by length) from a to b, excluding a; null if unreachable. */
+export function route(world: Paths, a: string, b: string): string[] | null {
+  if (a === b) return [];
+  return routeWith(world, adjacency(world), a, b);
 }
 
 /**
@@ -420,7 +445,7 @@ export function walkGraph(world: World, profileFor?: ProfileFor): Paths {
     return p;
   };
   const height = world.height.bind(world);
-  if (!grottos.length) return { nodes: world.nodes, edges: world.edges, height, profile };
+  if (!grottos.length) return { nodes: world.nodes, edges: world.edges, edgesOf: id => world.edgesOf(id), height, profile };
   const nodes = new Map(world.nodes), edges = new Map(world.edges);
   for (const tie of world.nodes.values()) {
     if (!world.edgesOf(tie.id).length) continue;
@@ -428,12 +453,17 @@ export function walkGraph(world: World, profileFor?: ProfileFor): Paths {
     if (!t) continue;
     let prev = tie;
     // the arm along the cliff foot (quays only), then dock0 just inside the mouth and dock1 under the arch
-    const stops = grottoDockWalk(t), names = t.legacy ? ["dock0", "dock1"] : ["arm", "dock0", "dock1"];
+    const stops = grottoDockWalk(t), names = ["arm", "dock0", "dock1"];
     stops.forEach((q, k) => {
       const n: WalkNode = { id: `${tie.id}~${names[k]}`, x: q.x, z: q.z, y: DECK_Y, pad: 0 };
       const e: WalkEdge = { id: `${n.id}~e`, a: prev.id, b: n.id, width: 0.5, style: "deck", rail: false };
       nodes.set(n.id, n); edges.set(e.id, e); prev = n;
     });
   }
-  return { nodes, edges, height, profile };
+  const byNode = new Map<string, WalkEdge[]>();
+  for (const e of edges.values()) {
+    (byNode.get(e.a) ?? byNode.set(e.a, []).get(e.a)!).push(e);
+    if (e.b !== e.a) (byNode.get(e.b) ?? byNode.set(e.b, []).get(e.b)!).push(e);
+  }
+  return { nodes, edges, edgesOf: id => byNode.get(id) ?? [], height, profile };
 }

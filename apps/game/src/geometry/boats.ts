@@ -27,21 +27,27 @@ export function hullFloor(mb: MeshBuilder, len: number, wid: number, dep: number
     mb.quad([[-x0, y, z0], [x0, y, z0], [x1, y, z1], [-x1, y, z1]], up);
   }
 }
-export function hullMask(len: number, wid: number, dep: number, y: number): THREE.Mesh {
-  const NL = 24, pts = waterplane(len, wid, dep, y);
-  const pos: number[] = [];
-  for (let i = 0; i < NL; i++) {
-    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-    pos.push(-x0, y, z0, x1, y, z1, x0, y, z0, -x0, y, z0, -x1, y, z1, x1, y, z1); // wound to face up
+const hullMaskGeos = new Map<string, THREE.BufferGeometry>();
+function hullMask(len: number, wid: number, dep: number, y: number): THREE.Mesh {
+  const key = `${len},${wid},${dep},${y}`;
+  let g = hullMaskGeos.get(key);
+  if (!g) {
+    const NL = 24, pts = waterplane(len, wid, dep, y);
+    const pos: number[] = [];
+    for (let i = 0; i < NL; i++) {
+      const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+      pos.push(-x0, y, z0, x1, y, z1, x0, y, z0, -x0, y, z0, -x1, y, z1, x1, y, z1); // wound to face up
+    }
+    g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    hullMaskGeos.set(key, g);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   const m = new THREE.Mesh(g, hullMaskMat);
   m.renderOrder = 1; m.castShadow = false; m.receiveShadow = false;
   return m;
 }
 /** Inner half-width of the lofted hull at station z and height y (same section as `hull`, 0 outside it). */
-export function hullHalfWidth(len: number, wid: number, dep: number, z: number, y: number) {
+function hullHalfWidth(len: number, wid: number, dep: number, z: number, y: number) {
   const t = Math.max(-1, Math.min(1, z / (len / 2)));
   const hwid = wid / 2 * Math.pow(Math.max(0, 1 - (t > 0 ? t * t : t * t * 0.55)), 0.55);
   const d = dep * (1 - 0.25 * t * t);
@@ -78,6 +84,8 @@ export function hull(mb: MeshBuilder, len: number, wid: number, dep: number, pai
     return pts;
   };
   const rings = Array.from({ length: NL + 1 }, (_, i) => ring(i));
+  // Inset the inner planking slightly toward the hull interior so it never z-fights the outer shell on DoubleSide.
+  const insetPt = (p: V3): V3 => [p[0] * 0.96, p[1] + 0.015, p[2] * 0.992];
   for (let i = 0; i < NL; i++) for (let k = 0; k < NA; k++) {
     const a = rings[i][k], b = rings[i][k + 1], c = rings[i + 1][k + 1], d = rings[i + 1][k];
     const mid = lerp3(lerp3(a, b, 0.5), lerp3(c, d, 0.5), 0.5);
@@ -86,7 +94,7 @@ export function hull(mb: MeshBuilder, len: number, wid: number, dep: number, pai
     mb.paint(stripe && top ? stripe : paint, M.plank);
     mb.quad([a, b, c, d], out, [[a[2], a[1] * 1.0 + k * 0.2], [b[2], b[1] + (k + 1) * 0.2], [c[2], c[1] + (k + 1) * 0.2], [d[2], d[1] + k * 0.2]]);
     mb.paint(inner, M.plank);
-    mb.quad([a, b, c, d], scl(out, -1));
+    mb.quad([insetPt(a), insetPt(b), insetPt(c), insetPt(d)], scl(out, -1));
   }
   // transom at the stern
   mb.paint(paint, M.plank);
@@ -102,6 +110,12 @@ export function hull(mb: MeshBuilder, len: number, wid: number, dep: number, pai
 /** x/z/rot is where the boat is shown (the voyage moves it); vis shrinks it away when it has to vanish. */
 export interface Boat { id: string; mesh: THREE.Mesh; phase: number; x: number; z: number; rot: number; big: boolean; vis: number; moving: boolean }
 /** Hulls are built with the gunwale at y≈0 and the keel below; lift them so about half the hull rides above the water. */
+/** Lofted hull dimensions shared by boat geometry and water reflections. */
+export const BOAT_DIMS = {
+  rowboat: { len: 1.9, wid: 0.78, dep: 0.3 },
+  sloop: { len: 3.8, wid: 1.35, dep: 0.6 },
+} as const;
+
 export const boatFreeboard = (type: string) => type === "sloop" ? 0.32 : 0.17;
 export function buildBoat(p: Prop, mat: THREE.Material): Boat {
   const mb = new MeshBuilder();
@@ -110,14 +124,15 @@ export function buildBoat(p: Prop, mat: THREE.Material): Boat {
   const cols = ["#3f8783", "#c0643f", "#e9dcbc", "#2e6a6c", "#d9a84e", "#86b3a4"];
   const paint = hexRGB(cols[Math.floor(r() * cols.length)]);
   const big = p.type === "sloop";
+  const d = big ? BOAT_DIMS.sloop : BOAT_DIMS.rowboat;
   if (!big) {
-    hull(mb, 1.9, 0.78, 0.3, paint, hexRGB("#8a6a48"), hexRGB("#efe4cc"));
+    hull(mb, d.len, d.wid, d.dep, paint, hexRGB("#8a6a48"), hexRGB("#efe4cc"));
     mb.paint(hexRGB("#9c7b58"), M.plank);
     for (const z of [-0.45, 0.1, 0.5]) mb.box([-0.32, -0.08, z - 0.08], [0.32, -0.03, z + 0.08]);
     mb.paint(hexRGB("#b08a5e"), M.plank);
     for (const s of [-1, 1]) mb.beam([s * 0.3, 0.02, 0.05], [s * 0.75, -0.25, -0.75], [0, 1, 0], 0.025, 0.012);
   } else {
-    hull(mb, 3.8, 1.35, 0.6, paint, hexRGB("#8a6a48"), hexRGB("#efe4cc"));
+    hull(mb, d.len, d.wid, d.dep, paint, hexRGB("#8a6a48"), hexRGB("#efe4cc"));
     mb.paint(hexRGB("#9c7b58"), M.plank); mb.box([-0.55, -0.05, -1.4], [0.55, 0.02, 1.2]);
     mb.paint(hexRGB("#6b4a33"), M.plank); mb.cyl(0, 0.35, 0, 4.1, 0.06, 0.045, 7);
     mb.beam([0, 0.7, 0.35], [0, 0.72, -1.7], [1, 0, 0], 0.035, 0.035);
@@ -128,13 +143,13 @@ export function buildBoat(p: Prop, mat: THREE.Material): Boat {
       const a = lerp3(sail[0], sail[1], t0), b = lerp3(sail[0], sail[1], t1), c = lerp3(sail[0], sail[2], t1), d = lerp3(sail[0], sail[2], t0);
       const bel = (t: number): V3 => [0.18 * Math.sin(Math.PI * t) * t, 0, 0];
       const q: V3[] = [a, b, add(c, bel(t1)), add(d, bel(t0))];
-      mb.quad(q, [1, 0, 0]); mb.quad(q, [-1, 0, 0]);
+      mb.quad(q, [1, 0, 0]);
     }
     mb.paint(hexRGB("#e0d2b2"), M.cloth);
     const jib: V3[] = [[0, 3.8, 0.38], [0, 0.4, 1.85], [0.02, 0.6, 0.45]];
-    mb.tri(jib, [1, 0, 0]); mb.tri(jib, [-1, 0, 0]);
+    mb.tri(jib, [1, 0, 0]);
     mb.paint(hexRGB("#c96b43"), M.cloth);
-    mb.tri([[0, 4.1, 0.35], [0, 3.92, 0.35], [0.02, 4.0, -0.35]], [1, 0, 0]); mb.tri([[0, 4.1, 0.35], [0, 3.92, 0.35], [0.02, 4.0, -0.35]], [-1, 0, 0]);
+    mb.tri([[0, 4.1, 0.35], [0, 3.92, 0.35], [0.02, 4.0, -0.35]], [1, 0, 0]);
   }
   const mesh = new THREE.Mesh(mb.toGeometry(), mat);
   mesh.castShadow = true; mesh.receiveShadow = true;
@@ -142,7 +157,7 @@ export function buildBoat(p: Prop, mat: THREE.Material): Boat {
   mesh.userData.owners = mb.owners; mesh.userData.triOwner = mb.triOwner;
   // keep the sea out of the hull: a depth-only lid a little above the waterline
   const fb = boatFreeboard(p.type);
-  mesh.add(big ? hullMask(3.8, 1.35, 0.6, -fb + 0.13) : hullMask(1.9, 0.78, 0.3, -fb + 0.1));
+  mesh.add(hullMask(d.len, d.wid, d.dep, -fb + (big ? 0.13 : 0.1)));
   return { id: p.id, mesh, phase: r() * 10, x: p.x, z: p.z, rot: p.rot, big, vis: 1, moving: false };
 }
 export function updateBoat(b: Boat, t: number) {

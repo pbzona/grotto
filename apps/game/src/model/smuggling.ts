@@ -9,8 +9,10 @@
 //   landing, no walkway from it to a house:           the boat comes in, waits, leaves still loaded
 //   landing, no lookout:                               nobody comes
 import { World, WATER_Y, DECK_Y, landingAngle, type Prop, type WalkNode } from "./world.ts";
+import { easeSin, rotOf, samplePolyline, segDist, sstep as smoothstep, toWorld, turnAngle, wrapHour } from "./schema.ts";
 import { grottoDims, grottoDocks, grottoTieAt } from "./grotto.ts";
-import { seaRoute } from "./voyages.ts";
+import { isLandmark, landmarkSamples } from "./shop-rules.ts";
+import { gridRoute, navGrid, type NavGrid } from "./voyages.ts";
 import { route, edgeBetween, walkGraph, walkingHeight, type Home, type Paths } from "./villagers.ts";
 
 type Pt = [number, number];
@@ -49,15 +51,15 @@ export interface RunState {
 export const CRATES = 3;
 const CARRIERS = 2;
 /** Hours on a clock that runs past midnight: 19 → 19, 2 → 26. */
-const night = (h: number) => (h < 12 ? h + 24 : h);
+const night = (h: number) => { const w = wrapHour(h); return w < 12 ? w + 24 : w; };
 const SIGNAL = 19, SET_OUT = 20.2, UNLOAD_BY = 27.5, LEAVE_BY = 27.8;
 const BOAT_SPEED = 9, WALK_SPEED = 7, LOAD = 0.15, DROP = 0.12, STAGGER = 0.35;
-const sstep = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
-const ease = (t: number) => t - Math.sin(t * Math.PI * 2) / (Math.PI * 2);
+const sstep = (t: number) => smoothstep(0, 1, t);
+const ease = easeSin, turn = turnAngle;
 
 const local = (p: Prop, lx: number, lz: number): Pt => {
-  const c = Math.cos(p.rot), s = Math.sin(p.rot);
-  return [p.x + lx * c - lz * s, p.z + lx * s + lz * c];
+  const q = toWorld(p, lx, lz);
+  return [q.x, q.z];
 };
 /** The walkway node tied on to dock `lx` of grotto `p` (at its quay, or at the dock end in older saves). */
 const tieOf = (world: World, p: Prop, lx: number) => {
@@ -69,19 +71,15 @@ const tieOf = (world: World, p: Prop, lx: number) => {
   return null;
 };
 
-const segDist = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
-  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
-  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
-};
 /** Hull clearance from a platform: the rowboat is ~1.9 long and 0.8 wide, so its half-diagonal is ~1.03. */
 const BERTH_CLEAR = 1.1;
 /** Distance from a point to a pad's rotated square footprint (0 when inside). */
-function padGap(world: World, n: WalkNode, x: number, z: number) {
+export function padGap(world: World, n: WalkNode, x: number, z: number) {
   const a = landingAngle(world, n, world.edgesOf(n.id)), c = Math.cos(a), s = Math.sin(a), dx = x - n.x, dz = z - n.z;
   return Math.hypot(Math.max(Math.abs(dx * c + dz * s) - n.pad, 0), Math.max(Math.abs(-dx * s + dz * c) - n.pad, 0));
 }
-/** Open water alongside a pier head: clear of every deck (never tucked underneath), of houses and of
- *  moored boats; the deepest such spot around the pad. */
+/** Open water alongside a pier head: clear of every deck (never tucked underneath), of houses,
+ *  landmarks, and moored boats; the deepest such spot around the pad. */
 function pierBerth(world: World, pad: WalkNode, moored: Pt[]): Pt | null {
   // A ring around the full rotated square platform plus the rowboat hull keeps every pad size clear.
   const x = pad.x, z = pad.z, r = pad.pad * Math.SQRT2 + BERTH_CLEAR;
@@ -96,7 +94,10 @@ function pierBerth(world: World, pad: WalkNode, moored: Pt[]): Pt | null {
       if (A && B && segDist(bx, bz, A.x, A.z, B.x, B.z) < e.width / 2 + 0.55) { ok = false; break; }
     }
     if (ok) for (const n of world.nodes.values()) if (n.pad > 0 && padGap(world, n, bx, bz) < BERTH_CLEAR - 1e-6) { ok = false; break; }
-    if (ok) for (const p of world.props.values()) if ((p.type === "rowboat" || p.type === "sloop") && Math.hypot(p.x - bx, p.z - bz) < (p.type === "sloop" ? 2.4 : 1.7)) { ok = false; break; }
+    if (ok) for (const p of world.props.values()) {
+      if ((p.type === "rowboat" || p.type === "sloop") && Math.hypot(p.x - bx, p.z - bz) < (p.type === "sloop" ? 2.4 : 1.7)) { ok = false; break; }
+      if (isLandmark(p.type) && landmarkSamples(p).some(([lx, lz]) => Math.hypot(lx - bx, lz - bz) < 0.85)) { ok = false; break; }
+    }
     if (ok) for (const [mx, mz] of moored) if (Math.hypot(mx - bx, mz - bz) < 2.4) { ok = false; break; }
     if (ok && h < deep) { deep = h; best = [bx, bz]; }
   }
@@ -119,7 +120,7 @@ function walkHome(world: Paths, from: string, homes: Home[]) {
 
 /** Plan tonight's run (if any). `lookouts` come from the houses, `homes` are the villager homes. */
 /** `moored`: where the village sloop lies overnight (kept clear). */
-export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored: Pt[] = [], graph?: Paths): RunPlan {
+export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored: Pt[] = [], graph?: Paths, rowGrid?: NavGrid): RunPlan {
   const plan: RunPlan = {
     lookouts, signal: lookouts.length ? "dark" : null, landing: null, path: null, cum: [0], length: 0,
     travel: 0, arrive: 0, leave: 0, home: null, walk: [], walkLength: 0, speed: WALK_SPEED, crates: CRATES, carriers: [], stack: null,
@@ -127,6 +128,8 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
   if (!lookouts.length) return plan;
   // people walk grotto docks in under the arch, so the carriers load from the dock beside the boat
   const paths = graph ?? walkGraph(world);
+  let grid: NavGrid | undefined = rowGrid;
+  const getGrid = () => (grid ??= navGrid(world, false));
   // landings: smugglers want a cave; a pier head will do when no cave has a way home
   const tries: { landing: Landing; path: Pt[] }[] = [];
   const grottos = [...world.props.values()].filter(p => p.type === "grotto").sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -135,7 +138,7 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
     for (const lx of grottoDocks(p)) {
       const sd = Math.sign(lx) || 1, bx = sd * Math.max(0, g.chan - 0.45);
       const [ax, az] = local(p, bx, 3), berth = local(p, bx, 0.1);
-      const path = seaRoute(world, false, ax, az, [berth]);
+      const path = gridRoute(getGrid(), ax, az, [berth]);
       const tie = tieOf(world, p, lx), dock = tie && paths.nodes.has(`${tie}~dock0`) ? `${tie}~dock0` : tie;
       if (path) tries.push({ landing: { kind: "grotto", id: p.id, node: dock, x: berth[0], z: berth[1] }, path });
     }
@@ -145,7 +148,7 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
     for (const n of pads) {
       if (world.height(n.x, n.z) > WATER_Y - 0.4) continue;
       const b = pierBerth(world, n, moored);
-      const path = b && seaRoute(world, false, b[0], b[1], [], 1.5);
+      const path = b && gridRoute(getGrid(), b[0], b[1], [], 1.5);
       if (path) tries.push({ landing: { kind: "pier", id: n.id, node: n.id, x: b![0], z: b![1] }, path });
     }
   }
@@ -184,8 +187,15 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
   const L = plan.walkLength = walk.L, trips = Math.ceil(CRATES / CARRIERS);
   const schedule = (v: number) => Math.max(SIGNAL + 0.6, plan.arrive - L / v);
   let v = WALK_SPEED, s0 = schedule(v);
-  const late = (v: number, s0: number) => s0 + STAGGER * (CARRIERS - 1) + trips * (2 * L / v + LOAD + DROP) > UNLOAD_BY;
-  if (late(v, s0)) { v = Math.max(v, (2 * L * trips) / Math.max(0.5, UNLOAD_BY - s0 - STAGGER * (CARRIERS - 1) - trips * (LOAD + DROP))); s0 = schedule(v); }
+  const overhead = STAGGER * (CARRIERS - 1) + trips * (LOAD + DROP);
+  const late = (v: number, s0: number) => s0 + overhead + trips * (2 * L / v) > UNLOAD_BY;
+  if (late(v, s0)) {
+    // Solve assuming s0 = plan.arrive - L / v first; if that starts before SIGNAL + 0.6, solve with clamped s0.
+    const vUnclamped = ((2 * trips - 1) * L) / Math.max(0.5, UNLOAD_BY - plan.arrive - overhead);
+    const vClamped = (2 * L * trips) / Math.max(0.5, UNLOAD_BY - (SIGNAL + 0.6) - overhead);
+    v = Math.max(v, plan.arrive - L / vUnclamped >= SIGNAL + 0.6 ? vUnclamped : vClamped);
+    s0 = schedule(v);
+  }
   plan.speed = v;
   plan.carriers = Array.from({ length: CARRIERS }, () => []);
   let last = plan.arrive;
@@ -207,14 +217,8 @@ export function planRun(world: World, lookouts: Lookout[], homes: Home[], moored
 }
 
 function boatAt(plan: RunPlan, s: number): Pt {
-  const P = plan.path!, C = plan.cum;
-  s = Math.max(0, Math.min(plan.length, s));
-  let i = 1; while (i < C.length - 1 && C[i] < s) i++;
-  const t = (s - C[i - 1]) / Math.max(1e-6, C[i] - C[i - 1]);
-  return [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t];
+  return samplePolyline(plan.path!, plan.cum, plan.length, s);
 }
-const rotOf = (dx: number, dz: number) => Math.atan2(-dx, dz);
-const turn = (a: number, b: number, t: number) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * t; };
 
 function walkAt(plan: RunPlan, s: number, lane: number) {
   let i = 0;

@@ -1,10 +1,11 @@
 import * as THREE from "three/webgpu";
 import { N } from "../model/world.ts";
 
-interface Key { h: number; sun: string; sunI: number; sky: string; ground: string; hemiI: number; top: string; horizon: string; fog: string; night: number }
+interface KeyRaw { h: number; sun: string; sunI: number; sky: string; ground: string; hemiI: number; top: string; horizon: string; fog: string; night: number }
+interface Key { h: number; sun: THREE.Color; sunI: number; sky: THREE.Color; ground: THREE.Color; hemiI: number; top: THREE.Color; horizon: THREE.Color; fog: THREE.Color; night: number }
 // golden sun against deep teal shadows; warm lamps against a cool teal night
 const NIGHT = { sun: "#91b1e0", sunI: 0.68, sky: "#315b74", ground: "#141f30", hemiI: 0.68, top: "#081529", horizon: "#194054", fog: "#122c40", night: 1 };
-const KEYS: Key[] = [
+const RAW_KEYS: KeyRaw[] = [
   { h: 0, ...NIGHT },
   { h: 4.8, ...NIGHT },
   { h: 5.6, sun: "#da92a0", sunI: 0.72, sky: "#646b95", ground: "#34283a", hemiI: 0.8, top: "#304773", horizon: "#d58987", fog: "#80617a", night: 0.8 },
@@ -17,9 +18,12 @@ const KEYS: Key[] = [
   { h: 21, ...NIGHT },
   { h: 24, ...NIGHT },
 ];
+const KEYS: Key[] = RAW_KEYS.map(k => ({
+  ...k,
+  sun: new THREE.Color(k.sun), sky: new THREE.Color(k.sky), ground: new THREE.Color(k.ground),
+  top: new THREE.Color(k.top), horizon: new THREE.Color(k.horizon), fog: new THREE.Color(k.fog),
+}));
 const moon = new THREE.Vector3(-0.3, 0.8, 0.55).normalize();
-const ca = new THREE.Color(), cb = new THREE.Color();
-function lerpHex(a: string, b: string, t: number, out: THREE.Color) { ca.set(a); cb.set(b); return out.copy(ca).lerp(cb, t); }
 
 export interface Sky { sun: THREE.Color; sunI: number; sky: THREE.Color; ground: THREE.Color; hemiI: number; top: THREE.Color; horizon: THREE.Color; fog: THREE.Color; night: number; dir: THREE.Vector3 }
 export function skyAt(hour: number, out?: Sky): Sky {
@@ -28,8 +32,8 @@ export function skyAt(hour: number, out?: Sky): Sky {
   let i = 0; while (i < KEYS.length - 2 && KEYS[i + 1].h <= h) i++;
   const a = KEYS[i], b = KEYS[i + 1];
   const t = THREE.MathUtils.smoothstep(h, a.h, b.h);
-  lerpHex(a.sun, b.sun, t, o.sun); lerpHex(a.sky, b.sky, t, o.sky); lerpHex(a.ground, b.ground, t, o.ground);
-  lerpHex(a.top, b.top, t, o.top); lerpHex(a.horizon, b.horizon, t, o.horizon); lerpHex(a.fog, b.fog, t, o.fog);
+  o.sun.copy(a.sun).lerp(b.sun, t); o.sky.copy(a.sky).lerp(b.sky, t); o.ground.copy(a.ground).lerp(b.ground, t);
+  o.top.copy(a.top).lerp(b.top, t); o.horizon.copy(a.horizon).lerp(b.horizon, t); o.fog.copy(a.fog).lerp(b.fog, t);
   o.sunI = a.sunI + (b.sunI - a.sunI) * t; o.hemiI = a.hemiI + (b.hemiI - a.hemiI) * t; o.night = a.night + (b.night - a.night) * t;
   // Ease the single shadow caster between the low sun and high southern moon.
   const ang = Math.PI * THREE.MathUtils.clamp((h - 6) / 13, 0, 1);
@@ -49,24 +53,30 @@ export class LightMap {
   static RES = 3; // texels per unit
   size = N * LightMap.RES;
   data = new Uint8Array(this.size * this.size * 4);
+  private accum = new Float32Array(this.size * this.size);
   texture: THREE.DataTexture;
   constructor() {
     this.texture = new THREE.DataTexture(this.data, this.size, this.size, THREE.RGBAFormat);
     this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
   }
   update(lights: { x: number; z: number; r: number; i: number }[]) {
-    const S = this.size, R = LightMap.RES, f = new Float32Array(S * S);
+    const S = this.size, R = LightMap.RES, f = this.accum;
+    f.fill(0);
     for (const l of lights) {
-      const rr = l.r * R;
-      const i0 = Math.max(0, Math.floor(l.x * R - rr)), i1 = Math.min(S - 1, Math.ceil(l.x * R + rr));
-      const j0 = Math.max(0, Math.floor(l.z * R - rr)), j1 = Math.min(S - 1, Math.ceil(l.z * R + rr));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(i + 0.5 - l.x * R, j + 0.5 - l.z * R) / rr;
-        if (d >= 1) continue;
-        // Broaden the pool across the deck without extending its radius or clipping overlaps.
-        const glow = Math.min(1, l.i * (1 - d) ** 2 * (1 + d));
-        const k = j * S + i;
-        f[k] += glow * (1 - f[k]);
+      const rr = l.r * R, rr2 = rr * rr, lx = l.x * R, lz = l.z * R;
+      const i0 = Math.max(0, Math.floor(lx - rr)), i1 = Math.min(S - 1, Math.ceil(lx + rr));
+      const j0 = Math.max(0, Math.floor(lz - rr)), j1 = Math.min(S - 1, Math.ceil(lz + rr));
+      for (let j = j0; j <= j1; j++) {
+        const dz = j + 0.5 - lz, dz2 = dz * dz;
+        for (let i = i0; i <= i1; i++) {
+          const dx = i + 0.5 - lx, d2 = dx * dx + dz2;
+          if (d2 >= rr2) continue;
+          const d = Math.sqrt(d2) / rr;
+          // Broaden the pool across the deck without extending its radius or clipping overlaps.
+          const glow = Math.min(1, l.i * (1 - d) ** 2 * (1 + d));
+          const k = j * S + i;
+          f[k] += glow * (1 - f[k]);
+        }
       }
     }
     for (let k = 0; k < S * S; k++) { const v = Math.min(1, f[k]); this.data[k * 4] = Math.round(v * 255); this.data[k * 4 + 3] = 255; }

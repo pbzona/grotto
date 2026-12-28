@@ -15,10 +15,10 @@ export class Edits {
   private metadata?: EditMetadata;
   constructor(world: World, metadata?: EditMetadata) { this.world = world; this.metadata = metadata; }
   get active() { return this.before !== null; }
-  private snapshot(includeHour: boolean) { return JSON.stringify({ world: this.world.save(), metadata: this.metadata?.capture(includeHour) }); }
+  private snapshot(includeHour: boolean) { return JSON.stringify({ world: this.world.save(false), metadata: this.metadata?.capture(includeHour) }); }
   private restore(state: string) {
     const { world, metadata } = JSON.parse(state);
-    this.world.load(world);
+    this.world.load(world, false);
     this.metadata?.restore(metadata);
   }
   begin(includeHour = false) {

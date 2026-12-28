@@ -28,13 +28,18 @@ export class MeshBuilder {
   pos: number[] = []; nrm: number[] = []; col: number[] = []; mat: number[] = []; uv: number[] = [];
   idx: number[] = []; triOwner: number[] = [];
   owners: string[] = [];
+  private ownerIdx = new Map<string, number>();
   owner = -1;
   c: V3 = [1, 1, 1];
   m = 0;
   /** optional vertex transform (e.g. a house's lean) */
   xf: ((p: V3) => V3) | null = null;
 
-  setOwner(key: string) { const i = this.owners.indexOf(key); if (i >= 0) { this.owner = i; return; } this.owner = this.owners.length; this.owners.push(key); }
+  setOwner(key: string) {
+    let i = this.ownerIdx.get(key);
+    if (i === undefined) { i = this.owners.length; this.owners.push(key); this.ownerIdx.set(key, i); }
+    this.owner = i;
+  }
   paint(c: V3, m: number) { this.c = c; this.m = m; return this; }
 
   private v(q: V3, n: V3, u: number, w: number) {
@@ -155,22 +160,9 @@ export class MeshBuilder {
     }
   }
 
-  get empty() { return this.idx.length === 0; }
   /** Freeze into typed arrays for fast merging. */
   freeze(): Part {
     return { pos: new Float32Array(this.pos), nrm: new Float32Array(this.nrm), col: new Float32Array(this.col), mat: new Float32Array(this.mat), uv: new Float32Array(this.uv), idx: new Uint32Array(this.idx), triOwner: new Int32Array(this.triOwner), owners: this.owners.slice() };
-  }
-  /** Merge another builder's triangles in (owners are remapped by key). */
-  append(o: MeshBuilder) {
-    const base = this.pos.length / 3;
-    for (let i = 0; i < o.pos.length; i++) this.pos.push(o.pos[i]);
-    for (let i = 0; i < o.nrm.length; i++) this.nrm.push(o.nrm[i]);
-    for (let i = 0; i < o.col.length; i++) this.col.push(o.col[i]);
-    for (let i = 0; i < o.mat.length; i++) this.mat.push(o.mat[i]);
-    for (let i = 0; i < o.uv.length; i++) this.uv.push(o.uv[i]);
-    for (let i = 0; i < o.idx.length; i++) this.idx.push(o.idx[i] + base);
-    const remap = o.owners.map(k => { this.setOwner(k); return this.owner; });
-    for (let i = 0; i < o.triOwner.length; i++) this.triOwner.push(o.triOwner[i] < 0 ? -1 : remap[o.triOwner[i]]);
   }
   toGeometry() {
     const g = new THREE.BufferGeometry();
@@ -216,7 +208,7 @@ export function barrel(mb: MeshBuilder, x: number, z: number, y0: number, r: () 
   mb.paint(hexRGB(r() < 0.5 ? "#8a5f3c" : "#9c6e45"), M.plank);
   mb.cyl(x, z, y0, y0 + 0.24, 0.17, 0.2, 9, false); mb.cyl(x, z, y0 + 0.24, y0 + 0.48, 0.2, 0.17, 9, true);
   mb.paint(hexRGB("#3b332c"), M.metal);
-  for (const hy of [0.07, 0.41]) mb.cyl(x, z, y0 + hy, y0 + hy + 0.03, 0.185 + (hy < 0.2 ? 0 : 0), 0.19, 9, false);
+  for (const hy of [0.07, 0.41]) mb.cyl(x, z, y0 + hy, y0 + hy + 0.03, 0.185, 0.19, 9, false);
 }
 
 export interface Part { pos: Float32Array; nrm: Float32Array; col: Float32Array; mat: Float32Array; uv: Float32Array; idx: Uint32Array; triOwner: Int32Array; owners: string[] }

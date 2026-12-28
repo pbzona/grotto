@@ -38,8 +38,7 @@ export function grottoDome(g: GrottoDims, lx: number, lz: number) {
   const t = Math.abs(lx) / am;
   return t >= 1 ? -GROTTO_SINK : bm * Math.pow(1 - Math.pow(t, g.n), 1 / g.n) - GROTTO_SINK;
 }
-/** Local x of each dock's centre line, and where a walkway can tie on in front of the mouth. */
-export const GROTTO_TIE_Z = 1.0;
+/** Local x of each dock's centre line. */
 export function grottoDocks(p: Pick<Prop, "seed" | "opts">): number[] {
   const g = grottoDims(p), dock = propOpt(p, "dock", GROTTO_OPTS.dock);
   const mid = (grottoWall(g, GROTTO_DECK) - 0.08 + g.chan) / 2;
@@ -70,16 +69,14 @@ export function quaySamples(p: Prop): [number, number][] {
   return out;
 }
 /** A grotto tie point: its quay (world centre, half size, heading) and the dock it serves. */
-export interface GrottoTie { prop: Prop; lx: number; x: number; z: number; half: number; rot: number; ox: number; oz: number; legacy: boolean }
+export interface GrottoTie { prop: Prop; lx: number; x: number; z: number; half: number; rot: number; ox: number; oz: number }
 export function grottoTieAt(world: World, x: number, z: number, r = 0.35): GrottoTie | null {
   for (const p of world.props.values()) {
     if (p.type !== "grotto" || Math.hypot(p.x - x, p.z - z) > 10) continue;
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
     for (const q of grottoQuays(p)) {
-      const t = toWorld(p, q.qx, q.qz), old = toWorld(p, q.lx, GROTTO_TIE_Z);
-      // walkways saved before quays tied on at the end of the dock itself
-      const legacy = Math.hypot(old.x - x, old.z - z) < r;
-      if (legacy || Math.hypot(t.x - x, t.z - z) < r) return { prop: p, lx: q.lx, x: legacy ? old.x : t.x, z: legacy ? old.z : t.z, half: q.half, rot: p.rot, ox: -s, oz: c, legacy };
+      const t = toWorld(p, q.qx, q.qz);
+      if (Math.hypot(t.x - x, t.z - z) < r) return { prop: p, lx: q.lx, x: t.x, z: t.z, half: q.half, rot: p.rot, ox: -s, oz: c };
     }
   }
   return null;
@@ -87,8 +84,7 @@ export function grottoTieAt(world: World, x: number, z: number, r = 0.35): Grott
 /** Where someone walking in from a tie point goes: across the quay arm, in under the arch, then halfway back. */
 export function grottoDockWalk(t: GrottoTie): { x: number; z: number }[] {
   const g = grottoDims(t.prop), sd = Math.sign(t.lx), lx = sd * (g.chan + (Math.abs(t.lx) - g.chan) * 0.7);
-  const pts: [number, number][] = [[lx, 0.15], [lx, -g.D * 0.36]];
-  if (!t.legacy) pts.unshift([t.lx, (ARM_Z0 + ARM_Z1) / 2]);
+  const pts: [number, number][] = [[t.lx, (ARM_Z0 + ARM_Z1) / 2], [lx, 0.15], [lx, -g.D * 0.36]];
   return pts.map(([a, b]) => toWorld(t.prop, a, b));
 }
 /** Flooded channel and lowered lip; these caps never overwrite editable base terrain. */

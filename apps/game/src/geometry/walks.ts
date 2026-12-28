@@ -27,7 +27,8 @@ export function buildWalks(world: World, mb: MeshBuilder, out: WalkBuild) {
   const seats = platformSeats(world);
   for (const n of world.nodes.values()) {
     mb.setOwner(`w:n:${n.id}`);
-    nodeMesh(world, mb, n, out, seats.get(n.id) ?? 0);
+    const entry = seats.get(n.id);
+    nodeMesh(world, mb, n, out, entry?.seat ?? 0, undefined, entry?.plan);
   }
 }
 
@@ -54,35 +55,71 @@ export function buildWalkPreview(before: World, next: World, mb: MeshBuilder) {
  * and below a house's floor rim, and platforms that overlap each other take different levels. The steps are
  * a centimetre or so: enough for the depth buffer at any zoom, too small to see.
  */
+interface NodePlan {
+  es: WalkEdge[];
+  skip: boolean;
+  stone: boolean;
+  groundRope: boolean;
+  joint: ReturnType<typeof jointOf> | null;
+  kite?: ReturnType<typeof bendKite>["pts"];
+  half?: number;
+  radius?: number;
+  outline?: [number, number][] | null;
+  reach: number;
+}
+
 const SEAT = 0.012, SEAT_STEP = 0.008;
 function platformSeats(world: World) {
   const placed: { n: WalkNode; r: number; level: number }[] = [];
-  const seats = new Map<string, number>();
+  const seats = new Map<string, { seat: number; plan: NodePlan }>();
   for (const n of world.nodes.values()) {
-    const r = platformReach(world, n);
-    if (r <= 0) continue;
+    const plan = planNode(world, n);
+    if (plan.reach <= 0) { seats.set(n.id, { seat: 0, plan }); continue; }
     const taken = new Set<number>();
-    for (const p of placed) if (Math.abs(p.n.y - n.y) < 0.1 && Math.hypot(p.n.x - n.x, p.n.z - n.z) < p.r + r) taken.add(p.level);
+    for (const p of placed) if (Math.abs(p.n.y - n.y) < 0.1 && Math.hypot(p.n.x - n.x, p.n.z - n.z) < p.r + plan.reach) taken.add(p.level);
     let level = 0;
     while (taken.has(level)) level++;
-    placed.push({ n, r, level });
-    seats.set(n.id, SEAT + level * SEAT_STEP);
+    placed.push({ n, r: plan.reach, level });
+    seats.set(n.id, { seat: SEAT + level * SEAT_STEP, plan });
   }
   return seats;
 }
-/** How far a post's own decking reaches from it; 0 when it lays none. Mirrors the cases in `nodeMesh`. */
-function platformReach(world: World, n: WalkNode) {
+/** Compute a post's joint classification, outline, and reach once for both `platformSeats` and `nodeMesh`. */
+function planNode(world: World, n: WalkNode): NodePlan {
   const es = world.edgesOf(n.id);
-  if ((!es.length && n.pad <= 0) || grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return 0;
-  if (n.pad > 0) return n.pad * Math.SQRT2;
-  if (groundRopeJoint(world, n)) return 0;
+  const stone = stoneLanding(es);
+  if ((!es.length && n.pad <= 0) || grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) {
+    return { es, skip: true, stone, groundRope: false, joint: null, reach: 0 };
+  }
+  if (stone) {
+    const outline = platformOutline(world, n);
+    const reach = outline ? Math.max(...outline.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) : 0;
+    return { es, skip: false, stone, groundRope: false, joint: null, outline, reach };
+  }
+  if (n.pad > 0) return { es, skip: false, stone: false, groundRope: false, joint: null, reach: n.pad * Math.SQRT2 };
+  if (groundRopeJoint(world, n)) return { es, skip: false, stone: false, groundRope: true, joint: null, reach: 0 };
   const joint = jointOf(world, n);
-  if (joint === "through") return 0;
-  if (joint === "bend") return Math.max(...bendKite(world, n).pts.map(([x, z]) => Math.hypot(x - n.x, z - n.z)));
-  if (joint === "square") return jointHalf(world, n) * Math.SQRT2;
-  if (joint === "landing") return landingRadius(world, n);
+  if (joint === "through") return { es, skip: false, stone: false, groundRope: false, joint, reach: 0 };
+  if (joint === "bend") {
+    const kite = bendKite(world, n).pts;
+    return { es, skip: false, stone: false, groundRope: false, joint, kite, reach: Math.max(...kite.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) };
+  }
+  if (joint === "square") {
+    const half = jointHalf(world, n);
+    return { es, skip: false, stone: false, groundRope: false, joint, half, reach: half * Math.SQRT2 };
+  }
+  if (joint === "landing") {
+    if (es.some(e => e.style === "path")) {
+      const outline = platformOutline(world, n);
+      const reach = outline ? Math.max(...outline.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) : 0;
+      return { es, skip: false, stone: false, groundRope: false, joint, outline, reach };
+    }
+    const radius = landingRadius(world, n);
+    return { es, skip: false, stone: false, groundRope: false, joint, radius, reach: radius };
+  }
   const outline = platformOutline(world, n);
-  return outline ? Math.max(...outline.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) : 0;
+  const reach = outline ? Math.max(...outline.map(([x, z]) => Math.hypot(x - n.x, z - n.z))) : 0;
+  return { es, skip: false, stone: false, groundRope: false, joint, outline, reach };
 }
 
 
@@ -133,9 +170,9 @@ function edgeMesh(world: World, mb: MeshBuilder, e: WalkEdge, A: WalkNode, B: Wa
       return world.height(Math.min(N - 0.01, Math.max(0.01, p[0])), Math.min(N - 0.01, Math.max(0.01, p[2])));
     };
     const floating = (d: number) => !!crossing || deckY(d) - Math.max(ground(d, 0), ground(d, -hw * 0.85), ground(d, hw * 0.85)) > 0.28;
-    const start = crossing?.start ?? s0, end = crossing?.end ?? s1;
+    const start = crossing?.start ?? s0, end = crossing?.end ?? s1, span = end - start;
     const railY = (d: number, side: number) => {
-      const t = Math.max(0, Math.min(1, (d - start) / (end - start)));
+      const t = span > 1e-4 ? Math.max(0, Math.min(1, (d - start) / span)) : 0;
       return Math.max(yAt(d) + 0.95 + Math.sin(Math.PI * t) * sag * 0.15, ground(d, side * hw * 0.85) + 0.85);
     };
     const n = Math.max(2, Math.ceil((s1 - s0) / 0.3));
@@ -384,9 +421,16 @@ function fittedBoards(world: World, mb: MeshBuilder, n: WalkNode, pts: [number, 
       mb.tri([upper[0], upper[j], upper[j + 1]], [0, 1, 0]);
       mb.tri([lower[0], lower[j], lower[j + 1]], [0, -1, 0]);
     }
+    if (board.length < 3) continue;
+    let bcx = 0, bcz = 0;
+    for (const [x, z] of board) { bcx += x; bcz += z; }
+    bcx /= board.length; bcz /= board.length;
     for (let j = 0; j < board.length; j++) {
       const k = (j + 1) % board.length;
-      mb.quad([upper[j], upper[k], lower[k], lower[j]]);
+      const ex = upper[k][0] - upper[j][0], ez = upper[k][2] - upper[j][2];
+      let nx = ez, nz = -ex;
+      if ((upper[j][0] - bcx) * nx + (upper[j][2] - bcz) * nz < 0) { nx = -nx; nz = -nz; }
+      mb.quad([upper[j], upper[k], lower[k], lower[j]], [nx, 0, nz]);
     }
   }
   // A diagonal can leave one long corner beyond the last pair of span posts.
@@ -411,22 +455,21 @@ function stoneLanding(es: WalkEdge[]) {
   return es.some(e => e.style === "path") && !es.some(e => e.style === "deck");
 }
 
-function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat: number, before?: World) {
+function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, seat: number, before?: World, pre?: NodePlan) {
   const top = n.y - seat;   // the surface of this post's own decking; see `platformSeats`
-  const es = world.edgesOf(n.id);
-  if (!es.length && n.pad <= 0) return;
-  // The landmark already supplies a landing and supports at the tie.
-  if (grottoTieAt(world, n.x, n.z) || tavernTie(world, n.x, n.z)) return;
+  const plan = pre ?? planNode(world, n);
+  const { es } = plan;
+  if (plan.skip) return;
   if (es.filter(e => e.style !== "rope" && e.rail).length >= 2) landingRails(world, mb, n, es);
   // A new branch can change the rails without changing the fixed pad beneath them.
   // In that case the live mesh already supplies the boards, piles and lantern.
   if (before && n.pad > 0 && before.nodes.get(n.id) === n) {
     const old = before.edgesOf(n.id);
-    if (stoneLanding(old) === stoneLanding(es) && landingAngle(before, n, old) === landingAngle(world, n, es)) return;
+    if (stoneLanding(old) === plan.stone && landingAngle(before, n, old) === landingAngle(world, n, es)) return;
   }
-  if (stoneLanding(es)) {
+  if (plan.stone) {
     // Reuse the standing outline, including explicit pads and thresholds at house doors.
-    const pts = platformOutline(world, n);
+    const pts = plan.outline;
     if (!pts) return;
     const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
     const cz = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
@@ -458,11 +501,11 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     if (hsh(n.x * 1.7 + n.z * 2.3) < 0.8) lanternPost(mb, n.x + c * (P - 0.2) - s * (P - 0.2), n.z + s * (P - 0.2) + c * (P - 0.2), n.y, out);
     return;
   }
-  if (groundRopeJoint(world, n)) return;
-  const joint = jointOf(world, n);
+  if (plan.groundRope) return;
+  const joint = plan.joint;
   if (joint === "through") return;
   if (joint === "bend") {
-    const k = bendKite(world, n).pts, y = top;
+    const k = plan.kite!, y = top;
     mb.paint(hexRGB(DECK, 0.92), M.plank);
     mb.quad(k.map(([x, z]) => [x, y, z] as V3), [0, 1, 0]);
     mb.paint(hexRGB("#6b4a33"), M.plank);
@@ -472,7 +515,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
   }
   if (joint === "square") {
     // a plain square of boards where walkways meet at right angles, laid across the first one
-    const c = Math.cos(ang), s = Math.sin(ang), P = jointHalf(world, n);
+    const c = Math.cos(ang), s = Math.sin(ang), P = plan.half!;
     const nb = Math.max(2, Math.round(P * 2 / 0.21));
     for (let i = 0; i < nb; i++) {
       const d = -P + (i + 0.5) * (2 * P / nb);
@@ -484,12 +527,12 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
   }
   if (joint === "landing") {
     if (es.some(e => e.style === "path")) {
-      const pts = platformOutline(world, n);
+      const pts = plan.outline;
       if (pts) fittedBoards(world, mb, n, pts, Math.cos(ang), Math.sin(ang), top, out);
       return;
     }
     // an octagonal landing, big enough that the decks coming in at sharp angles all reach it
-    const R = landingRadius(world, n);
+    const R = plan.radius!;
     mb.paint(hexRGB(DECK, 0.95), M.plank);
     mb.cyl(n.x, n.z, n.y - 0.06, top, R, R, 8, true, ang + Math.PI / 8);
     mb.paint(hexRGB("#6b4a33"), M.plank);
@@ -506,7 +549,7 @@ function nodeMesh(world: World, mb: MeshBuilder, n: WalkNode, out: WalkBuild, se
     const g = world.height(n.x, n.z);
     const ux = Math.cos(ang), uz = Math.sin(ang);
     const sx = -uz, sz = ux;
-    const pts = platformOutline(world, n);
+    const pts = plan.outline;
     if (pts) fittedBoards(world, mb, n, pts, ux, uz, top, out);
     if (doorOf(world, n)) return;
     // A fitted landing already has piles at its corners.

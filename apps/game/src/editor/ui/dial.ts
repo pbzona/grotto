@@ -1,10 +1,5 @@
-/** Wrap an hour into [0, 24). */
-export function wrapHour(hour: number): number {
-  if (!Number.isFinite(hour)) return 0;
-  if (hour >= 0 && hour < 24) return hour;
-  const wrapped = hour % 24;
-  return wrapped < 0 ? wrapped + 24 : wrapped;
-}
+import { wrapHour } from "../../model/schema.ts";
+export { wrapHour };
 
 /** Day-dial hour for a pointer angle from the dial's centre (0 is noon, clockwise), snapped to five minutes. */
 export function dialHour(angle: number): number {

@@ -6,8 +6,8 @@ import {
   cutFootprints, houseLocal, houseBox, bounds, validFrame, roofBoxesOverlap,
   type Framed, type House, type WalkNode, type WalkEdge, type Prop,
 } from "./schema.ts";
-import { grottoCells, grottoDims, grottoDome, type GrottoDims } from "./grotto.ts";
-import { isLandmark, isShop, landmarkSamples, shopHouseOverlap } from "./shop-rules.ts";
+import { grottoCells, grottoDims, grottoDome, quaySamples, type GrottoDims } from "./grotto.ts";
+import { hullAccessFootprint, isLandmark, isShop, landmarkSamples, shopHouseOverlap } from "./shop-rules.ts";
 import { decodeWorld, encodeWorld } from "./save.ts";
 
 export {
@@ -28,7 +28,8 @@ function bspline(t: number, out: number[]) {
 
 // Continuous cuts are applied after terracing; a cell-level cap would flatten the path into steps.
 export const PATH_SHOULDER = 0.27, PATH_FEATHER = 0.4, PATH_CUT_DEPTH = 0.14;
-export const BENCH_MARGIN = 0.22, BENCH_REACH = 0.68;
+const BENCH_MARGIN = 0.22;
+export const BENCH_REACH = 0.68;
 const TILE = 2, TILES = Math.ceil(N / TILE);
 const pathTile = (x: number) => Math.max(0, Math.min(TILES - 1, Math.floor(x / TILE)));
 interface BenchCut extends Framed { x0: number; z0: number; x1: number; z1: number; y: number }
@@ -75,7 +76,7 @@ export function pathFade(radius: number, distance: number) {
   return sstep(radius, radius + PATH_FEATHER, distance);
 }
 
-export function pathInset(n: Pick<WalkNode, "pad">, width: number, length: number, junction: boolean) {
+function pathInset(n: Pick<WalkNode, "pad">, width: number, length: number, junction: boolean) {
   return Math.min(length * 0.25, n.pad > 0 ? n.pad * 0.92 : junction ? width * 0.42 : 0);
 }
 /** Level approach shared by the walking surface and the cut beneath it. */
@@ -161,7 +162,8 @@ export class World {
   private pathTiles: (PathCut | BenchCut)[][] = [];
   private pathKey = "";
   pathRevision = 0;
-  paint = new Uint8Array(N * N * 4);
+  paint: Uint8Array;
+  constructor(sharedPaint?: Uint8Array) { this.paint = sharedPaint ?? new Uint8Array(N * N * 4); }
   houses = new Map<string, House>();
   nodes = new Map<string, WalkNode>();
   private _edges = new EdgeMap();
@@ -369,7 +371,7 @@ export class World {
     if (!validFrame(candidate) || x0 < 0 || z0 < 0 || x1 > N || z1 > N || b.x0 < 0.5 || b.z0 < 0.5 || b.x1 > N - 0.5 || b.z1 > N - 0.5 || x1 - x0 < minSize || z1 - z0 < minSize) return false;
     const box = houseBox(candidate, rect);
     for (const h of this.houses.values()) {
-      if (h === except) continue;
+      if (except && (h === except || h.id === except.id)) continue;
       for (const v of h.volumes) if (roofBoxesOverlap(box, (x1 - x0) / 2 - 0.01, (z1 - z0) / 2 - 0.01,
         houseBox(h, v), (v.x1 - v.x0) / 2, (v.z1 - v.z0) / 2)) return false;
     }
@@ -378,6 +380,17 @@ export class World {
       for (const [px, pz] of landmarkSamples(p)) {
         const { x, z } = houseLocal(candidate, px, pz);
         if (x > x0 - 0.25 && x < x1 + 0.25 && z > z0 - 0.25 && z < z1 + 0.25) return false;
+      }
+      if (p.type === "grotto") for (const [px, pz] of quaySamples(p)) {
+        const { x, z } = houseLocal(candidate, px, pz);
+        if (x > x0 - 0.1 && x < x1 + 0.1 && z > z0 - 0.1 && z < z1 + 0.1) return false;
+      }
+      if (p.type === "hull") {
+        const { landing, stair } = hullAccessFootprint(p);
+        const l = houseLocal(candidate, landing.x, landing.z);
+        if (l.x > x0 - 0.5 && l.x < x1 + 0.5 && l.z > z0 - 0.5 && l.z < z1 + 0.5) return false;
+        const s = houseLocal(candidate, stair.x, stair.z);
+        if (s.x > x0 - 0.2 && s.x < x1 + 0.2 && s.z > z0 - 0.2 && s.z < z1 + 0.2) return false;
       }
     }
     return true;
@@ -389,9 +402,9 @@ export class World {
   }
 
   // ---------- serialisation ----------
-  save() { return encodeWorld(this); }
-  load(input: unknown) {
-    const s = decodeWorld(input);
+  save(clone = true) { return encodeWorld(this, clone); }
+  load(input: unknown, clone = true) {
+    const s = decodeWorld(input, clone);
     this.heights.set(s.heights); this.paint.set(s.paint);
     this.houses = s.houses; this.nodes = s.nodes; this.edges = s.edges; this.props = s.props;
     this.rebuildCarving();

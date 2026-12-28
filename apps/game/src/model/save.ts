@@ -5,7 +5,11 @@ import {
 } from "./schema.ts";
 import type { World } from "./world.ts";
 
-function b64(a: Uint8Array) { let s = ""; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+function b64(a: Uint8Array) {
+  const parts: string[] = [];
+  for (let i = 0; i < a.length; i += 4096) parts.push(String.fromCharCode(...a.subarray(i, i + 4096)));
+  return btoa(parts.join(""));
+}
 function unb64(s: string) { const b = atob(s); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
 
 type RecordData = Record<string, unknown>;
@@ -16,27 +20,28 @@ function integer(v: unknown, min: number, max: number) { num(v, min, max); requi
 function choice(v: unknown, choices: readonly unknown[]) { requireSave(choices.includes(v)); }
 function bool(v: unknown) { requireSave(typeof v === "boolean"); }
 function text(v: unknown): asserts v is string { requireSave(typeof v === "string" && v.length > 0 && v.length <= 256); }
-function entries<T extends { id: string }>(v: unknown, validate: (r: RecordData) => void): Map<string, T> {
+function entries<T extends { id: string }>(v: unknown, validate: (r: RecordData) => void, clone: boolean): Map<string, T> {
   requireSave(Array.isArray(v) && v.length <= 10000);
   const out = new Map<string, T>();
-  for (const item of v) { const r = record(item); text(r.id); requireSave(!out.has(r.id)); validate(r); out.set(r.id, structuredClone(r) as unknown as T); }
+  for (const item of v) { const r = record(item); text(r.id); requireSave(!out.has(r.id)); validate(r); out.set(r.id, (clone ? structuredClone(r) : r) as unknown as T); }
   return out;
 }
 
-export function encodeWorld(world: Pick<World, "heights" | "paint" | "houses" | "nodes" | "edges" | "props">) {
+export function encodeWorld(world: Pick<World, "heights" | "paint" | "houses" | "nodes" | "edges" | "props">, clone = true) {
+  const copy = <T>(xs: T[]) => (clone ? structuredClone(xs) : xs);
   return {
     v: 2, n: N,
     heights: b64(world.heights), paint: b64(world.paint),
-    houses: structuredClone([...world.houses.values()]), nodes: structuredClone([...world.nodes.values()]),
-    edges: structuredClone([...world.edges.values()]), props: structuredClone([...world.props.values()].map(({ carved, ...p }) => p)),
+    houses: copy([...world.houses.values()]), nodes: copy([...world.nodes.values()]),
+    edges: copy([...world.edges.values()]), props: copy([...world.props.values()].map(({ carved: _c, ...p }) => p)),
   };
 }
 
 /** Validate the entire payload before touching the live world. */
-export function decodeWorld(input: unknown) {
+export function decodeWorld(input: unknown, clone = true) {
   const s = record(input);
   requireSave((s.v === 1 || s.v === 2) && s.n === N);
-  return decodeWorldData(s);
+  return decodeWorldData(s, clone);
 }
 
 function validateRect(v: RecordData) {
@@ -44,7 +49,7 @@ function validateRect(v: RecordData) {
   requireSave((v.x1 as number) > (v.x0 as number) && (v.z1 as number) > (v.z0 as number));
 }
 
-function decodeWorldData(s: RecordData) {
+function decodeWorldData(s: RecordData, clone: boolean) {
   requireSave(typeof s.heights === "string" && typeof s.paint === "string");
   requireSave(s.heights.length === Math.ceil(N * N / 3) * 4 && s.paint.length === Math.ceil(N * N * 4 / 3) * 4);
   const heights = unb64(s.heights), paint = unb64(s.paint);
@@ -70,13 +75,13 @@ function decodeWorldData(s: RecordData) {
       if (v.kind !== undefined) choice(v.kind, VOLUME_KINDS);
       if (v.openings !== undefined) for (const [k, value] of Object.entries(record(v.openings))) { requireSave(/^\d+:\d+:\d+$/.test(k)); choice(value, OPENING_KINDS); }
     }
-  });
+  }, clone);
   // Wall docks can sit just beyond the grid when attached to an outermost house.
-  const nodes = entries<WalkNode>(s.nodes, n => { num(n.x, -1, N + 1); num(n.z, -1, N + 1); num(n.y, -3, 20); num(n.pad, 0, 5); });
+  const nodes = entries<WalkNode>(s.nodes, n => { num(n.x, -1, N + 1); num(n.z, -1, N + 1); num(n.y, -3, 20); num(n.pad, 0, 5); }, clone);
   const edges = entries<WalkEdge>(s.edges, e => {
     text(e.a); text(e.b); requireSave(e.a !== e.b && nodes.has(e.a) && nodes.has(e.b));
     num(e.width, 0.1, 5); choice(e.style, WALK_STYLES); bool(e.rail);
-  });
+  }, clone);
   const props = entries<Prop>(s.props, p => {
     choice(p.type, PROP_TYPES);
     num(p.x, 0, N); num(p.z, 0, N); num(p.rot); num(p.seed);
@@ -87,7 +92,7 @@ function decodeWorldData(s: RecordData) {
       const seen = new Set<number>();
       for (const cell of p.carved) { requireSave(Array.isArray(cell) && cell.length === 3); integer(cell[0], 0, N - 1); integer(cell[1], 0, N - 1); integer(cell[2], 0, MAX_LEVEL); const k = cell[1] * N + cell[0]; requireSave(!seen.has(k)); seen.add(k); }
     }
-  });
+  }, clone);
   for (const edge of edges.values()) if (edge.tavern !== undefined) {
     text(edge.tavern); requireSave(props.get(edge.tavern)?.type === "hull");
   }

@@ -1,8 +1,9 @@
 import * as THREE from "three/webgpu";
-import { attribute } from "three/tsl";
 import { WATER_Y, type World } from "../model/world.ts";
 import { buildBoat, updateBoat, type Boat } from "../geometry/boats.ts";
 import { MAX_SKIFFS, planSkiffs, skiffAt, type SkiffPlan, type SkiffPose } from "../model/skiffs.ts";
+import type { NavGrid } from "../model/voyages.ts";
+import { fadingBatch } from "./harbour.ts";
 
 const WAKE_RINGS = 4;
 
@@ -12,8 +13,8 @@ export class FishingSkiffs {
   plans: SkiffPlan[] = [];
   poses: SkiffPose[] = [];
   private boats: Boat[] = [];
-  private wakes: THREE.InstancedMesh;
-  private wakeFade: THREE.InstancedBufferAttribute;
+  private wakeBatch = fadingBatch(new THREE.RingGeometry(0.75, 1, 16).rotateX(-Math.PI / 2), MAX_SKIFFS * WAKE_RINGS, 0xe6fff8);
+  readonly wakes = this.wakeBatch.mesh;
   private pose = new THREE.Object3D();
 
   constructor(buildingMat: THREE.Material) {
@@ -23,24 +24,11 @@ export class FishingSkiffs {
       this.boats.push(b);
       this.group.add(b.mesh);
     }
-    const cap = MAX_SKIFFS * WAKE_RINGS;
-    const geo = new THREE.RingGeometry(0.75, 1, 16).rotateX(-Math.PI / 2);
-    this.wakeFade = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
-    this.wakeFade.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute("fade", this.wakeFade);
-    const mat = new THREE.MeshBasicNodeMaterial({ color: 0xe6fff8, transparent: true, depthWrite: false });
-    mat.allowOverride = false;
-    mat.opacityNode = attribute("fade", "float");
-    this.wakes = new THREE.InstancedMesh(geo, mat, cap);
-    this.wakes.count = 0;
-    this.wakes.frustumCulled = false;
-    this.wakes.renderOrder = 3;
-    this.wakes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.group.add(this.wakes);
   }
 
-  replan(world: World, avoid?: readonly [number, number][]) {
-    this.plans = planSkiffs(world, avoid);
+  replan(world: World, avoid?: readonly [number, number][], rowGrid?: NavGrid) {
+    this.plans = planSkiffs(world, avoid, rowGrid);
   }
 
   /** Overnight berth positions so the smuggler boat keeps clear of moored skiffs. */
@@ -50,11 +38,13 @@ export class FishingSkiffs {
 
   /** Count of fishing skiffs currently under way inside the cove. */
   get moving(): number {
-    return this.poses.filter(p => p.moving && p.vis > 0.05).length;
+    let count = 0;
+    for (const p of this.poses) if (p.moving && p.vis > 0.05) count++;
+    return count;
   }
 
   update(hour: number, t: number) {
-    this.poses = [];
+    this.poses.length = 0;
     this.wakes.count = 0;
     for (let i = 0; i < this.boats.length; i++) {
       const b = this.boats[i], plan = this.plans[i];
@@ -72,12 +62,9 @@ export class FishingSkiffs {
         const back = 0.65 + age * 1.9;
         this.pose.position.set(p.x - fx * back, WATER_Y + 0.02, p.z - fz * back);
         this.pose.scale.setScalar(0.16 + age * 0.42);
-        this.pose.updateMatrix();
-        this.wakeFade.setX(this.wakes.count, 0.38 * strength * (1 - age));
-        this.wakes.setMatrixAt(this.wakes.count++, this.pose.matrix);
+        this.wakeBatch.add(this.pose, 0.38 * strength * (1 - age));
       }
     }
-    this.wakes.visible = this.wakes.count > 0;
-    if (this.wakes.visible) this.wakes.instanceMatrix.needsUpdate = this.wakeFade.needsUpdate = true;
+    this.wakeBatch.flush();
   }
 }

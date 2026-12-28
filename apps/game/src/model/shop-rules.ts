@@ -5,6 +5,25 @@ import type { World } from "./world.ts";
 export const HULL_OPTS = { size: [0, 1, 2], cabin: ["low", "tall", "stern"], roof: ["gable", "hip", "awning"], masts: [0, 1, 2], annex: ["none", "deck", "shack"] } as const;
 export function hullDims(p: Pick<Prop, "seed" | "opts">) { const s = propOpt(p, "size", HULL_OPTS.size); return { len: [6.6, 8, 9.4][s], wid: [2.7, 3.2, 3.6][s], dep: [1.4, 1.7, 1.9][s] }; }
 
+/** Local dimensions are independent of beach height. Invert this offset to
+ * seat the stair on a pier without moving the player's existing graph. */
+export function hullPlan(p: Pick<Prop, "seed" | "opts">) {
+  const { wid, len } = hullDims(p);
+  const cabin = propOpt(p, "cabin", HULL_OPTS.cabin);
+  const cw = wid * 0.37;
+  const [cz0, cz1, ch] = cabin === "stern" ? [-len * 0.42, -len * 0.04, 1.8] : cabin === "tall" ? [-len * 0.28, len * 0.22, 2.35] : [-len * 0.32, len * 0.3, 1.25];
+  const base = 0.13, ry = base + ch, czm = (cz0 + cz1) / 2;
+  const dz = cabin === "stern" ? cz1 - 0.8 : propOpt(p, "annex", HULL_OPTS.annex) === "none" ? czm + 0.3 : -1.15;
+  const footLx = -wid / 2 - 1.65;
+  return { cw, cz0, cz1, ch, base, ry, czm, dz, footLx };
+}
+
+/** World-space landing and stair foot of a hull tavern, independent of terrain height. */
+export function hullAccessFootprint(p: Pick<Prop, "x" | "z" | "rot" | "seed" | "opts">) {
+  const { footLx, dz } = hullPlan(p);
+  return { landing: toWorld(p, footLx, dz), stair: toWorld(p, footLx + 0.84, dz) };
+}
+
 export const BOATYARD_SLIP = 3.6;
 export const SHOP_DIMS: Record<ShopType, { w: number; d: number; h: number }> = {
   netYard: { w: 4, d: 3, h: 2.5 }, bathhouse: { w: 4, d: 3, h: 2.75 }, storehouse: { w: 4.2, d: 3.2, h: 2.8 },
@@ -14,10 +33,16 @@ export const isShop = (t: PropType): t is ShopType => Object.hasOwn(SHOP_DIMS, t
 export const isGreenery = (t: string) => t === "palm" || t === "bougainvillea" || t === "scrub" || t === "rock";
 export const isBuildingProp = (t: PropType) => isShop(t) || t === "hull" || t === "lighthouse";
 export const isLandmark = (t: PropType) => t === "hull" || t === "grotto" || t === "lighthouse" || isShop(t);
-export const WATER_PROPS: PropType[] = ["rowboat", "sloop"];
+
+type SampleCache = { type: PropType; x: number; z: number; rot: number; seed: number; opts: Prop["opts"]; pts: readonly [number, number][] };
+const sampleCache = new WeakMap<Prop, SampleCache>();
 
 /** Ground points a landmark covers (world x,z), for collision and placement checks. */
-export function landmarkSamples(p: Prop): [number, number][] {
+export function landmarkSamples(p: Prop): readonly [number, number][] {
+  const cached = sampleCache.get(p);
+  if (cached && cached.type === p.type && cached.x === p.x && cached.z === p.z && cached.rot === p.rot && cached.seed === p.seed && cached.opts === p.opts) {
+    return cached.pts;
+  }
   const c = Math.cos(p.rot), s = Math.sin(p.rot), out: [number, number][] = [];
   const add = (lx: number, lz: number) => out.push([p.x + lx * c - lz * s, p.z + lx * s + lz * c]);
   if (p.type === "hull") {
@@ -43,6 +68,7 @@ export function landmarkSamples(p: Prop): [number, number][] {
     if (p.type !== "boatyard" && p.type !== "bakery") for (const x of [-0.55, 0, 0.55]) for (const z of [d / 2, d / 2 + 0.4, d / 2 + 0.75]) add(x, z);
     if (p.type === "bakery") for (const x of [-w / 2, 0, w / 2 + 0.3]) for (const z of [d / 2 + 0.18, d / 2 + 0.55, d / 2 + 0.76]) add(x, z);
   } else add(0, 0);
+  sampleCache.set(p, { type: p.type, x: p.x, z: p.z, rot: p.rot, seed: p.seed, opts: p.opts, pts: out });
   return out;
 }
 

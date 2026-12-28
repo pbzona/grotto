@@ -6,14 +6,12 @@ import { PAN_KEYS, typingIn } from "./types.ts";
 /** Tracks keyboard pan state and modifier keys (macOS Cmd-chord and focus-loss safe). */
 export class CameraPan {
   private keys = new Set<string>();
-  shift = false;
 
   constructor(onBypassSnap: (bypass: boolean) => void) {
     // Held pan keys, by physical code. macOS never sends keyup for keys
     // released while Cmd is down, and Cmd+Tab swallows Cmd's own keyup, so
     // a chord never latches a key and losing focus forgets everything.
     window.addEventListener("keydown", e => {
-      this.shift = e.shiftKey;
       onBypassSnap(e.metaKey || e.ctrlKey || e.key === "Meta" || e.key === "Control");
       if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
       // A range can rebuild its panel on change. Never queue its arrow for a
@@ -22,12 +20,11 @@ export class CameraPan {
       if (PAN_KEYS.has(e.code)) this.keys.add(e.code);
     });
     window.addEventListener("keyup", e => {
-      this.shift = e.shiftKey;
       onBypassSnap(e.metaKey || e.ctrlKey);
       if (e.key === "Meta" || e.key === "Control" || e.key === "Alt") this.keys.clear();
       else this.keys.delete(e.code);
     });
-    const forget = () => { this.keys.clear(); this.shift = false; onBypassSnap(false); };
+    const forget = () => { this.keys.clear(); onBypassSnap(false); };
     window.addEventListener("blur", forget);
     document.addEventListener("visibilitychange", () => { if (document.hidden) forget(); });
   }
@@ -51,8 +48,11 @@ export class CameraPan {
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
     const dist = cam.position.distanceTo(ctl.target);
     const mv = new THREE.Vector3().addScaledVector(right, fx).addScaledVector(fwd, -fz).multiplyScalar(dt * (6 + dist * 0.5));
-    ctl.target.add(mv); cam.position.add(mv);
-    ctl.target.x = Math.min(N + 4, Math.max(-4, ctl.target.x));
-    ctl.target.z = Math.min(N + 4, Math.max(-4, ctl.target.z));
+    const nx = Math.min(N + 4, Math.max(-4, ctl.target.x + mv.x));
+    const nz = Math.min(N + 4, Math.max(-4, ctl.target.z + mv.z));
+    cam.position.x += nx - ctl.target.x;
+    cam.position.z += nz - ctl.target.z;
+    ctl.target.x = nx;
+    ctl.target.z = nz;
   }
 }

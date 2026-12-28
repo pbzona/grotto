@@ -2,7 +2,7 @@ import type { App } from "./app.ts";
 import type { Selection, ToolId, Tools } from "./tools/tools.ts";
 import type { Villager } from "../model/villagers.ts";
 
-export const POSTCARD_PRESETS = [
+const POSTCARD_PRESETS = [
   { label: "Dawn", hour: 6.4 },
   { label: "Noon", hour: 12.5 },
   { label: "Golden hour", hour: 17.2 },
@@ -52,7 +52,8 @@ export class Postcard {
 
     window.addEventListener("keydown", e => {
       if (!this.active) return;
-      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); this.exit(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); this.exit(); return; }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) e.stopImmediatePropagation();
     }, true);
   }
 
@@ -76,6 +77,7 @@ export class Postcard {
     };
     this.tools.setTool("select");
     this.tools.select(null);
+    this.tools.disabled = true;
     this.active = true;
     this.syncPresets();
     document.body.classList.add("postcard");
@@ -101,6 +103,7 @@ export class Postcard {
   exit() {
     if (!this.active) return;
     this.active = false;
+    this.tools.disabled = false;
     this.bar.remove();
     document.body.classList.remove("postcard");
     const p = this.prior;

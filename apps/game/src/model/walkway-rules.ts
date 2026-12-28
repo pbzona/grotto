@@ -167,10 +167,9 @@ export function walkwayHouseProblem(world: World, a: { x: number; z: number; id?
   return null;
 }
 
-/** The reverse check for placing or reshaping a house over an existing deck or rope. */
+/** The reverse check for placing or reshaping a house over an existing walkway. */
 export function houseWalkProblem(world: World, h: House): string | null {
   for (const e of world.edges.values()) {
-    if (e.style === "path") continue;
     const a = world.nodes.get(e.a), b = world.nodes.get(e.b);
     if (!a || !b) continue;
     const la = houseLocal(h, a.x, a.z), lb = houseLocal(h, b.x, b.z);
