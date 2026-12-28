@@ -211,12 +211,9 @@ export function buildGrotto(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
     mb.xf = sm;
   }
   mb.xf = prev;
-  void add;
 }
 
 // ---------------- hull tavern ----------------
-export { hullPose } from "../model/hull-access.ts";
-
 export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) {
   const r = rng(p.seed);
   const pose = hullAccess(w, p);
@@ -250,7 +247,7 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     Lp([-wid * 0.5 - 0.4, -0.4, z], 1.8, 0.3);
   }
   // cabin: built level (only the hull follows the ground), anchored where the deck meets the cabin's middle
-  const { cw, cz0, cz1, ch, base, ry, czm, dz, footLx, landing } = pose;
+  const { cw, cz0, cz1, base, ry, czm, dz, footLx, landing } = pose;
   const lvlY = pose.threshold - base;
   const level = (q: V3): V3 => { const hx = q[0], hz = q[2]; const b = toWorld([0, 0, 0]); return [b[0] + hx * c - hz * s, lvlY + q[1], b[2] + hx * s + hz * c]; };
   const Lv = (q: V3, rr: number, i: number) => { const t = level(q); L.push({ x: t[0], y: t[1], z: t[2], r: rr, i }); };
@@ -304,7 +301,6 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
       const z0 = cz0 + (k / nS) * (cz1 - cz0), z1 = cz0 + ((k + 1) / nS) * (cz1 - cz0);
       mb.paint(k % 2 ? hexRGB("#efe4cc") : trimC, M.cloth);
       mb.quad([[-cw - 0.1, ry + 1.05, z0], [cw + 0.1, ry + 0.95, z0], [cw + 0.1, ry + 0.95, z1], [-cw - 0.1, ry + 1.05, z1]], [0, 1, 0]);
-      mb.quad([[-cw - 0.1, ry + 1.05, z0], [cw + 0.1, ry + 0.95, z0], [cw + 0.1, ry + 0.95, z1], [-cw - 0.1, ry + 1.05, z1]], [0, -1, 0]);
     }
     barrel(mb, cw * 0.3, (cz0 + cz1) / 2, ry + 0.1, r);
     mb.paint(hexRGB("#ffcf80"), M.lamp); mb.box([-0.06, ry + 0.75, czm - 0.06], [0.06, ry + 0.92, czm + 0.06]); Lv([0, ry + 0.8, czm], 2.2, 0.5);
@@ -330,7 +326,7 @@ export function buildHullTavern(mb: MeshBuilder, w: World, p: Prop, L: Light[]) 
     mb.paint(hexRGB("#6b4a33"), M.plank); mb.cyl(x, mz, base, base + hgt, 0.1, 0.07, 7);
     mb.paint(hexRGB("#e9dcbc"), M.cloth);
     const top = base + hgt - 0.05;
-    mb.tri([[x, top, mz], [x, top - 0.4, mz], [x, top - 0.2, mz + 1.0]], [1, 0, 0]); mb.tri([[x, top, mz], [x, top - 0.4, mz], [x, top - 0.2, mz + 1.0]], [-1, 0, 0]);
+    mb.tri([[x, top, mz], [x, top - 0.4, mz], [x, top - 0.2, mz + 1.0]], [1, 0, 0]);
     tips.push([x, top - 0.2, mz]);
   }
   // strings of lanterns from the masts (or between them)

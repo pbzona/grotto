@@ -2,6 +2,7 @@ import * as THREE from "three/webgpu";
 import { attribute, length, smoothstep, uv } from "three/tsl";
 import { WATER_Y, type World } from "../model/world.ts";
 import type { V3 } from "../geometry/mesh.ts";
+import { LIGHTHOUSE_LAMP_Y } from "../geometry/props.ts";
 import { propBase } from "../model/prop-rules.ts";
 import { hsh } from "../model/random.ts";
 import { MAX_VILLAGERS, villagerVisits, type Villager } from "../model/villagers.ts";
@@ -12,7 +13,7 @@ import type { School } from "./life.ts";
 const MAX_SPRINGS = 16, MAX_VENUES = 24, PUFFS = 7, MAX_BEACONS = 16, MAX_SCHOOLS = 6;
 
 /** A fixed instance pool. Fade independently without allocating materials or sorting particles. */
-function batch(geometry: THREE.BufferGeometry, capacity: number, color: number, soft = false, additive = false) {
+export function fadingBatch(geometry: THREE.BufferGeometry, capacity: number, color: number, soft = false, additive = false) {
   const material = new THREE.MeshBasicNodeMaterial({ color, transparent: true, depthWrite: false });
   material.allowOverride = false; // don't turn wisps into solid geometry in the AO pass
   if (additive) material.blending = THREE.AdditiveBlending;
@@ -43,10 +44,10 @@ function batch(geometry: THREE.BufferGeometry, capacity: number, color: number, 
 
 export class Harbour {
   readonly group = new THREE.Group();
-  private smoke = batch(new THREE.PlaneGeometry(), (MAX_VILLAGERS + MAX_SPRINGS + MAX_VENUES) * PUFFS, 0xfff4dd, true);
-  private rings = batch(new THREE.RingGeometry(0.94, 1, 32).rotateX(-Math.PI / 2), MAX_SCHOOLS * 2, 0xd2fff4);
-  private glow = batch(new THREE.PlaneGeometry(), MAX_BEACONS + MAX_VENUES, 0xffdc94, true, true);
-  private beams = batch(new THREE.CylinderGeometry(1.25, 0.24, 15, 12, 1, true).translate(0, 7.5, 0), MAX_BEACONS, 0xffe2a1, false, true);
+  private smoke = fadingBatch(new THREE.PlaneGeometry(), (MAX_VILLAGERS + MAX_SPRINGS + MAX_VENUES) * PUFFS, 0xfff4dd, true);
+  private rings = fadingBatch(new THREE.RingGeometry(0.94, 1, 32).rotateX(-Math.PI / 2), MAX_SCHOOLS * 2, 0xd2fff4);
+  private glow = fadingBatch(new THREE.PlaneGeometry(), MAX_BEACONS + MAX_VENUES, 0xffdc94, true, true);
+  private beams = fadingBatch(new THREE.CylinderGeometry(1.25, 0.24, 15, 12, 1, true).translate(0, 7.5, 0), MAX_BEACONS, 0xffe2a1, false, true);
   private batches = [this.smoke, this.rings, this.glow, this.beams];
   private pose = new THREE.Object3D();
   private vents: { x: number; y: number; z: number; phase: number; steam?: boolean; venue?: VenueCue }[] = [];
@@ -91,7 +92,7 @@ export class Harbour {
     for (const p of world.props.values()) {
       if (p.type !== "lighthouse" || this.lamps.length >= MAX_BEACONS) continue;
       const scale = p.scale ?? 1;
-      this.lamps.push({ x: p.x, y: propBase(world, p) + 6.76 * scale, z: p.z, phase: p.rot, scale });
+      this.lamps.push({ x: p.x, y: propBase(world, p) + LIGHTHOUSE_LAMP_Y * scale, z: p.z, phase: p.rot, scale });
     }
   }
 

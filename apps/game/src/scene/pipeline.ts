@@ -13,6 +13,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   // ambient occlusion at half resolution. The antialiased scene pass has a multisampled depth buffer the effect
   // cannot read, so a small pre-pass draws depth and normals with one flat material (no lighting, no shadows).
   const prePass = pass(scene, camera, { samples: 0 });
+  prePass.transparent = false;
   const depthMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   depthMat.colorNode = normalView;
   prePass.overrideMaterial = depthMat;

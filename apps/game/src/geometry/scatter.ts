@@ -48,7 +48,7 @@ export function linePairs(world: World, faces: Face[]) {
   const per = new Map<string, number>(), done = new Set<string>();
   const cands: { A: Face; B: Face; gap: number; lo: number; hi: number; ya: number; yb: number }[] = [];
   for (const A of faces) for (const B of faces) {
-    if (A.house >= B.house || A.n[0] !== -B.n[0] || A.n[1] !== -B.n[1]) continue;
+    if (A.house >= B.house || Math.abs(A.n[0] + B.n[0]) > 1e-4 || Math.abs(A.n[1] + B.n[1]) > 1e-4) continue;
     const gap = (B.a[0] - A.a[0]) * A.n[0] + (B.a[1] - A.a[1]) * A.n[1];
     if (gap < 0.9 || gap > 3.4) continue;
     const ux = (A.b[0] - A.a[0]), uz = (A.b[1] - A.a[1]), len = Math.hypot(ux, uz);
@@ -168,25 +168,47 @@ function agave(mb: MeshBuilder, r: () => number) {
     mb.paint(hexRGB(k < 4 ? "#558474" : k < 7 ? "#78a18b" : "#a4b880"), M.leaf);
     for (const side of [-0.095, 0.095]) {
       const edge: V3 = [dx * reach * 0.48 - dz * side, up * 0.34, dz * reach * 0.48 + dx * side];
-      mb.tri([edge, base, tip]); mb.tri([edge, tip, base]);
+      mb.tri([edge, base, tip]);
     }
   }
 }
 
 export function buildScatter(world: World, mb: MeshBuilder) {
   mb.setOwner("scatter");
+  // Precompute landmark bounding boxes + samples, non-landmark props, nodes, and edges once per scatter build.
+  const landmarks: { pts: readonly [number, number][]; x0: number; x1: number; z0: number; z1: number }[] = [];
+  const smallProps: { x: number; z: number; r: number }[] = [];
+  for (const p of world.props.values()) {
+    if (isLandmark(p.type)) {
+      const pts = landmarkSamples(p);
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const [sx, sz] of pts) { if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sz < z0) z0 = sz; if (sz > z1) z1 = sz; }
+      landmarks.push({ pts, x0, x1, z0, z1 });
+    } else smallProps.push({ x: p.x, z: p.z, r: propRadius(p) + 0.3 });
+  }
+  const nodes = [...world.nodes.values()];
+  const edges: { ax: number; az: number; dx: number; dz: number; invL2: number; hw: number; x0: number; x1: number; z0: number; z1: number }[] = [];
+  for (const e of world.edges.values()) {
+    const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
+    edges.push({ ax: a.x, az: a.z, dx, dz, invL2: 1 / L2, hw: e.width / 2 + 0.3, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) });
+  }
   const blocked = (x: number, z: number, r: number) => {
     if (world.houseAt(x, z, r + 0.6)) return true;
-    for (const p of world.props.values()) {
-      if (isLandmark(p.type)) { for (const [sx, sz] of landmarkSamples(p)) if (Math.hypot(sx - x, sz - z) < r + 0.55) return true; }
-      else if (Math.hypot(p.x - x, p.z - z) < propRadius(p) + r + 0.3) return true;
+    const lmR = r + 0.55, lmR2 = lmR * lmR;
+    for (const lm of landmarks) {
+      if (x < lm.x0 - lmR || x > lm.x1 + lmR || z < lm.z0 - lmR || z > lm.z1 + lmR) continue;
+      for (const [sx, sz] of lm.pts) { const dx = sx - x, dz = sz - z; if (dx * dx + dz * dz < lmR2) return true; }
     }
-    for (const n of world.nodes.values()) if (Math.hypot(n.x - x, n.z - z) < 1.2 + r) return true;
-    for (const e of world.edges.values()) {
-      const a = world.nodes.get(e.a), b = world.nodes.get(e.b); if (!a || !b) continue;
-      const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz; if (L2 < 1e-3) continue;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2));
-      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < e.width / 2 + r + 0.3) return true;
+    for (const p of smallProps) { const rr = p.r + r; const dx = p.x - x, dz = p.z - z; if (dx * dx + dz * dz < rr * rr) return true; }
+    const nr = 1.2 + r, nr2 = nr * nr;
+    for (const n of nodes) { const dx = n.x - x, dz = n.z - z; if (dx * dx + dz * dz < nr2) return true; }
+    for (const e of edges) {
+      const er = e.hw + r;
+      if (x < e.x0 - er || x > e.x1 + er || z < e.z0 - er || z > e.z1 + er) continue;
+      const t = Math.max(0, Math.min(1, ((x - e.ax) * e.dx + (z - e.az) * e.dz) * e.invL2));
+      const dx = e.ax + e.dx * t - x, dz = e.az + e.dz * t - z;
+      if (dx * dx + dz * dz < er * er) return true;
     }
     return false;
   };
@@ -283,7 +305,7 @@ function seagrass(world: World, mb: MeshBuilder, blocked: (x: number, z: number,
         const tip: V3 = [bx + Math.cos(la) * lean, y + h, bz + Math.sin(la) * lean];
         const p0: V3 = [bx - px, y - 0.02, bz - pz], p1: V3 = [bx + px, y - 0.02, bz + pz];
         const n: V3 = [-pz, 0.3, px];
-        mb.tri([p0, p1, tip], n); mb.tri([p1, p0, tip], [pz, 0.3, -px]);
+        mb.tri([p0, p1, tip], n);
       }
     }
   }

@@ -4,7 +4,12 @@ import { People } from "./life.ts";
 import { buildBoat, updateBoat, boatFreeboard, type Boat } from "../geometry/boats.ts";
 import { rng } from "../model/random.ts";
 import { CRATES, planRun, runAt, type RunPlan, type RunState, type Lookout } from "../model/smuggling.ts";
+import type { NavGrid } from "../model/voyages.ts";
 import type { Home, Paths } from "../model/villagers.ts";
+
+const EMPTY_RUN: RunState = { signal: 0, boat: null, carriers: [], stack: null };
+const BOAT_CRATES: readonly [number, number, number][] = [[0, 0, -0.32], [0, 0, 0.12], [0, 0.24, -0.1]];
+const STACK_CRATES: readonly [number, number, number][] = [[-0.17, 0, 0], [0.17, 0, 0.02], [0, 0.24, 0.01]];
 
 /** A seed whose rowboat comes out in the dark green-black paint (index 3 of the boat colours). */
 function darkSeed() {
@@ -52,8 +57,8 @@ export class Contraband {
   }
 
   /** Re-plan tonight's run from the world (call when it changes). */
-  replan(world: World, lookouts: Lookout[], homes: Home[], moored: [number, number][] = [], paths?: Paths) {
-    this.plan = planRun(world, lookouts, homes, moored, paths);
+  replan(world: World, lookouts: Lookout[], homes: Home[], moored: [number, number][] = [], paths?: Paths, rowGrid?: NavGrid) {
+    this.plan = planRun(world, lookouts, homes, moored, paths, rowGrid);
     const key = lookouts.map(l => `${l.x.toFixed(2)},${l.y.toFixed(2)},${l.z.toFixed(2)}`).join(";");
     if (key === this.lookoutKey) return;
     this.lookoutKey = key;
@@ -67,12 +72,15 @@ export class Contraband {
   }
 
   update(hour: number, t: number) {
-    const st = this.state = this.plan ? runAt(this.plan, hour) : { signal: 0, boat: null, carriers: [], stack: null };
+    const st = this.state = this.plan ? runAt(this.plan, hour) : EMPTY_RUN;
     // the signal: the lookout lantern flares (bloom does the rest)
     this.glows.visible = st.signal > 0.01;
-    this.glowMat.opacity = Math.min(1, st.signal * 1.2);
-    this.haloMat.opacity = st.signal * 0.28;
-    for (const g of this.glows.children) g.scale.setScalar(0.6 + 0.6 * st.signal);
+    if (this.glows.visible) {
+      this.glowMat.opacity = Math.min(1, st.signal * 1.2);
+      this.haloMat.opacity = st.signal * 0.28;
+      const gs = 0.6 + 0.6 * st.signal;
+      for (const g of this.glows.children) g.scale.setScalar(gs);
+    }
     // the boat
     const b = this.boat;
     if (st.boat) { b.x = st.boat.x; b.z = st.boat.z; b.rot = st.boat.rot; b.vis = st.boat.vis; b.moving = st.boat.moving; }
@@ -88,22 +96,23 @@ export class Contraband {
     };
     if (st.boat && st.boat.vis > 0.01) {
       const c = Math.cos(-st.boat.rot), s = Math.sin(-st.boat.rot), y0 = WATER_Y + boatFreeboard("rowboat") - 0.08;
-      const at = [[0, 0, -0.32], [0, 0, 0.12], [0, 0.24, -0.1]];
       for (let i = 0; i < st.boat.cargo; i++) {
-        const [lx, ly, lz] = at[i];
+        const [lx, ly, lz] = BOAT_CRATES[i];
         put(st.boat.x + lx * c + lz * s, y0 + ly, st.boat.z - lx * s + lz * c, -st.boat.rot + i * 0.2, st.boat.vis);
       }
     }
     for (const k of st.carriers) if (k.loaded) put(k.x, k.y + 0.98, k.z, k.heading, k.vis);
     if (st.stack) {
       const { x, y, z, rot, scales } = st.stack, c = Math.cos(rot), s = Math.sin(rot);
-      const at = [[-0.17, 0, 0], [0.17, 0, 0.02], [0, 0.24, 0.01]];
-      scales.forEach((sc, i) => {
-        const [lx, ly, lz] = at[i % 3];
-        put(x + lx * c + lz * s, y + ly, z - lx * s + lz * c, rot + i * 0.3, sc);
-      });
+      for (let i = 0; i < scales.length; i++) {
+        const [lx, ly, lz] = STACK_CRATES[i % 3];
+        put(x + lx * c + lz * s, y + ly, z - lx * s + lz * c, rot + i * 0.3, scales[i]);
+      }
     }
-    this.crates.count = n;
-    this.crates.instanceMatrix.needsUpdate = true;
+    this.crates.visible = n > 0;
+    if (n > 0 || this.crates.count > 0) {
+      this.crates.count = n;
+      if (n > 0) this.crates.instanceMatrix.needsUpdate = true;
+    }
   }
 }

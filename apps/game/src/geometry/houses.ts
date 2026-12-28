@@ -1,7 +1,7 @@
 import { arcade, arcadeWalls } from "./arcade.ts";
 import { passageLift } from "../model/passages.ts";
 import { housePoint, World, FLOOR_H, WATER_Y, N, fbm, type House, type Volume } from "../model/world.ts";
-import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, sub, norm, cross, type V3, type Light, type Anchor, type Face } from "./mesh.ts";
+import { MeshBuilder, M, hexRGB, rng, hsh, add, scl, lerp3, norm, type V3, type Light, type Anchor, type Face } from "./mesh.ts";
 import { PALETTES, sideLine, houseLayout, inside, vkind, walledFloors, roofProfile, lookoutRoof, terraceLayout, LOOKOUT_DECK, AWNING_TOP, PENNANT, SPIRE, type Bay } from "../model/house-model.ts";
 import { ROOF_ROWS, roofSeat, houseRoofInfo, planRoofJoins, subtractSpans, type RoofJoinPlan, type SlopeBound, type SlopeNotch } from "./roof-joins.ts";
 
@@ -23,7 +23,7 @@ export function buildHouses(world: World): HouseBuild {
   return out;
 }
 
-export function buildHouse(world: World, h: House, out: HouseBuild, ghost = false) {
+export function buildHouse(world: World, h: House, out: HouseBuild) {
   const mb = out.mb;
   const lay = houseLayout(world, h, true);
   const height = (x: number, z: number) => {
@@ -178,7 +178,7 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
       mb.box([v.x0 - 0.05, y - t, v.z0 - 0.05], [v.x1 + 0.05, y + cap, v.z1 + 0.05], "-y");
     }
     // ---------- roofs ----------
-    if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, h, out);
+    if (kind === "lookout") lookoutTop(mb, v, base, wallFloors, trim, wood, roofC, out);
     else roofFor(mb, v, topY, h, r, roofC, wood, wall, trim, out, clearances[vi], planRoofJoins(h, vi, roofInfos));
     const enclosed = wallFloors - (passage ? 1 : 0);
     if (kind === "room" && enclosed > 0) for (let sd = 0; sd < 4; sd++) {
@@ -190,7 +190,6 @@ export function buildHouse(world: World, h: House, out: HouseBuild, ghost = fals
   mb.xf = null;
   if (h.frame) for (const p of [...out.lights.slice(lights), ...out.anchors.slice(anchors), ...out.foam.slice(foam)])
     Object.assign(p, housePoint(h, p.x, p.z));
-  void ghost; void cross; void sub;
 }
 
 /** `lived`: a walkway reaches the house, so someone's home — its windows and door lamp light up at night. */
@@ -230,7 +229,6 @@ function wallBay(mb: MeshBuilder, bay: Bay, wm: number, wc: V3, trim: V3, wood: 
     mb.paint(h.awning ? hexRGB("#e9dcbc") : wood, h.awning ? M.cloth : M.plank);
     const aw = 0.36;
     mb.quad([P(s0 - 0.12, y0 + v1 + 0.2), P(s1 + 0.12, y0 + v1 + 0.2), P(s1 + 0.12, y0 + v1 + 0.08, aw), P(s0 - 0.12, y0 + v1 + 0.08, aw)], [0, 1, 0]);
-    mb.quad([P(s0 - 0.12, y0 + v1 + 0.2), P(s1 + 0.12, y0 + v1 + 0.2), P(s1 + 0.12, y0 + v1 + 0.08, aw), P(s0 - 0.12, y0 + v1 + 0.08, aw)], [0, -1, 0]);
     // wall lantern
     const lp = P(s1 + 0.18, y0 + v1 - 0.05, 0.08);
     mb.paint(hexRGB("#2e2a26"), M.metal); mb.box([lp[0] - 0.06, lp[1] + 0.12, lp[2] - 0.06], [lp[0] + 0.06, lp[1] + 0.15, lp[2] + 0.06]);
@@ -321,10 +319,13 @@ function roofFor(mb: MeshBuilder, v: Volume, yb: number, h: House, r: () => numb
       const [a0, a1] = pts[k], [b0, b1] = pts[k + 1];
       const s0 = (k / rows) * lenFn, s1 = ((k + 1) / rows) * lenFn;
       const ua0 = dotA(a0), ua1 = dotA(a1), ub0 = dotA(b0), ub1 = dotA(b1);
+      const collapsed = Math.hypot(b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]) < 1e-5;
       mb.paint(tile, M.tile);
-      mb.quad([a0, a1, b1, b0], add(out3, [0, 1.5, 0]), [[ua0, lenFn - s0], [ua1, lenFn - s0], [ub1, lenFn - s1], [ub0, lenFn - s1]]);
+      if (collapsed) mb.tri([a0, a1, b0], add(out3, [0, 1.5, 0]), [[ua0, lenFn - s0], [ua1, lenFn - s0], [ub0, lenFn - s1]]);
+      else mb.quad([a0, a1, b1, b0], add(out3, [0, 1.5, 0]), [[ua0, lenFn - s0], [ua1, lenFn - s0], [ub1, lenFn - s1], [ub0, lenFn - s1]]);
       mb.paint(under, M.plank);
-      mb.quad([dn(a0), dn(a1), dn(b1), dn(b0)], [0, -1, 0]);
+      if (collapsed) mb.tri([dn(a0), dn(a1), dn(b0)], [0, -1, 0]);
+      else mb.quad([dn(a0), dn(a1), dn(b1), dn(b0)], [0, -1, 0]);
     }
     // fascia along the eave
     mb.paint(wood, M.plank);
@@ -537,11 +538,10 @@ function flatRoof(mb: MeshBuilder, v: Volume, yb: number, h: House, trim: V3, wo
     for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) mb.cyl(x, z, y, ya, 0.035, 0.035, 5);
     mb.paint(trim, M.cloth);
     mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, 1, 0]);
-    mb.quad([[x0, ya, z0], [x1, ya, z0], [x1, ya - 0.1, z1], [x0, ya - 0.1, z1]], [0, -1, 0]);
   }
 }
 
-function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number, trim: V3, wood: V3, roofC: V3, h: House, out: HouseBuild) {
+function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number, trim: V3, wood: V3, roofC: V3, out: HouseBuild) {
   const y = base + wallFloors * FLOOR_H;
   const o = LOOKOUT_DECK;
   const x0 = v.x0 - o, x1 = v.x1 + o, z0 = v.z0 - o, z1 = v.z1 + o;
@@ -578,11 +578,9 @@ function lookoutTop(mb: MeshBuilder, v: Volume, base: number, wallFloors: number
   mb.paint(hexRGB("#3a3430"), M.metal); mb.cyl(cx, cz, yt + H - 0.1, yp, 0.025, 0.02, 5);
   mb.paint(trim, M.cloth);
   mb.tri([[cx, yp - 0.02, cz], [cx, yp - 0.3, cz], [cx + 0.55, yp - 0.14, cz + 0.08]], [0, 0, 1]);
-  mb.tri([[cx, yp - 0.02, cz], [cx, yp - 0.3, cz], [cx + 0.55, yp - 0.14, cz + 0.08]], [0, 0, -1]);
   // a hanging lantern
   mb.paint(hexRGB("#ffd08a"), M.lamp); mb.box([cx - 0.07, yt - 0.45, cz - 0.07], [cx + 0.07, yt - 0.25, cz + 0.07]);
   out.lights.push({ x: cx, y: yt - 0.35, z: cz, r: 3, i: 0.8 });
-  void h;
 }
 
 /** A sandstone outcrop under a house: a noisy, rounded, stepped pedestal flaring into the slope,

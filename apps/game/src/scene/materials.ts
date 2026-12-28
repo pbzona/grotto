@@ -1,8 +1,8 @@
 import * as THREE from "three/webgpu";
 import {
-  Fn, float, vec2, vec3, vec4, color, uniform, attribute, positionWorld, positionLocal, normalWorld, time, mix, smoothstep, sin, cos,
+  Fn, float, vec2, vec3, color, uniform, attribute, positionWorld, positionLocal, normalWorld, time, mix, smoothstep, sin, cos,
   fract, floor, dot, texture, clamp, max, min, abs, pow, step, length, cameraPosition, normalize, positionWorldDirection,
-  mx_noise_float, mx_worley_noise_float, transformNormalToView, select, hash, exp, normalView, positionView,
+  mx_noise_float, mx_worley_noise_float, transformNormalToView, hash, normalView, positionView,
 } from "three/tsl";
 import { N, WATER_Y } from "../model/world.ts";
 
@@ -25,13 +25,13 @@ const hex = (h: string) => color(h);
 const n3 = (p: Node) => mx_noise_float(p).mul(0.5).add(0.5);
 
 /** Soft cloud shadows drifting across the cove by day. */
-export const cloudShade = (p: Node): Node => {
+const cloudShade = (p: Node): Node => {
   const n = mx_noise_float(vec3(p.x.mul(0.035).add(time.mul(0.018)), p.z.mul(0.035).add(time.mul(0.006)), time.mul(0.01))).mul(0.5).add(0.5);
   return mix(float(1), float(0.8), smoothstep(0.52, 0.72, n).mul(float(1).sub(U.night)));
 };
 
 /** Warm glow from lanterns/windows at night: a low-res light map sampled in world XZ. */
-export function lightGlow(lightTex: THREE.Texture, p: Node): Node {
+function lightGlow(lightTex: THREE.Texture, p: Node): Node {
   return texture(lightTex, p.xz.div(N)).r;
 }
 
@@ -45,7 +45,8 @@ function relief(dh: Node, sx: Node, sy: Node): Node {
   const r1 = sy.cross(n), r2 = n.cross(sx);
   const det = sx.dot(r1);
   const grad = det.sign().mul(dh.x.mul(r1).add(dh.y.mul(r2)));
-  return det.abs().mul(n).sub(grad).normalize();
+  const out = det.abs().mul(n).sub(grad);
+  return normalize(out.add(n.mul(step(dot(out, out), float(1e-12)))));
 }
 
 export function createMaterials(tex: { paint: THREE.Texture; water: import("./terrain.ts").WaterMap; light: THREE.Texture }) {
@@ -369,7 +370,6 @@ export function createMaterials(tex: { paint: THREE.Texture; water: import("./te
     return c;
   })();
 
-  void exp; void cos; void select; void vec4;
   return { terrain, water, reflectedSea, plainSea, building, ghost, ghostBad, ghostX, ghostBadX, footOk, footBad, handle, handleHot, handleLine, handleWash, background };
 }
 export type Materials = ReturnType<typeof createMaterials>;
