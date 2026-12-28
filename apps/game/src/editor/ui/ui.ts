@@ -35,7 +35,7 @@ export class UI {
     for (const t of TOOLS) {
       const b = document.createElement("button");
       b.className = "tb"; b.setAttribute("aria-label", t.label); b.innerHTML = `${svg(t.id)}<span class="n">${t.tab}</span><span class="k">${t.key}</span>`;
-      b.onclick = () => tools.setTool(t.id);
+      b.onclick = () => { tools.setTool(t.id); this.sound?.play("ui"); };
       tb.appendChild(b); this.toolBtns.set(t.id, b);
     }
     const top = el(`<div id="top" class="ui card"></div>`);
@@ -179,8 +179,8 @@ export class UI {
       (wrap.querySelector(".no") as HTMLButtonElement).focus();
     });
   }
-  undo() { this.tools.cancelDrag(); this.tools.endChain(); if (this.app.undo()) { this.tools.select(null); this.toast("Undone"); } }
-  redo() { this.tools.cancelDrag(); this.tools.endChain(); if (this.app.redo()) { this.tools.select(null); this.toast("Redone"); } }
+  undo() { this.tools.cancelDrag(); this.tools.endChain(); if (this.app.undo()) { this.tools.select(null); this.sound?.play("undo"); this.toast("Undone"); } }
+  redo() { this.tools.cancelDrag(); this.tools.endChain(); if (this.app.redo()) { this.tools.select(null); this.sound?.play("redo"); this.toast("Redone"); } }
   private refreshTimer = 0;
   private refreshSoon() { clearTimeout(this.refreshTimer); this.refreshTimer = window.setTimeout(() => this.refreshPanelValues(), 120); }
   private lastPlaying: boolean | null = null;

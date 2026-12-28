@@ -177,3 +177,6 @@ body.walking .ui, body.postcard .ui:not(#toast) { display: none !important; }
 #street-view .card { padding: 4px 6px 4px 12px; display: block; }
 #street-view .chip { color: var(--sea); margin-left: 6px; font-weight: 700; }
 #postcard .chip.primary { background: var(--sea); color: var(--acc-ink); border-color: var(--sea); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

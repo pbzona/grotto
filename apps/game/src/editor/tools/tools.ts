@@ -1,10 +1,11 @@
 import type { Villager, Villagers } from "../../model/villagers.ts";
 import type { PlacementCategory } from "../../analytics.ts";
+import type { SoundVerb } from "../sound.ts";
 import * as THREE from "three/webgpu";
 import type { App } from "../app.ts";
-import { World, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal } from "../../model/world.ts";
+import { World, snap, House, Volume, newVolume, FLOOR_H, PaintType, PropType, WalkNode, WalkEdge, WATER_Y, Prop, propOpt, houseLocal, housePoint } from "../../model/world.ts";
 import { GROTTO_OPTS } from "../../model/grotto.ts";
-import { isBuildingProp, isLandmark, isShop } from "../../model/shop-rules.ts";
+import { isBuildingProp, isGreenery, isLandmark, isShop } from "../../model/shop-rules.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
 import { passageLift } from "../../model/passages.ts";
 import { houseFoundation, houseLayout, makeHouse, type Bay } from "../../model/house-model.ts";
@@ -116,6 +117,9 @@ export class Tools {
   private bypassSnap = false;
 
   onPlacement?: (category: PlacementCategory, type: string) => void;
+  onSound?: (verb: SoundVerb, opts?: { streak?: boolean }) => void;
+  onResetStreak?: () => void;
+  private wasSnapped = false;
 
   constructor(private app: App, private dom: HTMLElement, private villagers: Villagers) {
     const m = app.d.mats;
@@ -154,6 +158,8 @@ export class Tools {
   setTool(t: ToolId) {
     if (this.drag) this.cancelDrag();
     if (this.tool === "walk" && t !== "walk") this.endChain();
+    this.onResetStreak?.();
+    this.wasSnapped = false;
     this.bearingSpot = null;
     this.tool = t; this.eraseAim = null; this.eraseStale = false;
     if (t !== "select") this.select(null);
@@ -491,6 +497,19 @@ export class Tools {
     return true;
   }
 
+  private refuse(why: string) {
+    this.ghosts.pulseRefusal();
+    this.onSound?.("refuse");
+    this.toast(why);
+  }
+
+  private soundForProp(type: PropType, x: number, z: number): SoundVerb {
+    if (PROP_INFO[type]?.water) return "placeWater";
+    if (type === "rock" || type === "lighthouse" || type === "bakery" || type === "grotto") return "placeStone";
+    if (isGreenery(type)) return "placeLeaf";
+    return this.world.height(x, z) < WATER_Y ? "placeWater" : "placeWood";
+  }
+
   rotate(dir = 1) {
     const turn = (a: number) => (a + dir * Math.PI / 12 + 2 * Math.PI) % (2 * Math.PI);
     if (this.tool === "prop" || this.placingSpecial) {
@@ -506,20 +525,33 @@ export class Tools {
         const rot = this.shopHeading ?? (h ? this.fitAt(this.placingType, h.x, h.z).rot : 0);
         this.shopHeading = turn(rot);
       } else this.propRot += Math.PI / 4;
+      this.onSound?.("rotate");
       this.updateGhost(); this.onChange?.(); return;
     }
-    if (this.tool === "house") { this.houseHeading = turn(this.houseHeading ?? this.previewBearing); this.updateGhost(); this.onChange?.(); return; }
+    if (this.tool === "house") { this.houseHeading = turn(this.houseHeading ?? this.previewBearing); this.onSound?.("rotate"); this.updateGhost(); this.onChange?.(); return; }
     const s = this.sel;
     if (s?.kind === "prop") {
       const p = this.world.props.get(s.id);
-      if (p && p.type !== "grotto") this.setBearing(isShop(p.type) ? turn(p.rot) : p.rot + (p.type === "hull" ? Math.PI : Math.PI / 4));
+      if (p && p.type !== "grotto") { this.setBearing(isShop(p.type) ? turn(p.rot) : p.rot + (p.type === "hull" ? Math.PI : Math.PI / 4)); this.onSound?.("rotate"); }
     } else if (s?.kind === "house") {
       const h = this.world.houses.get(s.id);
-      if (h) this.setBearing(turn(h.frame?.rot ?? 0));
+      if (h) { this.setBearing(turn(h.frame?.rot ?? 0)); this.onSound?.("rotate"); }
     }
   }
   deleteSelection() {
     const s = this.sel; if (!s) return;
+    let fx: { x: number; z: number; r: number } | null = null;
+    if (s.kind === "house") {
+      const h = this.world.houses.get(s.id), v = h?.volumes[s.vi] ?? h?.volumes[0];
+      if (h && v) { const c = housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2); fx = { x: c.x, z: c.z, r: Math.max(v.x1 - v.x0, v.z1 - v.z0) * 0.5 }; }
+    } else if (s.kind === "node") {
+      const n = this.world.nodes.get(s.id); if (n) fx = { x: n.x, z: n.z, r: Math.max(0.6, n.pad) };
+    } else if (s.kind === "edge") {
+      const e = this.world.edges.get(s.id), a = e && this.world.nodes.get(e.a), b = e && this.world.nodes.get(e.b);
+      if (a && b) fx = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, r: Math.min(2.2, Math.hypot(b.x - a.x, b.z - a.z) * 0.35) };
+    } else if (s.kind === "prop") {
+      const p = this.world.props.get(s.id); if (p) fx = { x: p.x, z: p.z, r: PROP_INFO[p.type].r * (p.scale ?? 1) };
+    }
     this.app.begin();
     let change = null;
     let nextSel: Selection | null = null;
@@ -532,10 +564,13 @@ export class Tools {
     else if (s.kind === "prop") change = this.app.ops.removeProp(s.id);
     if (!change) {
       this.app.cancel();
+      this.onSound?.("refuse");
       if (this.tool === "erase") this.sel = null;
       return;
     }
     this.app.recordChange(change);
+    if (fx) this.app.playErase(fx.x, fx.z, fx.r);
+    this.onSound?.("erase");
     this.select(nextSel);
   }
   escape() {
@@ -543,7 +578,7 @@ export class Tools {
     if (this.chain) { this.endChain(); return; }
     if (this.sel || this.resident) this.select(null); else if (this.tool !== "select") this.setTool("select");
   }
-  endChain() { this.app.cancel(); this.chain = null; this.chainTemp = null; this.walkLift = 0; this.updateGhost(); this.onChange?.(); }
+  endChain() { this.app.cancel(); this.chain = null; this.chainTemp = null; this.walkLift = 0; this.onResetStreak?.(); this.updateGhost(); this.onChange?.(); }
 
   // ---------- houses ----------
   private rectFrom(a: THREE.Vector3, b: THREE.Vector3, moved: boolean) {
@@ -584,9 +619,11 @@ export class Tools {
     const proposal = this.previewHouse(r);
     this.app.begin();
     const result = this.app.ops.placeHouse(proposal, !this.bypassSnap);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); this.updateGhost(); return; }
+    if (!result.ok) { this.app.cancel(); this.updateGhost(); this.refuse(result.why); return; }
     this.ghostSeed = Math.random();
     this.app.recordChange(result.change);
+    const v0 = result.value.volumes[0], c = housePoint(result.value, (v0.x0 + v0.x1) / 2, (v0.z0 + v0.z1) / 2);
+    this.onSound?.(this.world.height(c.x, c.z) < WATER_Y ? "placeWater" : "placeWood", { streak: true });
     this.onPlacement?.("home", this.preset);
     this.updateGhost(); this.onChange?.();
   }
@@ -690,9 +727,10 @@ export class Tools {
     this.handleLabel.style.left = `${Math.max(r.left, x + gap + w <= r.right ? x + gap : x - gap - w)}px`;
     this.handleLabel.style.top = `${Math.max(r.top + h / 2, Math.min(r.bottom - h / 2, y - gap))}px`;
   }
-  frame() {
+  frame(dt = 0) {
     const c = this.app.d.camera as THREE.PerspectiveCamera;
-    this.layer.frame(c, this.dom.clientHeight || window.innerHeight, this.dom.clientWidth || window.innerWidth);
+    this.layer.frame(c, this.dom.clientHeight || window.innerHeight, this.dom.clientWidth || window.innerWidth, dt);
+    this.ghosts.tick();
     if (this.layer.hot && !this.handleLabel.hidden) this.positionHandleLabel(this.layer.hot);
     if (this.tool !== "erase") return;
     // once a removal has been rebuilt, aim again at whatever is now under the resting pointer
@@ -779,13 +817,14 @@ export class Tools {
     this.app.begin(true);
     const target = this.planWalkPoint(p, null);
     if (this.walkStyle === "path" && (target.y <= WATER_Y || this.world.uncutHeight(target.x, target.z) <= WATER_Y)) {
-      this.app.cancel(); this.toast("Use a dock to cross water"); return;
+      this.app.cancel(); this.refuse("Use a dock to cross water"); return;
     }
     const result = this.app.ops.startWalk(target);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+    if (!result.ok) { this.app.cancel(); this.refuse(result.why); return; }
     this.chain = result.value.node; this.chainTemp = result.value.pending;
     if (this.walkStyle === "path") this.walkLift = 0;
     if (target.kind === "edge") this.app.recordChange(result.change);
+    this.onSound?.(this.walkStyle === "path" ? "placeStone" : this.world.height(target.x, target.z) < WATER_Y ? "placeWater" : "placeWood", { streak: true });
   }
   private walkTo(p: { x: number; z: number }) {
     if (!this.chain) return;
@@ -796,13 +835,14 @@ export class Tools {
       // split, however, disappears when the gesture is cancelled.
       this.app.cancel();
       this.chain = this.chainTemp ?? this.world.nodes.get(this.chain.id) ?? null;
-      if (result.why !== "Pick another post") this.toast(result.why);
+      if (result.why !== "Pick another post") this.refuse(result.why);
       if (result.why.startsWith("Too steep")) this.walkLift = 0;
       return;
     }
     this.chain = result.value; this.chainTemp = null; this.walkLift = 0;
     this.app.recordChange(result.change);
     this.app.commit();
+    this.onSound?.(this.walkStyle === "path" ? "placeStone" : this.world.height(result.value.x, result.value.z) < WATER_Y ? "placeWater" : "placeWood", { streak: true });
   }
 
   // ---------- props + erase ----------
@@ -812,12 +852,13 @@ export class Tools {
     const type = this.placingType;
     if (isLandmark(type)) {
       const f = this.fitAt(type, p.x, p.z);
-      if (!f.ok) { this.toast(f.why ?? "Won't fit here"); return; }
+      if (!f.ok) { this.refuse(f.why ?? "Won't fit here"); return; }
       this.app.begin();
       const result = this.app.ops.placeLandmark(type, p.x, p.z, this.propSeed, this.ghostOpts, this.landFlip, isShop(type) ? this.shopHeading ?? undefined : undefined, this.bypassSnap);
-      if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+      if (!result.ok) { this.app.cancel(); this.refuse(result.why); return; }
       this.propSeed = Math.random(); // keep any explicitly chosen variants for the next site
       this.app.recordChange(result.change);
+      this.onSound?.(this.soundForProp(type, result.value.x, result.value.z), { streak: true });
       this.onPlacement?.(isShop(type) ? "shop" : "landmark", type);
       this.updateGhost(); this.onChange?.();
       return;
@@ -826,9 +867,10 @@ export class Tools {
     const x = Math.round(p.x * 10) / 10, z = Math.round(p.z * 10) / 10;
     this.app.begin();
     const result = this.app.ops.placeProp(type, x, z, this.propRot, this.propSeed, this.propScales.get(type) ?? 1);
-    if (!result.ok) { this.app.cancel(); this.toast(result.why); return; }
+    if (!result.ok) { this.app.cancel(); this.refuse(result.why); return; }
     this.propSeed = Math.random();
     this.app.recordChange(result.change);
+    this.onSound?.(this.soundForProp(type, x, z), { streak: true });
     this.onPlacement?.(PROP_INFO[type].water ? "boat" : "prop", type);
     this.updateGhost();
   }
@@ -867,7 +909,8 @@ export class Tools {
     }
     this.eraseKey = "";
     const show = (res: { geo: THREE.BufferGeometry; foot: Parameters<GhostView["set"]>[2]; snapped: boolean }, bad: boolean) => {
-      this.snapped = this.ghostSnapped = res.snapped;
+      if (res.snapped && !this.wasSnapped && !bad) this.onSound?.("snap");
+      this.snapped = this.ghostSnapped = this.wasSnapped = res.snapped && !bad;
       this.ghosts.set(res.geo, bad, res.foot);
     };
     if (this.tool === "house" && !this.placingSpecial) {
@@ -930,6 +973,7 @@ export class Tools {
       }), bad);
     }
     this.ghostKey = "";
+    this.wasSnapped = false;
     this.ghosts.set(null);
   }
   private softT = -Infinity;

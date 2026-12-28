@@ -25,6 +25,7 @@ import { Tools } from "./editor/tools/tools.ts";
 import { UI } from "./editor/ui/ui.ts";
 import { Ambience } from "./editor/sound.ts";
 import { ambienceMix } from "./model/ambience.ts";
+import { FEEL, expBlend, reducedMotion } from "./feel.ts";
 
 async function boot() {
   // Initialize Vercel Web Analytics and Speed Insights
@@ -154,22 +155,29 @@ async function boot() {
     },
     orbit: (d: number) => { orbitPending += d * Math.PI / 4; resetAnim = null; },
     zoom: (d: number) => { zoomPending += d * 0.3; resetAnim = null; },
-    reset: () => { orbitPending = zoomPending = 0; resetAnim = { t: 0, fp: camera.position.clone(), ft: controls.target.clone() }; },
+    reset: () => {
+      orbitPending = zoomPending = 0;
+      if (reducedMotion()) { controls.target.copy(HOME_TARGET); camera.position.copy(HOME_POS); resetAnim = null; return; }
+      resetAnim = { t: 0, fp: camera.position.clone(), ft: controls.target.clone() };
+    },
   };
   function updateCamera(dt: number) {
     if (Math.abs(orbitPending) > 1e-4) {
-      const s = orbitPending * Math.min(1, dt * 10);
+      const k = FEEL.switches.frameSafeCamera ? expBlend(FEEL.cameraOrbitSmoothRatePerSec, dt) : Math.min(1, dt * 10);
+      const s = reducedMotion() ? orbitPending : orbitPending * k;
       _off.subVectors(camera.position, controls.target).applyAxisAngle(_up, -s);
       camera.position.copy(controls.target).add(_off); orbitPending -= s;
     }
     if (Math.abs(zoomPending) > 1e-4) {
-      const s = zoomPending * Math.min(1, dt * 10);
+      const k = FEEL.switches.frameSafeCamera ? expBlend(FEEL.cameraZoomSmoothRatePerSec, dt) : Math.min(1, dt * 10);
+      const s = reducedMotion() ? zoomPending : zoomPending * k;
       _off.subVectors(camera.position, controls.target);
       const d = THREE.MathUtils.clamp(_off.length() * Math.exp(s), controls.minDistance, controls.maxDistance);
       camera.position.copy(controls.target).add(_off.setLength(d)); zoomPending -= s;
     }
     if (resetAnim) {
-      resetAnim.t = Math.min(1, resetAnim.t + dt * 2.2);
+      const rate = 1000 / Math.max(1, FEEL.cameraResetDurationMs);
+      resetAnim.t = Math.min(1, resetAnim.t + dt * rate);
       const e = 1 - Math.pow(1 - resetAnim.t, 3);
       controls.target.lerpVectors(resetAnim.ft, HOME_TARGET, e); camera.position.lerpVectors(resetAnim.fp, HOME_POS, e);
       if (resetAnim.t >= 1) resetAnim = null;
@@ -265,6 +273,8 @@ async function boot() {
   const customEvents = import.meta.env.PROD && !params.has("test") && import.meta.env.VITE_CUSTOM_EVENTS !== "false";
   const analytics = createAnalytics(customEvents ? track : undefined);
   tools.onPlacement = analytics.placement;
+  tools.onSound = (verb, opts) => sound.play(verb, opts);
+  tools.onResetStreak = () => sound.resetStreak();
   const ui = new UI(app, tools, cam, sound);
   const renderClean = () => {
     app.update(0);
@@ -295,7 +305,7 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, postcard, villagers, updateVillagers, smuggling, sloop, skiffs, fish, harbour, sound, ambienceMix };
+  (window as any).__grotto = { app, world, camera, controls, renderer, scene, applySky, tools, ui, postcard, villagers, updateVillagers, smuggling, sloop, skiffs, fish, harbour, sound, ambienceMix, feel: FEEL };
   const fpsCap = () => (document.hidden ? 0 : !document.hasFocus() || performance.now() - lastInput > 6000 ? Math.min(30, app.settings.fps) : app.settings.fps);
   function frame() {
     const now = performance.now();
@@ -317,7 +327,7 @@ async function boot() {
     updateSound(step);
     if (!street.active) { controls.update(step); keepAboveGround(); }
     harbour.update(app.time, U.night.value, camera, app.hour);
-    tools.frame();
+    tools.frame(step);
     applyShading();
     pipeline.render();
   }

@@ -38,7 +38,7 @@ export function applyStroke(host: DragHost, d: Extract<Drag, { t: "stroke" }>, p
     if (!first && now - d.last < (host.terrainOp === "smooth" || host.terrainOp === "flatten" ? 60 : 170)) return;
     d.last = now;
     const change = host.app.ops.terrainStroke(host.terrainOp, p.x, p.z, host.brush, d.flat);
-    if (change) { d.changed = true; host.app.recordChange(change); }
+    if (change) { d.changed = true; host.app.playCarve(p.x, p.z, host.brush); host.app.recordChange(change); }
   } else {
     if (!first && now - d.last < 30) return;
     d.last = now;

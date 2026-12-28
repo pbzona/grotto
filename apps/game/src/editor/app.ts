@@ -335,6 +335,10 @@ export class App {
     this.d.lightMap.update(out.lights.map((l: Light) => ({ x: l.x, z: l.z, r: l.r, i: l.i })));
   }
 
+  /** Play soft tactile visual feedback when erasing or sculpting terrain. */
+  playErase(x: number, z: number, radius = 0.8) { this.effects.erase(this.world, x, z, radius); }
+  playCarve(x: number, z: number, radius: number) { this.effects.carve(this.world, x, z, radius); }
+
   /** Deferred work (the scatter layer) waiting for a drag to finish. */
   dirtyLater = false;
   endInteraction() { this.interacting = false; if (this.dirtyLater) { this.dirtyLater = false; this.dirty.structures = true; } }

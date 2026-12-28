@@ -6,6 +6,7 @@ import { hullAccess } from "../../model/hull-access.ts";
 import { deckHit } from "../../model/walk-profile.ts";
 import type { Villager, Villagers } from "../../model/villagers.ts";
 import { EYE_HEIGHT, figureScale } from "../../scene/life.ts";
+import { FEEL } from "../../feel.ts";
 import type { Selection } from "./types.ts";
 
 export function planeHit(ray: THREE.Ray, y: number): THREE.Vector3 | null {
@@ -83,15 +84,35 @@ export function pickResident(app: App, dom: HTMLElement, villagers: Villagers, r
   return found;
 }
 
-/** The handle under the pointer, unless something stands in front of it. */
+/** The handle under the pointer (with forgiving pickup tolerance), unless something stands in front of it. */
 export function pickHandle(app: App, raycaster: THREE.Raycaster, layer: HandleLayer, onFrame: () => void): THREE.Object3D | null {
   const hs = layer.handles; if (!hs.length) return null;
   onFrame(); layer.group.updateMatrixWorld(true);
-  const hit = raycaster.intersectObjects(hs, false)[0]; if (!hit) return null;
+  let target: THREE.Object3D | null = null;
+  let hitDist = Infinity;
+  const hit = raycaster.intersectObjects(hs, false)[0];
+  if (hit) {
+    target = hit.object;
+    hitDist = hit.distance;
+  } else if (FEEL.switches.forgivingHandles && FEEL.handlePickScale > 1) {
+    // Direct hits always win; near-misses within handlePickScale of the disc radius still grab cleanly.
+    const ray = raycaster.ray;
+    let bestNorm = Infinity;
+    for (const h of hs) {
+      const dist = ray.origin.distanceTo(h.position);
+      const radius = Math.max(h.scale.x, h.scale.z) * FEEL.handlePickScale;
+      const d = ray.distanceToPoint(h.position);
+      if (d <= radius) {
+        const norm = d / Math.max(1e-4, radius);
+        if (norm < bestNorm) { bestNorm = norm; target = h; hitDist = dist; }
+      }
+    }
+  }
+  if (!target) return null;
   const g = app.d.terrain.raycast(raycaster.ray);
-  if (g && g.distanceTo(raycaster.ray.origin) < hit.distance) return null;
+  if (g && g.distanceTo(raycaster.ray.origin) < hitDist) return null;
   const wall = raycaster.intersectObject(app.structures, false)[0];
   // a post just in front of the disc (its own walkway's end post, say) shouldn't swallow the click
-  if (wall && wall.distance < hit.distance - hit.object.scale.x) return null;
-  return hit.object;
+  if (wall && wall.distance < hitDist - target.scale.x) return null;
+  return target;
 }

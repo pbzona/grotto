@@ -4,6 +4,9 @@
  * follow `ambienceMix`. Audio only starts after a user gesture, as browsers require.
  */
 import type { Mix } from "../model/ambience.ts";
+import { FEEL, StreakClock } from "../feel.ts";
+
+export type SoundVerb = "placeWood" | "placeStone" | "placeWater" | "placeLeaf" | "snap" | "rotate" | "erase" | "undo" | "redo" | "refuse" | "ui";
 
 const SOUND_KEY = "grotto.sound";
 const readSound = () => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } };
@@ -20,6 +23,8 @@ export class Ambience {
   private appliedMix: Mix | null = null;
   private suspendTimer = 0;
   private unlock: (() => void) | null = null;
+  private streak = new StreakClock();
+  private lastRefuseMs = -Infinity;
   private timers: Record<string, number> = { gulls: 3, creaks: 5, voices: 9, owl: 14, bell: 20, ropes: 7, bustle: 8, craft: 10, cricket: 0 };
   private on: boolean;
 
@@ -245,6 +250,124 @@ export class Ambience {
       this.env(e.gain, t, 1, 0.005, 0.01, 0.02);
     }
   }
+  /** Reset the placement pitch streak (e.g. on tool switch, pause, or cancel). */
+  resetStreak() { this.streak.reset(); }
+
+  /** Short tactile foley for player verbs, sharing the ambient AudioContext and mute switch. */
+  play(verb: SoundVerb, opts?: { streak?: boolean; pan?: number }) {
+    if (!FEEL.switches.verbSounds || !this.on) return;
+    if (!this.ctx) this.start();
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const now = performance.now();
+    if (verb === "refuse") {
+      if (now - this.lastRefuseMs < FEEL.refusalCooldownMs) return;
+      this.lastRefuseMs = now;
+      this.streak.reset();
+    } else if (verb === "erase" || verb === "undo" || verb === "redo") {
+      this.streak.reset();
+    }
+    const t = ctx.currentTime;
+    const jitterP = 1 + (Math.random() * 2 - 1) * FEEL.verbPitchJitterPct;
+    const jitterV = 1 + (Math.random() * 2 - 1) * FEEL.verbVolumeJitterPct;
+    let streakMul = 1;
+    if (opts?.streak && FEEL.switches.streakPitch) {
+      const step = this.streak.hit(now, FEEL.streakResetMs, FEEL.streakMaxSteps);
+      const semi = PENTA[step % PENTA.length] + Math.floor(step / PENTA.length) * 12;
+      streakMul = Math.pow(2, semi / 12);
+    }
+    const gScale = FEEL.verbMasterGain * jitterV;
+    const out = this.voice(gScale, opts?.pan ?? rand(-0.18, 0.18));
+    const burst = (freq: number, q: number, peak: number, dur: number, type: BiquadFilterType = "bandpass") => {
+      const src = ctx.createBufferSource(); src.buffer = this.noise;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq * jitterP; f.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(f).connect(g).connect(out);
+      this.env(g.gain, t, peak, 0.004, dur * 0.15, dur * 0.85);
+      src.start(t, Math.random() * 2.5, dur + 0.03);
+    };
+
+    switch (verb) {
+      case "placeWood": {
+        const { o, e } = this.tone(out, "triangle", t, 0.095);
+        o.frequency.setValueAtTime(195 * jitterP * streakMul, t);
+        o.frequency.exponentialRampToValueAtTime(92 * jitterP * streakMul, t + 0.085);
+        this.env(e.gain, t, 0.24, 0.003, 0.012, 0.075);
+        burst(380 * streakMul, 2.4, 0.12, 0.055);
+        break;
+      }
+      case "placeStone": {
+        const { o, e } = this.tone(out, "sine", t, 0.07);
+        o.frequency.setValueAtTime(490 * jitterP * streakMul, t);
+        o.frequency.exponentialRampToValueAtTime(310 * jitterP * streakMul, t + 0.06);
+        this.env(e.gain, t, 0.16, 0.002, 0.008, 0.055);
+        burst(1150, 3.2, 0.14, 0.045);
+        break;
+      }
+      case "placeWater": {
+        const { o, e } = this.tone(out, "sine", t, 0.09);
+        o.frequency.setValueAtTime(240 * jitterP * streakMul, t);
+        o.frequency.exponentialRampToValueAtTime(520 * jitterP * streakMul, t + 0.075);
+        this.env(e.gain, t, 0.18, 0.005, 0.012, 0.065);
+        burst(720, 1.4, 0.11, 0.11);
+        break;
+      }
+      case "placeLeaf": {
+        burst(1750 * streakMul, 1.6, 0.14, 0.085);
+        const { o, e } = this.tone(out, "sine", t, 0.06);
+        o.frequency.setValueAtTime(280 * jitterP * streakMul, t);
+        o.frequency.exponentialRampToValueAtTime(210 * jitterP, t + 0.05);
+        this.env(e.gain, t, 0.08, 0.006, 0.01, 0.04);
+        break;
+      }
+      case "snap": {
+        const { o, e } = this.tone(out, "triangle", t, 0.03);
+        o.frequency.setValueAtTime(740 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(580 * jitterP, t + 0.026);
+        this.env(e.gain, t, 0.09, 0.002, 0.004, 0.022);
+        break;
+      }
+      case "rotate": {
+        const { o, e } = this.tone(out, "triangle", t, 0.034);
+        o.frequency.setValueAtTime(460 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(360 * jitterP, t + 0.03);
+        this.env(e.gain, t, 0.1, 0.002, 0.005, 0.024);
+        break;
+      }
+      case "erase": {
+        const { o, e } = this.tone(out, "triangle", t, 0.1);
+        o.frequency.setValueAtTime(310 * jitterP, t);
+        o.frequency.exponentialRampToValueAtTime(140 * jitterP, t + 0.09);
+        this.env(e.gain, t, 0.16, 0.004, 0.01, 0.08);
+        burst(540, 1.2, 0.11, 0.085, "lowpass");
+        break;
+      }
+      case "undo": case "redo": {
+        const f0 = verb === "undo" ? 410 : 310, f1 = verb === "undo" ? 310 : 410;
+        for (const [k, f] of [[0, f0], [0.038, f1]] as const) {
+          const { o, e } = this.tone(out, "sine", t + k, 0.045);
+          o.frequency.setValueAtTime(f * jitterP, t + k);
+          this.env(e.gain, t + k, 0.1, 0.003, 0.006, 0.032);
+        }
+        break;
+      }
+      case "refuse": {
+        for (const [k, f] of [[0, 168], [0.034, 134]] as const) {
+          const { o, e } = this.tone(out, "triangle", t + k, 0.045);
+          o.frequency.setValueAtTime(f * jitterP, t + k);
+          this.env(e.gain, t + k, 0.11, 0.003, 0.006, 0.032);
+        }
+        break;
+      }
+      case "ui": {
+        const { o, e } = this.tone(out, "sine", t, 0.024);
+        o.frequency.setValueAtTime(560 * jitterP, t);
+        this.env(e.gain, t, 0.06, 0.002, 0.003, 0.018);
+        break;
+      }
+    }
+  }
+
   /** For tests: the last mix fed in, and whether audio is live. */
   get state() { return { mix: this.mix, running: this.ctx?.state === "running", on: this.on }; }
 }
