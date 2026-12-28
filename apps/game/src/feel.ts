@@ -23,6 +23,18 @@ export interface FeelSwitches {
   streakPitch: boolean;
   /** Surface-matched dust/water feedback on placement, erase, and terrain sculpting. */
   layeredEffects: boolean;
+  /** Diagonal hatch on invalid ghosts and dashed invalid footprints (never colour alone). */
+  patternInvalidGhost: boolean;
+  /** Quiet rate-limited ticks on drag snap steps and soft brush foley on terrain/paint strokes. */
+  dragTicks: boolean;
+  /** Gentle stride bob and surface-matched footsteps while strolling in free Street View. */
+  streetFootsteps: boolean;
+  /** Tactile UI taps on panel controls and subtle press/reveal micro-motion. */
+  menuFeel: boolean;
+  /** Cap concurrent verb voices and softly duck ambient surf/wind on major placements. */
+  mixDucking: boolean;
+  /** Idling and visiting villagers gently turn toward a nearby passer-by. */
+  villagerGlance: boolean;
 }
 
 export interface FeelConfig {
@@ -38,6 +50,9 @@ export interface FeelConfig {
   panTurnMultiplier: number;
   strollAccelSec: number;
   strollDecelSec: number;
+  // Street View stride & footsteps
+  streetStepDistanceM: number;
+  streetBobAmplitudeM: number;
   // Handle picking & hover feel
   handlePickScale: number;
   handleHoverScale: number;
@@ -46,16 +61,25 @@ export interface FeelConfig {
   refusalPulseMs: number;
   refusalPulseScale: number;
   refusalCooldownMs: number;
-  // Verb foley & streaks
+  // Verb foley, streaks, drag ticks & mix hygiene
   verbMasterGain: number;
   verbPitchJitterPct: number;
   verbVolumeJitterPct: number;
   streakResetMs: number;
   streakMaxSteps: number;
-  // Visual effects
+  dragTickCooldownMs: number;
+  brushSoundCooldownMs: number;
+  verbMaxConcurrentVoices: number;
+  verbMinSpacingMs: number;
+  ambientDuckFactor: number;
+  ambientDuckHoldSec: number;
+  ambientDuckReleaseSec: number;
+  // Visual effects & world life
   effectDurationMs: number;
   eraseEffectDurationMs: number;
   carveDustIntervalMs: number;
+  villagerGlanceRadiusM: number;
+  villagerGlanceRatePerSec: number;
 }
 
 function defaultFeel(): FeelConfig {
@@ -70,6 +94,12 @@ function defaultFeel(): FeelConfig {
       verbSounds: true,
       streakPitch: true,
       layeredEffects: true,
+      patternInvalidGhost: true,
+      dragTicks: true,
+      streetFootsteps: true,
+      menuFeel: true,
+      mixDucking: true,
+      villagerGlance: true,
     },
     cameraOrbitSmoothRatePerSec: 12,
     cameraZoomSmoothRatePerSec: 12,
@@ -80,6 +110,8 @@ function defaultFeel(): FeelConfig {
     panTurnMultiplier: 2.0,
     strollAccelSec: 0.09,
     strollDecelSec: 0.06,
+    streetStepDistanceM: 0.95,
+    streetBobAmplitudeM: 0.028,
     handlePickScale: 1.38,
     handleHoverScale: 1.2,
     handleHoverRatePerSec: 18,
@@ -91,9 +123,18 @@ function defaultFeel(): FeelConfig {
     verbVolumeJitterPct: 0.08,
     streakResetMs: 1050,
     streakMaxSteps: 7,
+    dragTickCooldownMs: 65,
+    brushSoundCooldownMs: 110,
+    verbMaxConcurrentVoices: 4,
+    verbMinSpacingMs: 28,
+    ambientDuckFactor: 0.74,
+    ambientDuckHoldSec: 0.18,
+    ambientDuckReleaseSec: 0.35,
     effectDurationMs: 550,
     eraseEffectDurationMs: 420,
     carveDustIntervalMs: 130,
+    villagerGlanceRadiusM: 2.6,
+    villagerGlanceRatePerSec: 4.5,
   };
 }
 
@@ -224,5 +265,57 @@ export class RefusalPulse {
   clear() {
     this.startedMs = -Infinity;
     this.durationMs = 0;
+  }
+}
+
+/** Caps overlapping verb sounds and enforces a minimum spacing per verb so rapid edits stay crisp. */
+export class VoiceLimiter {
+  private ends: number[] = [];
+  private lastByVerb = new Map<string, number>();
+
+  allow(
+    verb: string,
+    nowMs: number,
+    minSpacingMs = FEEL.verbMinSpacingMs,
+    maxConcurrent = FEEL.verbMaxConcurrentVoices,
+    voiceDurationMs = 120,
+  ): boolean {
+    for (let i = this.ends.length - 1; i >= 0; i--) {
+      if (this.ends[i] <= nowMs) this.ends.splice(i, 1);
+    }
+    const last = this.lastByVerb.get(verb) ?? -Infinity;
+    if (nowMs - last < minSpacingMs) return false;
+    if (this.ends.length >= maxConcurrent) return false;
+    this.lastByVerb.set(verb, nowMs);
+    this.ends.push(nowMs + voiceDurationMs);
+    return true;
+  }
+
+  reset() {
+    this.ends.length = 0;
+    this.lastByVerb.clear();
+  }
+}
+
+/** Accumulates walked distance in metres for surface-matched footsteps and gentle eye bob. */
+export class StrideTracker {
+  phase = 0;
+  private accumM = 0;
+
+  /** Returns true on frames where a footstep lands. */
+  advance(distM: number, stepDistM = FEEL.streetStepDistanceM): boolean {
+    if (distM <= 0 || stepDistM <= 1e-4) return false;
+    this.accumM += distM;
+    this.phase += distM / stepDistM;
+    if (this.accumM >= stepDistM) {
+      this.accumM %= stepDistM;
+      return true;
+    }
+    return false;
+  }
+
+  reset() {
+    this.phase = 0;
+    this.accumM = 0;
   }
 }

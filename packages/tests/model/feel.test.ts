@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DirectionStack, FEEL, RefusalPulse, StreakClock, expBlend, resetFeel, stepVelocity } from "@grotto/game/feel.ts";
+import { DirectionStack, FEEL, RefusalPulse, StreakClock, StrideTracker, VoiceLimiter, expBlend, resetFeel, stepVelocity } from "@grotto/game/feel.ts";
 
 test("expBlend reaches the same smoothed value at 30, 60 and 144 fps", () => {
   const simulate = (fps: number) => {
@@ -84,10 +84,38 @@ test("RefusalPulse respects cooldown, decays inside duration, and zeroes after d
   assert.equal(rp.amount(200), 0);
 });
 
+test("VoiceLimiter enforces per-verb spacing and concurrent voice cap", () => {
+  const vl = new VoiceLimiter();
+  assert.equal(vl.allow("step", 100, 50, 2, 120), true);
+  assert.equal(vl.allow("step", 149, 50, 2, 120), false); // inside per-verb spacing
+  assert.equal(vl.allow("ui", 110, 50, 2, 120), true);    // second distinct voice fits cap=2
+  assert.equal(vl.allow("snap", 120, 50, 2, 120), false); // exceeds maxConcurrent=2
+  assert.equal(vl.allow("snap", 220, 50, 2, 120), true);  // first voice expired at 220
+  vl.reset();
+  assert.equal(vl.allow("step", 221, 50, 2, 120), true);
+});
+
+test("StrideTracker fires footsteps at consistent distance across 30, 60 and 144 fps", () => {
+  const stepsFor = (fps: number) => {
+    const tr = new StrideTracker();
+    let count = 0;
+    const totalSteps = fps * 2; // 2 seconds at 2.4 m/s = 4.8 m
+    const distPerFrame = 2.4 / fps;
+    for (let i = 0; i < totalSteps; i++) if (tr.advance(distPerFrame, 0.95)) count++;
+    return count;
+  };
+  const c30 = stepsFor(30), c60 = stepsFor(60), c144 = stepsFor(144);
+  assert.equal(c30, 5);
+  assert.equal(c60, 5);
+  assert.equal(c144, 5);
+});
+
 test("FEEL switches and resetFeel restore defaults", () => {
   FEEL.switches.verbSounds = false;
+  FEEL.switches.patternInvalidGhost = false;
   FEEL.handlePickScale = 2.0;
   resetFeel();
   assert.equal(FEEL.switches.verbSounds, true);
+  assert.equal(FEEL.switches.patternInvalidGhost, true);
   assert.equal(FEEL.handlePickScale, 1.38);
 });

@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { N, WATER_Y, type World } from "../model/world.ts";
 import { MAX_VILLAGERS, type Villager } from "../model/villagers.ts";
+import { FEEL, expBlend } from "../feel.ts";
 
 const SHIRTS = [0xe8dcc4, 0x3f6f8f, 0xb5523b, 0x6d8a5a, 0xd9a441, 0x2f3d55, 0xf2efe8, 0x8c5a7a];
 const SKIN = [0xe9c4a2, 0xc99a74, 0x9a6b4a, 0x6e4a33];
@@ -29,6 +30,8 @@ export class People {
   private c = new THREE.Color();
   private leg = new THREE.Matrix4();
   private lastSeeds: number[] = [];
+  private glances = new WeakMap<Figure, number>();
+  private lastT = 0;
   constructor(private cap = MAX_VILLAGERS, private dress?: { shirt: number; pants: number }) {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
     const bodyG = new THREE.CylinderGeometry(0.095, 0.13, 0.44, 7); bodyG.translate(0, 0.6, 0);
@@ -45,6 +48,11 @@ export class People {
     }
   }
   update(people: Figure[], t: number, hidden?: Figure) {
+    const dt = Math.max(0, Math.min(0.1, t - this.lastT));
+    this.lastT = t;
+    const doGlance = FEEL.switches.villagerGlance && people.length > 1;
+    const glanceR2 = FEEL.villagerGlanceRadiusM * FEEL.villagerGlanceRadiusM;
+    const glanceBlend = dt > 0 ? expBlend(FEEL.villagerGlanceRatePerSec, dt) : 1;
     let n = 0;
     let colorDirty = false;
     for (const v of people) {
@@ -54,9 +62,28 @@ export class People {
       const walking = v.phase === "walk";
       const swing = walking ? Math.sin(v.stride * 9) * (v.loaded ? 0.3 : 0.5) : 0;
       const bob = walking ? Math.abs(Math.cos(v.stride * 9)) * 0.025 : Math.sin(t * 1.3 + k) * 0.004;
+      let targetGlance = 0;
+      if (doGlance && (v.phase === "idle" || v.phase === "visit")) {
+        let bestD2 = glanceR2, bestAngle = 0, found = false;
+        for (const o of people) {
+          if (o === v || o.vis < 0.4) continue;
+          const dx = o.x - v.x, dz = o.z - v.z, d2 = dx * dx + dz * dz;
+          if (d2 > 0.04 && d2 < bestD2) { bestD2 = d2; bestAngle = Math.atan2(dx, dz); found = true; }
+        }
+        if (found) {
+          let delta = (bestAngle - v.heading) % (Math.PI * 2);
+          if (delta > Math.PI) delta -= Math.PI * 2;
+          if (delta < -Math.PI) delta += Math.PI * 2;
+          // Limit attentive turn angle so figures never twist unnaturally.
+          targetGlance = Math.max(-0.55, Math.min(0.55, delta));
+        }
+      }
+      const prevGlance = this.glances.get(v) ?? 0;
+      const glance = prevGlance + (targetGlance - prevGlance) * glanceBlend;
+      this.glances.set(v, glance);
       const sway = v.phase === "idle" ? Math.sin(t * 0.7 + k) * 0.25 : 0;
       this.p.set(v.x, v.y + bob, v.z);
-      this.q.setFromEuler(this.e.set(0, v.heading + sway, 0));
+      this.q.setFromEuler(this.e.set(0, v.heading + sway + glance, 0));
       const sc = figureScale(v.seed);
       this.s.set(sc * (0.6 + 0.4 * ease), sc * ease, sc * (0.6 + 0.4 * ease));
       this.m.compose(this.p, this.q, this.s);
