@@ -34,6 +34,16 @@
     if (method === 'Escape') escape(); else ev('pointercancel', p);
     ok(method + ' rolls back and ends interaction', state() === before && !a.edits.active && !a.interacting);
   }
+  // Losing pointer capture mid-stroke (e.g. OrbitControls releasing capture) must never revert the held drag.
+  {
+    reset(); t.setTool('terrain'); const before = state(), p = scr(12.5, 3, 17.5);
+    ev('pointerdown', p); ev('pointermove', [p[0] + 3, p[1] + 3]);
+    const mid = state();
+    ev('lostpointercapture', p);
+    ok('lostpointercapture does not revert an active terrain drag', state() === mid && state() !== before && a.edits.active);
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: p[0] + 3, clientY: p[1] + 3, button: 0, pointerId: 3, bubbles: true }));
+    ok('window pointerup commits the terrain drag after capture loss', state() !== before && !a.edits.active && !a.interacting);
+  }
 
   {
     reset();
