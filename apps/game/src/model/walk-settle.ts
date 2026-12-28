@@ -53,14 +53,14 @@ export function shallowWorld(
 
 /** Keep derived terrain and graph changes in the preview. Existing records are immutable
  * except for the grotto's transient list of capped cells. */
-export function previewWorld(world: World): World {
-  const w = new World();
+export function previewWorld(world: World, carve = true): World {
+  const w = new World(world.paint);
   w.heights.set(world.heights);
   w.houses = new Map(world.houses);
   w.nodes = new Map(world.nodes);
   w.edges = new Map(world.edges);
   for (const [id, p] of world.props) w.props.set(id, p.type === "grotto" ? { ...p } : p);
-  w.rebuildCarving();
+  if (carve) w.rebuildCarving();
   return w;
 }
 
@@ -245,12 +245,14 @@ export function mergeInline(w: World, only?: Iterable<string>): boolean {
 /** A mid-run post can go without breaking its walkway: the stretch that takes over, and the posts it will join. */
 export function bridgeOver(w: World, id: string) {
   const es = w.edgesOf(id);
-  if (es.length !== 2 || es[0].style !== es[1].style) return null;
+  if (es.length !== 2 || es[0].style !== es[1].style || es[0].tavern !== es[1].tavern) return null;
   const [e1, e2] = es, a = e1.a === id ? e1.b : e1.a, b = e2.a === id ? e2.b : e2.a;
   const A = w.nodes.get(a), B = w.nodes.get(b);
   if (!A || !B || a === b || w.edgesOf(a).some(e => e.a === b || e.b === b) || Math.hypot(B.x - A.x, B.z - A.z) > 14) return null;
   if (e1.style === "path" && pathProblem(w, A, B, e1.width)) return null;
-  const candidate = shallowWorld(w, { edges: new Map(w.edges) });
+  const nodes = new Map(w.nodes);
+  nodes.delete(id);
+  const candidate = shallowWorld(w, { nodes, edges: new Map(w.edges) });
   candidate.edges.delete(e2.id);
   candidate.edges.set(e1.id, { ...e1, a, b });
   if (walkwayHouseProblem(candidate, A, B, e1.style, e1.width)) return null;

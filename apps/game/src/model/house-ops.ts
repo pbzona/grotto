@@ -2,7 +2,8 @@ import { FOUNDATIONS, ROOF_TYPES, VOLUME_KINDS, WALL_STYLES, type VolumeKind } f
 import { benchProblem } from "./house-snap.ts";
 import { isWing, passageProblem } from "./passages.ts";
 import { housePoint, houseVector, newVolume, snap, FLOOR_H, MAX_FLOORS, type House, type Volume, type WalkNode, type World, type RoofType, type WallStyle, type Foundation } from "./world.ts";
-import { houseLayout, nearWalls, nodeWall, sideLine, SIDES } from "./house-model.ts";
+import { houseRoofReach } from "./shop-rules.ts";
+import { houseFoundation, houseLayout, nearWalls, nodeWall, sideLine, SIDES } from "./house-model.ts";
 
 /** Player-facing edits create new records. The world is changed only after a valid candidate exists. */
 export type HouseEdit =
@@ -49,7 +50,7 @@ export function editHouse(world: World, house: House, vi: number, edit: HouseEdi
 export function anchorExtension(world: World, origin: House, next: House) {
   if (origin.benchY !== undefined || origin.extension) return;
   next.extension = {
-    y: houseLayout(world, origin).base,
+    y: houseFoundation(world, origin).base,
     site: origin.volumes.map(({ x0, x1, z0, z1 }) => ({ x0, x1, z0, z1 })),
   };
 }
@@ -65,14 +66,14 @@ function findWing(world: World, h: House, vi: number, kind: "room" | "tower" | "
       const r = alongX
         ? { x0: snap(c - len / 2), x1: snap(c - len / 2) + len, z0: nz > 0 ? main.z1 : main.z0 - dep, z1: nz > 0 ? main.z1 + dep : main.z0 }
         : { z0: snap(c - len / 2), z1: snap(c - len / 2) + len, x0: nx > 0 ? main.x1 : main.x0 - dep, x1: nx > 0 ? main.x1 + dep : main.x0 };
-      if (!world.footprintFree(r.x0, r.z0, r.x1, r.z1, h)) continue;
-      if (h.volumes.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) continue;
       const floors = kind === "shed" ? 1 : kind === "room" ? Math.max(1, main.floors - 1) : Math.min(MAX_FLOORS, main.floors + 1);
       const v = newVolume(r.x0, r.z0, r.x1, r.z1, floors, kind === "shed" ? "shed" : kind === "room" ? "gable" : "hip");
       v.wing = true;
-      if (benchProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;
       if (kind === "shed") v.ridgeX = !alongX;
       if (kind === "tower" || kind === "lookout") v.kind = kind;
+      if (!world.footprintFree(r.x0, r.z0, r.x1, r.z1, h, 1, houseRoofReach(v), h)) continue;
+      if (h.volumes.some(o => r.x0 < o.x1 - 0.01 && r.x1 > o.x0 + 0.01 && r.z0 < o.z1 - 0.01 && r.z1 > o.z0 + 0.01)) continue;
+      if (benchProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;
       if (passageProblem(world, { ...h, volumes: [...h.volumes, v] })) continue;
       return v;
     }
@@ -187,7 +188,7 @@ export function doorEnds(world: World, h: House): DoorEnd[] {
 
 export function followedDoors(world: World, h: House, orig: House, doors: DoorEnd[]): WalkNode[] {
   if (!doors.length) return [];
-  const base = houseLayout(world, h).base, origBase = houseLayout(world, orig).base;
+  const base = houseFoundation(world, h).base, origBase = houseFoundation(world, orig).base;
   const sameBase = Math.abs(base - origBase) < 1e-6;
   const sameFrame = (h.frame?.x ?? 0) === (orig.frame?.x ?? 0) &&
     (h.frame?.z ?? 0) === (orig.frame?.z ?? 0) && (h.frame?.rot ?? 0) === (orig.frame?.rot ?? 0);

@@ -82,7 +82,7 @@ export function landingRadius(world: World, n: WalkNode) {
 /** Where the deck from n toward `to` reaches the edge of a grotto quay n sits on (null if n isn't on one). */
 function quayTrim(world: World, n: WalkNode, to: WalkNode | undefined) {
   const t = grottoTieAt(world, n.x, n.z); if (!t) return null;
-  if (t.legacy || !to) return 0;
+  if (!to) return 0;
   const L = Math.hypot(to.x - n.x, to.z - n.z) || 1, ux = (to.x - n.x) / L, uz = (to.z - n.z) / L;
   const c = Math.cos(t.rot), s = Math.sin(t.rot), a = Math.abs(ux * c + uz * s), b = Math.abs(-ux * s + uz * c);
   return t.half / Math.max(a, b, 1e-3) - 0.03;

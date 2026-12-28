@@ -82,7 +82,7 @@ export const WALK_W = 1.1;
 export interface WalkEdge { id: string; a: string; b: string; width: number; style: WalkStyle; rail: boolean; tavern?: string }
 
 // ---------- props ----------
-export const SHOP_TYPES = ["market", "boatyard", "bakery", "netYard", "bathhouse", "storehouse"] as const;
+const SHOP_TYPES = ["market", "boatyard", "bakery", "netYard", "bathhouse", "storehouse"] as const;
 export type ShopType = (typeof SHOP_TYPES)[number];
 export const PROP_TYPES = [
   "palm", "bougainvillea", "scrub", "rock", "barrels", "crates", "lantern", "nets", "laundry",
@@ -188,3 +188,28 @@ function vnoise(x: number, z: number) {
 }
 export const fbm = (x: number, z: number) => vnoise(x, z) * 0.55 + vnoise(x * 2.1 + 7, z * 2.1 + 3) * 0.3 + vnoise(x * 4.3 + 1, z * 4.3 + 9) * 0.15;
 export const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const segDist = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
+  const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+  const t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L2)) : 0;
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+};
+export function wrapHour(hour: number): number {
+  if (!Number.isFinite(hour)) return 0;
+  if (hour >= 0 && hour < 24) return hour;
+  const wrapped = hour % 24;
+  return wrapped < 0 ? wrapped + 24 : wrapped;
+}
+export const rotOf = (dx: number, dz: number) => Math.atan2(-dx, dz);
+export const turnAngle = (a: number, b: number, t: number) => {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+};
+export const easeSin = (t: number) => t - Math.sin(t * Math.PI * 2) / (Math.PI * 2);
+export function samplePolyline(path: readonly [number, number][], cum: readonly number[], length: number, s: number): [number, number] {
+  s = Math.max(0, Math.min(length, s));
+  let i = 1; while (i < cum.length - 1 && cum[i] < s) i++;
+  const t = (s - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]);
+  return [path[i - 1][0] + (path[i][0] - path[i - 1][0]) * t, path[i - 1][1] + (path[i][1] - path[i - 1][1]) * t];
+}

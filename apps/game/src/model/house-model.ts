@@ -5,7 +5,7 @@ import { houseLocal, housePoint, houseVector, DOOR_REACH, nearWalls, FLOOR_H, PL
 import { rng, hsh } from "./random.ts";
 import type { Home } from "./villagers.ts";
 
-export { houseGround };
+export { houseGround, houseFoundation };
 
 export interface Palette { name: string; wall: string; trim: string; roof: string }
 export const PALETTES: Palette[] = [
@@ -261,7 +261,7 @@ export function lookoutLanterns(world: World): { house: string; x: number; y: nu
     let base: number | null = null;
     for (const v of h.volumes) {
       if (vkind(v) !== "lookout") continue;
-      base ??= houseLayout(world, h).base;
+      base ??= houseFoundation(world, h).base;
       const y = base + walledFloors(v) * FLOOR_H + lookoutRoof(v).posts - 0.35;
       out.push({ house: h.id, ...housePoint(h, (v.x0 + v.x1) / 2, (v.z0 + v.z1) / 2), y });
     }
@@ -278,7 +278,6 @@ export function houseLayout(world: World, h: House, local = false): Layout {
   const bays: Bay[] = [];
   let top = base;
   h.volumes.forEach((v, vi) => {
-    const kind = vkind(v);
     const wallFloors = walledFloors(v);
     const passage = openings.get(vi), lift = passage ? passageLift(passage, base) : 0;
     top = Math.max(top, base + lift + v.floors * FLOOR_H);

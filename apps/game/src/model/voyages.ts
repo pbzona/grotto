@@ -4,7 +4,8 @@
 // the dial slides them along their routes. Routes run on a half-unit water grid that keeps each hull
 // clear of land, shallows, houses, posts, landmarks and moored boats. Rowboats may slip under
 // walkways with real headroom; sloops never go under a deck. Placed boats are plain props and stay put.
-import { World, N, WATER_Y, type Prop, type WalkNode } from "./world.ts";
+import { World, N, WATER_Y, landingAngle, type Prop, type WalkNode } from "./world.ts";
+import { easeSin, rotOf, samplePolyline, segDist, sstep as smoothstep, turnAngle, wrapHour } from "./schema.ts";
 import { quaySamples, grottoDims } from "./grotto.ts";
 import { isLandmark, landmarkSamples } from "./shop-rules.ts";
 import { ropeSag } from "./walkway-rules.ts";
@@ -17,16 +18,16 @@ interface Kind { draft: number; radius: number; speed: number; halfLen: number; 
 const ROW: Kind = { draft: 0.15, radius: 0.45, speed: 5, halfLen: 0.95, beam: 0.4 };
 const SLOOP: Kind = { draft: 0.5, radius: 0.8, speed: 8, halfLen: 1.9, beam: 0.68 };
 /** Clearance a rowboat needs under a deck, and the height where tall decks start carrying X bracing. */
-export const UNDER_DECK = 1.0, BRACED = 1.2;
+const UNDER_DECK = 1.0, BRACED = 1.2;
 
 const hash = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const isBoat = (p: Prop) => p.type === "rowboat" || p.type === "sloop";
 
-/** Grid of free cells for one hull, plus each cell's distance (units) to the nearest obstacle. */
-export interface NavGrid { free: Uint8Array; clear: Float32Array; kind: Kind }
+/** Grid of free cells for one hull, with lazy multi-source sea distances from the map perimeter. */
+export interface NavGrid { free: Uint8Array; sea?: { dist: Float32Array; prev: Int32Array } }
 const cx = (i: number) => (i + 0.5) / RES;
 
-export function navGrid(world: World, big: boolean, skip?: string): NavGrid {
+export function navGrid(world: World, big: boolean): NavGrid {
   const kind = big ? SLOOP : ROW;
   const blocked = new Uint8Array(G * G);
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
@@ -62,7 +63,7 @@ export function navGrid(world: World, big: boolean, skip?: string): NavGrid {
         if (lz <= lim) disc(x, z, p.type === "grotto" ? Math.min(0.6, grottoDims(p).T) : 0.55);
       }
       if (p.type === "grotto") for (const [x, z] of quaySamples(p)) disc(x, z, 0.45);
-    } else if (isBoat(p) && p.id !== skip) {
+    } else if (isBoat(p)) {
       const k = p.type === "sloop" ? SLOOP : ROW, fx = -Math.sin(p.rot) * k.halfLen, fz = Math.cos(p.rot) * k.halfLen;
       capsule(p.x - fx, p.z - fz, p.x + fx, p.z + fz, k.beam);
     }
@@ -83,13 +84,13 @@ export function navGrid(world: World, big: boolean, skip?: string): NavGrid {
     if (j < G - 1) { v = Math.min(v, d[k + G] + 1); if (i < G - 1) v = Math.min(v, d[k + G + 1] + D); if (i > 0) v = Math.min(v, d[k + G - 1] + D); }
     d[k] = v;
   }
-  const free = new Uint8Array(G * G), clear = new Float32Array(G * G);
-  for (let k = 0; k < G * G; k++) { clear[k] = Math.min(20, d[k] / RES); free[k] = clear[k] > kind.radius ? 1 : 0; }
-  return { free, clear, kind };
+  const free = new Uint8Array(G * G), minCells = kind.radius * RES;
+  for (let k = 0; k < G * G; k++) free[k] = d[k] > minCells ? 1 : 0;
+  return { free };
 }
 
 /** Can a rowboat pass under this walkway? Needs headroom, and tall decks carry X bracing between posts. */
-export function passable(style: string, deckY: number, ropeDrop = 0.35) {
+function passable(style: string, deckY: number, ropeDrop = 0.35) {
   const c = deckY - WATER_Y - (style === "rope" ? ropeDrop : 0);
   return c >= UNDER_DECK && (style === "rope" || c <= BRACED);
 }
@@ -105,11 +106,11 @@ function sight(g: NavGrid, a: Pt, b: Pt) {
   return true;
 }
 
-/** Shortest water distances from a cell (8-way, no corner cutting). */
-function flood(g: NavGrid, start: number) {
+/** Shortest water distances from every free map-edge cell (8-way, no corner cutting), cached per NavGrid. */
+function seaFlood(g: NavGrid) {
+  if (g.sea) return g.sea;
   const dist = new Float32Array(G * G).fill(Infinity), prev = new Int32Array(G * G).fill(-1);
-  dist[start] = 0;
-  const heap: number[] = [start];
+  const heap: number[] = [];
   const less = (a: number, b: number) => dist[heap[a]] < dist[heap[b]];
   const swap = (a: number, b: number) => { const t = heap[a]; heap[a] = heap[b]; heap[b] = t; };
   const push = (k: number) => { heap.push(k); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (!less(i, p)) break; swap(i, p); i = p; } };
@@ -118,6 +119,11 @@ function flood(g: NavGrid, start: number) {
     if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && less(l, m)) m = l; if (r < heap.length && less(r, m)) m = r; if (m === i) break; swap(i, m); i = m; } }
     return top;
   };
+  for (let k = 0; k < G; k++) {
+    for (const c of [k, (G - 1) * G + k, k * G, k * G + G - 1]) {
+      if (g.free[c] && dist[c] === Infinity) { dist[c] = 0; push(c); }
+    }
+  }
   const done = new Uint8Array(G * G);
   while (heap.length) {
     const k = pop();
@@ -134,7 +140,7 @@ function flood(g: NavGrid, start: number) {
       if (nd < dist[nk]) { dist[nk] = nd; prev[nk] = k; push(nk); }
     }
   }
-  return { dist, prev };
+  return g.sea = { dist, prev };
 }
 
 /** Pull a grid path taut, then round its corners where the rounded line still has water. */
@@ -180,12 +186,11 @@ export function gridRoute(g: NavGrid, x: number, z: number, extra: Pt[] = [], re
     if (d < best && d <= reach) { best = d; start = j * G + i; }
   }
   if (start < 0) return null;
-  const { dist, prev } = flood(g, start);
-  let exit = -1, far = Infinity;
-  for (let k = 0; k < G; k++) for (const c of [k, (G - 1) * G + k, k * G, k * G + G - 1]) if (dist[c] < far) { far = dist[c]; exit = c; }
-  if (exit < 0) return null;
+  const { dist, prev } = seaFlood(g);
+  if (!Number.isFinite(dist[start])) return null;
   const cells: Pt[] = [];
-  for (let c = exit; c >= 0; c = prev[c]) cells.push([cx(c % G), cx(Math.floor(c / G))]);
+  for (let c = start; c >= 0; c = prev[c]) cells.push([cx(c % G), cx(Math.floor(c / G))]);
+  cells.reverse();
   // start just past the map edge so the boat sails in rather than appearing on it
   const e = cells[0], out: Pt = [e[0] < 1 ? -1.5 : e[0] > N - 1 ? N + 1.5 : e[0], e[1] < 1 ? -1.5 : e[1] > N - 1 ? N + 1.5 : e[1]];
   const path = tidy(g, cells);
@@ -203,16 +208,8 @@ export interface SloopPlan {
 }
 export interface SloopPose { x: number; z: number; rot: number; vis: number; moving: boolean }
 
-const segDist = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
-  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
-  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
-};
-
-// A platform extends one pad on each side and follows the first incident edge (walks.ts:nodeMesh).
 function padAngle(world: World, n: WalkNode) {
-  const e = world.edgesOf(n.id)[0];
-  const other = e && world.nodes.get(e.a === n.id ? e.b : e.a);
-  return other ? Math.atan2(other.z - n.z, other.x - n.x) : 0;
+  return landingAngle(world, n, world.edgesOf(n.id));
 }
 
 /** Check the whole hull, not just the centre cell used by the route finder. The home pad
@@ -304,33 +301,25 @@ export function planSloop(world: World): SloopPlan | null {
 }
 
 function along(p: SloopPlan, s: number): Pt {
-  const P = p.path, C = p.cum;
-  s = Math.max(0, Math.min(p.length, s));
-  let i = 1; while (i < C.length - 1 && C[i] < s) i++;
-  const t = (s - C[i - 1]) / Math.max(1e-6, C[i] - C[i - 1]);
-  return [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t];
+  return samplePolyline(p.path, p.cum, p.length, s);
 }
 
 /** Where the sloop is at this hour: at the berth overnight, gone past the map edge by day. */
 export function sloopAt(p: SloopPlan, hour: number): SloopPose {
+  const h = wrapHour(hour);
   const home: SloopPose = { ...p.berth, vis: 1, moving: false };
   const t1 = p.depart, t2 = t1 + p.travel, t3 = p.back, t4 = t3 + p.travel;
-  if (hour < t1 || hour >= t4) return home;
-  if (hour >= t2 && hour < t3) return { ...p.berth, vis: 0, moving: false };
+  if (h < t1 || h >= t4) return home;
+  if (h >= t2 && h < t3) return { ...p.berth, vis: 0, moving: false };
   // s: distance from the map edge along the route in
-  const out = hour < t2, s = out ? (1 - ease((hour - t1) / p.travel)) * p.length : ease((hour - t3) / p.travel) * p.length;
+  const out = h < t2, s = out ? (1 - easeSin((h - t1) / p.travel)) * p.length : easeSin((h - t3) / p.travel) * p.length;
   const [x, z] = along(p, s);
-  return { x, z, rot: heading(p, s, out), vis: sstep(s / 2), moving: true };
+  return { x, z, rot: heading(p, s, out), vis: smoothstep(0, 1, s / 2), moving: true };
 }
 
 function heading(p: SloopPlan, s: number, out: boolean) {
   const a = along(p, s - 0.7), b = along(p, s + 0.7);
   const dir = out ? -1 : 1, head = rotOf((b[0] - a[0]) * dir, (b[1] - a[1]) * dir);
   // Finish turning before coming alongside: a swinging bow reaches much farther than the beam.
-  return turn(p.berth.rot, head, sstep((p.length - s - 0.65) / 2.8));
+  return turnAngle(p.berth.rot, head, smoothstep(0, 1, (p.length - s - 0.65) / 2.8));
 }
-
-const rotOf = (dx: number, dz: number) => Math.atan2(-dx, dz);
-const turn = (a: number, b: number, t: number) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * t; };
-const ease = (t: number) => t - Math.sin(t * Math.PI * 2) / (Math.PI * 2);
-const sstep = (t: number) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };

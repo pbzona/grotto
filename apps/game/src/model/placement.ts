@@ -1,7 +1,8 @@
 import { hullAccess } from "./hull-access.ts";
+import { segDist } from "./schema.ts";
 import { WATER_Y, N, type World, type Prop, type PropType } from "./world.ts";
 import { grottoDims, quaySamples, grottoTies } from "./grotto.ts";
-import { hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopFrontage, shopBase, bakeryDock, bathTerrace } from "./shop-rules.ts";
+import { hullAccessFootprint, hullDims, landmarkSamples, isLandmark, isShop, isGreenery, shopHouseOverlap, shopShopOverlap, shopNodeClash, houseRoofReach, SHOP_DIMS, BOATYARD_SLIP, shopEntrance, shopFrontage, shopBase, bakeryDock, bathTerrace } from "./shop-rules.ts";
 
 const clampN = (v: number) => Math.min(N - 0.01, Math.max(0.01, v));
 const H = (w: World, x: number, z: number) => w.height(clampN(x), clampN(z));
@@ -21,9 +22,7 @@ function preferredDock(w: World, p: Prop) {
     let nearest = 8;
     for (const e of w.edges.values()) {
       const a = w.nodes.get(e.a)!, b = w.nodes.get(e.b)!;
-      const dx = b.x - a.x, dz = b.z - a.z;
-      const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
-      nearest = Math.min(nearest, Math.hypot(a.x + t * dx - q.x, a.z + t * dz - q.z));
+      nearest = Math.min(nearest, segDist(q.x, q.z, a.x, a.z, b.x, b.z));
     }
     if (nearest < 8) return nearest;
     for (let d = 0; d <= 4; d++) {
@@ -39,11 +38,14 @@ function preferredDock(w: World, p: Prop) {
 
 /** Does this landmark (at its current x/z/rot) collide with houses, walkways or other props? */
 export function landmarkClash(w: World, p: Prop): string | null {
-  const pts = landmarkSamples(p);
+  const basePts = landmarkSamples(p);
+  const pts: [number, number][] = p.type === "hull" ? [...basePts] : basePts as [number, number][];
   let stair: { x: number; z: number } | undefined;
+  let hullLanding: { x: number; z: number } | undefined;
   const boardingEdges = new Set<string>();
   if (p.type === "hull") {
     const { landing, footLx, dz, at } = hullAccess(w, p);
+    hullLanding = landing;
     stair = at(footLx + 0.84, dz);
     pts.push([stair.x, stair.z]);
     if (w.houseAt(landing.x, landing.z, 0.5) || Math.min(landing.x, landing.z, N - landing.x, N - landing.z) < 0.55) return "The boarding deck needs room";
@@ -122,7 +124,23 @@ export function landmarkClash(w: World, p: Prop): string | null {
     if (isLandmark(o.type)) {
       if (isShop(p.type) && isShop(o.type) && shopShopOverlap(p, o)) return "Too close to another roof";
       const op = landmarkSamples(o);
-      for (const [x, z] of pts) for (const [ox, oz] of op) if (Math.abs(x - ox) < 0.6 && Math.abs(z - oz) < 0.6) return "Too close to another landmark";
+      const overlaps = (ax: number, az: number, bx: number, bz: number) => Math.abs(ax - bx) < 0.6 && Math.abs(az - bz) < 0.6;
+      for (const [x, z] of pts) {
+        for (const [ox, oz] of op) if (overlaps(x, z, ox, oz)) return "Too close to another landmark";
+        if (o.type === "grotto") for (const [ox, oz] of quaySamples(o)) if (overlaps(x, z, ox, oz)) return "Too close to another landmark";
+        if (o.type === "hull") {
+          const { landing, stair: ost } = hullAccessFootprint(o);
+          if (Math.hypot(x - landing.x, z - landing.z) < 0.75 || overlaps(x, z, ost.x, ost.z)) return "Too close to another landmark";
+        }
+      }
+      for (const [x, z] of quay) for (const [ox, oz] of op) if (overlaps(x, z, ox, oz)) return "Too close to another landmark";
+      if (hullLanding) {
+        if (o.type === "grotto") for (const [ox, oz] of quaySamples(o)) if (Math.hypot(hullLanding.x - ox, hullLanding.z - oz) < 0.75) return "The boarding deck is blocked";
+        if (o.type === "hull") {
+          const { landing } = hullAccessFootprint(o);
+          if (Math.hypot(hullLanding.x - landing.x, hullLanding.z - landing.z) < 0.85) return "The boarding deck is blocked";
+        }
+      }
     } else if (o.type === "rowboat" || o.type === "sloop") {
       for (const [x, z] of pts) if (Math.hypot(o.x - x, o.z - z) < (o.type === "sloop" ? 1.4 : 0.8)) return "A boat is moored there";
     } else if (!isGreenery(o.type)) { // trees and shrubs just get covered
@@ -323,5 +341,3 @@ export function grottoSites(w: World, seed: number, opts: Prop["opts"], near?: [
   }
   return out;
 }
-
-// ---------------- sea grotto ----------------

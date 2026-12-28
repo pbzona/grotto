@@ -1,9 +1,9 @@
 import { cutFootprints, type Rect } from "./schema.ts";
 import { crosses } from "./passages.ts";
 import { BENCH_REACH, FLOOR_H, PLINTH, WATER_Y, houseLocal, housePoint, type House, type Volume, type WalkEdge, type WalkNode, type World } from "./world.ts";
-import { grottoTieAt } from "./grotto.ts";
-import { houseRoofReach, isLandmark, landmarkSamples, shopDoorAt } from "./shop-rules.ts";
-import { DOOR_REACH, MAX_SITE_DROP, doorOf, houseLayout, nearWalls, nodeWall, sideLine, siteDrop, walledFloors } from "./house-model.ts";
+import { grottoTieAt, quaySamples } from "./grotto.ts";
+import { houseRoofReach, hullAccessFootprint, isLandmark, landmarkSamples, shopDoorAt } from "./shop-rules.ts";
+import { DOOR_REACH, MAX_SITE_DROP, doorOf, houseFoundation, nearWalls, nodeWall, sideLine, siteDrop, walledFloors } from "./house-model.ts";
 import { pathProblem } from "./walkway-rules.ts";
 
 export interface HouseSnap {
@@ -31,7 +31,7 @@ export function nearestWallDock(world: World, p: Point, want: (base: number) => 
   const under = world.houseAt(p.x, p.z);
   for (const h of world.houses.values()) {
     if ((under && under !== h) || !nearWalls(h, p.x, p.z, REACH + 1e-6)) continue;
-    const base = h.benchY ?? houseLayout(world, h).base;
+    const base = h.benchY ?? houseFoundation(world, h).base;
     const local = houseLocal(h, p.x, p.z);
     const floor = Math.round((want(base) - base) / FLOOR_H);
     for (const [vi, v] of h.volumes.entries()) for (let side = 0; side < 4; side++) {
@@ -114,9 +114,15 @@ export function benchProblem(world: World, h: House): string | null {
       }
     }
     for (const p of world.props.values()) if (isLandmark(p.type)) {
-      for (const [x, z] of landmarkSamples(p)) {
+      const checkSample = (x: number, z: number) => {
         const local = houseLocal(h, x, z);
-        if (Math.max(v.x0 - local.x, local.x - v.x1, v.z0 - local.z, local.z - v.z1) < BENCH_REACH && world.uncutHeight(x, z) > cap) return "The bench would undermine a landmark";
+        return Math.max(v.x0 - local.x, local.x - v.x1, v.z0 - local.z, local.z - v.z1) < BENCH_REACH && world.uncutHeight(x, z) > cap;
+      };
+      for (const [x, z] of landmarkSamples(p)) if (checkSample(x, z)) return "The bench would undermine a landmark";
+      if (p.type === "grotto") for (const [x, z] of quaySamples(p)) if (checkSample(x, z)) return "The bench would undermine a landmark";
+      if (p.type === "hull") {
+        const { landing, stair } = hullAccessFootprint(p);
+        if (checkSample(landing.x, landing.z) || checkSample(stair.x, stair.z)) return "The bench would undermine a landmark";
       }
     }
   }
@@ -165,7 +171,7 @@ export function planHouseSnap(world: World, proposal: House): HouseSnap | null {
       house.benchY = y;
       if (benchProblem(world, house)) return;
     } else if (siteDrop(world, house) > MAX_SITE_DROP) return;
-    const base = house.benchY ?? houseLayout(world, house).base;
+    const base = house.benchY ?? houseFoundation(world, house).base;
     const hit = nodeWall(house, node, base);
     if (!hit || hit.side !== side || hit.floor >= walledFloors(v)) return;
     best = { house, target, x, z, y }; distance = d;
