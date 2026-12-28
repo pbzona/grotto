@@ -3,7 +3,15 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { edgeBetween, type Paths, type Villager } from "../model/villagers.ts";
 import { startStroll, stepStroll, type StrollState } from "../model/stroll.ts";
 import { EYE_HEIGHT, figureScale } from "../scene/life.ts";
+import { DirectionStack, FEEL, reducedMotion, stepVelocity } from "../feel.ts";
 import { PAN_KEYS } from "./tools/types.ts";
+
+const WALK_BACK = ["KeyS", "ArrowDown"] as const;
+const WALK_FWD = ["KeyW", "ArrowUp"] as const;
+const WALK_LEFT = ["KeyA", "ArrowLeft"] as const;
+const WALK_RIGHT = ["KeyD", "ArrowRight"] as const;
+const STREET_FOV = 70;
+const STREET_FOV_START = 56;
 
 /** Own the perspective camera only for the duration of a walk (following a villager or strolling freely). */
 export class StreetView {
@@ -11,7 +19,10 @@ export class StreetView {
   private overlay = document.createElement("div");
   private prompt!: HTMLSpanElement;
   private drag?: { id: number; x: number; y: number };
-  private keys = new Set<string>();
+  private keys = new DirectionStack();
+  private fwdVel = 0;
+  private strafeVel = 0;
+  private fovGlide = 1;
   private heading = 0;
   private yaw = 0;
   private pitch = 0;
@@ -44,15 +55,15 @@ export class StreetView {
     };
     window.addEventListener("keydown", e => {
       if (!this.active) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); this.fwdVel = this.strafeVel = 0; return; }
       e.stopImmediatePropagation();
       if (e.key === "Escape") { e.preventDefault(); this.exit(); return; }
-      if (PAN_KEYS.has(e.code)) { e.preventDefault(); this.keys.add(e.code); }
+      if (PAN_KEYS.has(e.code)) { e.preventDefault(); this.keys.press(e.code); }
     }, true);
     window.addEventListener("keyup", e => {
-      if (this.keys.size) this.keys.delete(e.code);
+      if (this.keys.size) this.keys.release(e.code);
     }, true);
-    const clearKeys = () => this.keys.clear();
+    const clearKeys = () => { this.keys.clear(); this.fwdVel = this.strafeVel = 0; };
     window.addEventListener("blur", clearKeys);
     document.addEventListener("visibilitychange", () => { if (document.hidden) clearKeys(); });
   }
@@ -66,7 +77,10 @@ export class StreetView {
     controls.update(0);
     controls.enableDamping = damping;
     controls.enabled = false;
-    camera.fov = 70; camera.near = 0.035; camera.updateProjectionMatrix();
+    const glide = FEEL.switches.streetViewGlide && !reducedMotion();
+    this.fovGlide = glide ? 0 : 1;
+    camera.fov = glide ? STREET_FOV_START : STREET_FOV;
+    camera.near = 0.035; camera.updateProjectionMatrix();
     document.body.classList.add("walking");
     document.body.append(this.overlay);
   }
@@ -97,6 +111,12 @@ export class StreetView {
 
   update(dt: number, paths?: Paths) {
     const c = this.camera;
+    if (this.fovGlide < 1 && dt > 0) {
+      this.fovGlide = Math.min(1, this.fovGlide + (dt * 1000) / Math.max(1, FEEL.streetBlendMs));
+      const e = 1 - Math.pow(1 - this.fovGlide, 3);
+      c.fov = STREET_FOV_START + (STREET_FOV - STREET_FOV_START) * e;
+      c.updateProjectionMatrix();
+    }
     const v = this.following;
     if (v) {
       // Pressing a movement key while following a resident steps off onto their current walkway position.
@@ -134,11 +154,18 @@ export class StreetView {
       }
     }
     if (!this.stroll || !paths) return;
-    const k = this.keys;
-    const forward = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
-    const strafe = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+    const newest = FEEL.switches.newestDirectionWins;
+    const tFwd = this.keys.axis(WALK_BACK, WALK_FWD, newest);
+    const tStrafe = this.keys.axis(WALK_LEFT, WALK_RIGHT, newest);
+    if (FEEL.switches.easedPan && !reducedMotion()) {
+      this.fwdVel = stepVelocity(this.fwdVel, tFwd, dt, FEEL.strollAccelSec, FEEL.strollDecelSec, FEEL.panTurnMultiplier);
+      this.strafeVel = stepVelocity(this.strafeVel, tStrafe, dt, FEEL.strollAccelSec, FEEL.strollDecelSec, FEEL.panTurnMultiplier);
+    } else {
+      this.fwdVel = tFwd;
+      this.strafeVel = tStrafe;
+    }
     this.stroll.yaw = this.yaw;
-    const next = stepStroll(paths, this.stroll, forward, strafe, dt);
+    const next = stepStroll(paths, this.stroll, this.fwdVel, this.strafeVel, dt);
     if (!next) { this.exit(); return; }
     this.stroll = next;
     c.position.set(next.x, next.y + EYE_HEIGHT, next.z);
@@ -156,6 +183,8 @@ export class StreetView {
     controls.target.copy(m.target); controls.enabled = true;
     this.map = this.drag = this.following = this.stroll = undefined;
     this.keys.clear();
+    this.fwdVel = this.strafeVel = 0;
+    this.fovGlide = 1;
     this.overlay.remove();
     document.body.classList.remove("walking");
   }

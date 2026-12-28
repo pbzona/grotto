@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { FEEL, expBlend, reducedMotion } from "../feel.ts";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** What a handle shows in its centre. */
@@ -87,7 +88,7 @@ export class HandleLayer {
     if (!geo) { geo = discGeo(o.glyph, o.color); this.cache.set(key, geo); }
     const m = new THREE.Mesh(geo, this.mat);
     m.position.copy(at); m.renderOrder = 10; m.frustumCulled = false;
-    m.userData = { handle: data, label: o.label, wash: o.wash, at: at.clone(), px: o.px ?? 12, dir: o.dir?.clone().normalize(), slot: o.slot ?? 0 };
+    m.userData = { handle: data, label: o.label, wash: o.wash, at: at.clone(), px: o.px ?? 12, dir: o.dir?.clone().normalize(), slot: o.slot ?? 0, swell: 1 };
     this.group.add(m);
     return m;
   }
@@ -132,8 +133,10 @@ export class HandleLayer {
   }
 
   /** Face the camera, hold screen size, point arrows. Call every frame. */
-  frame(camera: THREE.PerspectiveCamera, viewH: number, viewW: number) {
+  frame(camera: THREE.PerspectiveCamera, viewH: number, viewW: number, dt = 0) {
     const k = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / viewH;
+    const smooth = FEEL.switches.forgivingHandles && dt > 0 && !reducedMotion();
+    const blend = smooth ? expBlend(FEEL.handleHoverRatePerSec, dt) : 1;
     _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
     for (const m of this.group.children) {
       const u = m.userData; if (!u.handle) continue;
@@ -142,9 +145,11 @@ export class HandleLayer {
       const dist = Math.max(0.5, camera.position.distanceTo(u.at));
       // Only the face swells. Neither its stack slot nor its depth moves under the pointer.
       const r = u.px * k * dist;
+      const targetSwell = lit ? FEEL.handleHoverScale : 1;
+      u.swell = smooth ? (u.swell ?? 1) + (targetSwell - (u.swell ?? 1)) * blend : targetSwell;
       m.position.copy(u.at).addScaledVector(_up, u.slot * r * 2.4);
       m.quaternion.copy(camera.quaternion);
-      m.scale.set(r * (lit ? 1.2 : 1), r * (lit ? 1.2 : 1), r);
+      m.scale.set(r * u.swell, r * u.swell, r);
       if (u.dir) {
         _a.copy(m.position).project(camera); _b.copy(m.position).add(_v.copy(u.dir)).project(camera);
         m.rotateZ(Math.atan2((_b.y - _a.y) * viewH, (_b.x - _a.x) * viewW));

@@ -15,6 +15,7 @@ import { buildOneProp } from "../../geometry/props.ts";
 import { boatFreeboard, buildBoat } from "../../geometry/boats.ts";
 import { PASSAGE_CLEAR, passages } from "../../model/passages.ts";
 import { houseOutline, landmarkOutline, type Foot, type Selection, type WalkPlan } from "./types.ts";
+import { FEEL, RefusalPulse, reducedMotion } from "../../feel.ts";
 
 /** Same raised pin and halo for either direction of a house/walkway connection. */
 export function drawSnapMarker(mb: MeshBuilder, p: Pick<WalkNode, "x" | "y" | "z">, radius: number) {
@@ -214,6 +215,8 @@ export class GhostView {
   readonly ghostX: THREE.Mesh;
   readonly ghostBadX: THREE.Mesh;
   readonly foot: THREE.Mesh;
+  private refusal = new RefusalPulse();
+  private pulsing = false;
 
   constructor(private app: App) {
     const m = app.d.mats;
@@ -231,6 +234,7 @@ export class GhostView {
 
   set(g: THREE.BufferGeometry | null, bad = false, foot?: Foot) {
     // never hand these meshes an empty geometry: node materials would compile against missing attributes
+    this.refusal.clear(); this.pulsing = false;
     const prev = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
     const show = (m: THREE.Mesh, on: boolean, geo: THREE.BufferGeometry | null) => {
       m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.set(1, 1, 1);
@@ -242,6 +246,22 @@ export class GhostView {
     this.foot.material = bad ? this.app.d.mats.footBad : this.app.d.mats.footOk;
     const now = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
     for (const old of prev) if (!now.has(old)) old.dispose();
+  }
+
+  /** Brief non-intrusive pulse on an invalid ghost so blocked clicks always answer immediately. */
+  pulseRefusal(nowMs = performance.now()): boolean {
+    if (!FEEL.switches.refusalPulse || reducedMotion()) return false;
+    const ok = this.refusal.trigger(nowMs, FEEL.refusalPulseMs, FEEL.refusalCooldownMs);
+    if (ok) this.pulsing = true;
+    return ok;
+  }
+
+  tick(nowMs = performance.now()) {
+    if (!this.pulsing) return;
+    const amt = this.refusal.amount(nowMs);
+    const lift = amt * FEEL.refusalPulseScale * 2.5;
+    for (const m of [this.ghostBad, this.ghostBadX]) m.position.y = lift;
+    if (amt <= 0) this.pulsing = false;
   }
 
   follow(target: THREE.Object3D) {
