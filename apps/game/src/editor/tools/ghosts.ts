@@ -232,12 +232,23 @@ export class GhostView {
   set(g: THREE.BufferGeometry | null, bad = false, foot?: Foot) {
     // never hand these meshes an empty geometry: node materials would compile against missing attributes
     const prev = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
-    const show = (m: THREE.Mesh, on: boolean, geo: THREE.BufferGeometry | null) => { if (on && geo) { m.geometry = geo; m.visible = true; } else m.visible = false; };
+    const show = (m: THREE.Mesh, on: boolean, geo: THREE.BufferGeometry | null) => {
+      m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.set(1, 1, 1);
+      if (on && geo) { m.geometry = geo; m.visible = true; } else m.visible = false;
+    };
     show(this.ghost, !bad, g); show(this.ghostX, !bad, g);
     show(this.ghostBad, bad, g); show(this.ghostBadX, bad, g);
     show(this.foot, !!(foot && g), foot && g ? footprintGeometry(this.app.world, foot) : null);
     this.foot.material = bad ? this.app.d.mats.footBad : this.app.d.mats.footOk;
     const now = new Set([this.ghost, this.ghostBad, this.ghostX, this.ghostBadX, this.foot].map(m => m.geometry));
     for (const old of prev) if (!now.has(old)) old.dispose();
+  }
+
+  follow(target: THREE.Object3D) {
+    for (const m of [this.ghostBad, this.ghostBadX]) {
+      m.position.copy(target.position);
+      m.rotation.copy(target.rotation);
+      m.scale.copy(target.scale);
+    }
   }
 }

@@ -1,10 +1,9 @@
 import * as THREE from "three/webgpu";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import type { Paths, Villager } from "../model/villagers.ts";
+import { edgeBetween, type Paths, type Villager } from "../model/villagers.ts";
 import { startStroll, stepStroll, type StrollState } from "../model/stroll.ts";
 import { EYE_HEIGHT, figureScale } from "../scene/life.ts";
-
-const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+import { PAN_KEYS } from "./tools/types.ts";
 
 /** Own the perspective camera only for the duration of a walk (following a villager or strolling freely). */
 export class StreetView {
@@ -45,9 +44,10 @@ export class StreetView {
     };
     window.addEventListener("keydown", e => {
       if (!this.active) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
       e.stopImmediatePropagation();
       if (e.key === "Escape") { e.preventDefault(); this.exit(); return; }
-      if (MOVE_KEYS.has(e.code)) { e.preventDefault(); this.keys.add(e.code); }
+      if (PAN_KEYS.has(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, true);
     window.addEventListener("keyup", e => {
       if (this.keys.size) this.keys.delete(e.code);
@@ -99,16 +99,27 @@ export class StreetView {
     const c = this.camera;
     const v = this.following;
     if (v) {
-      // Pressing a movement key while following a resident steps off onto their walkway.
+      // Pressing a movement key while following a resident steps off onto their current walkway position.
       if (this.keys.size && paths) {
-        const start = startStroll(paths, { kind: "node", id: v.from }, this.heading + this.yaw);
+        const yaw = this.heading + this.yaw;
+        const nextId = v.path[0];
+        const a = paths.nodes.get(v.from), b = nextId ? paths.nodes.get(nextId) : undefined;
+        const edge = a && b ? edgeBetween(paths, a.id, b.id) : undefined;
+        let start: StrollState | null = null;
+        if (a && b && edge) {
+          const len = Math.max(1e-4, Math.hypot(b.x - a.x, b.z - a.z));
+          const t = Math.max(0, Math.min(1, v.d / len));
+          start = stepStroll(paths, { a: a.id, b: b.id, t, yaw, x: v.x, y: v.y, z: v.z }, 0, 0, 0);
+        }
+        start ??= startStroll(paths, { kind: "node", id: v.from }, yaw);
         if (start) {
           this.following = undefined;
           this.stroll = start;
           this.yaw = start.yaw;
           this.prompt.textContent = "WASD / arrows to walk · Drag to look around";
         }
-      } else {
+      }
+      if (this.following) {
         const turn = v.heading - this.heading;
         this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * dt));
         if (!this.drag && (this.linger -= dt) <= 0) {

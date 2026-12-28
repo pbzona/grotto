@@ -16,6 +16,7 @@ import { Gulls, People, Fish, planSchools } from "./scene/life.ts";
 import { seagrassCells } from "./geometry/scatter.ts";
 import { Villagers, CROWDS, walkGraph, villagerVisits, type Paths } from "./model/villagers.ts";
 import { villagerHomes, lookoutLanterns } from "./model/house-model.ts";
+import { navGrid } from "./model/voyages.ts";
 import { Contraband } from "./scene/contraband.ts";
 import { Harbour } from "./scene/harbour.ts";
 import { VillageSloop } from "./scene/sloop.ts";
@@ -51,9 +52,9 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 900);
 
   const lightMap = new LightMap();
-  const terrain = new Terrain(world, new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial());
+  const terrain = new Terrain(world);
   const mats = createMaterials({ paint: terrain.paintTex, water: terrain.waterTex, light: lightMap.texture });
-  terrain.mesh.material = mats.terrain; terrain.skirt.material = mats.terrain; terrain.seabed.material = mats.terrain;
+  terrain.setMaterial(mats.terrain);
   scene.add(terrain.mesh, terrain.seabed, terrain.skirt);
   scene.backgroundNode = mats.background;
 
@@ -82,11 +83,15 @@ async function boot() {
     if (quality !== app.settings.quality) {
       quality = app.settings.quality;
       const size = QUALITY[quality].shadow;
-      sun.shadow.mapSize.set(size, size);
+      if (sun.shadow.mapSize.x !== size || sun.shadow.mapSize.y !== size) {
+        sun.shadow.mapSize.set(size, size);
+        if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+      }
       sun.shadow.radius = 3 * size / 2048;
       renderer.setPixelRatio(ratio(quality));
       mats.water.colorNode = quality === "Light" ? mats.plainSea : mats.reflectedSea;
       mats.water.needsUpdate = true;
+      terrain.setReflections(quality !== "Light");
     }
     setShading(app.settings.shading);
   }
@@ -108,18 +113,21 @@ async function boot() {
 
   const sky = skyAt(16);
   const haze = scene.fog = new THREE.Fog(0xffffff, 35, 155);
-  const app = new App({ renderer, scene, camera, controls, world, terrain, mats, lightMap, water, pipeline });
-
+  const app = new App({ renderer, scene, camera, controls, world, terrain, mats, lightMap, water });
+  let skyHour = NaN;
   function applySky(hour: number) {
-    skyAt(hour, sky);
-    haze.color.copy(sky.fog);
-    haze.near = Math.max(18, camera.position.distanceTo(controls.target) - 4);
+    if (hour !== skyHour) {
+      skyHour = hour;
+      skyAt(hour, sky);
+      haze.color.copy(sky.fog);
+      sun.color.copy(sky.sun); sun.intensity = sky.sunI;
+      sun.position.copy(center).addScaledVector(sky.dir, 80);
+      hemi.color.copy(sky.sky); hemi.groundColor.copy(sky.ground); hemi.intensity = sky.hemiI;
+      U.night.value = sky.night; U.sunDir.value.copy(sky.dir); U.sunColor.value.copy(sky.sun);
+      U.skyTop.value.copy(sky.top); U.skyHorizon.value.copy(sky.horizon);
+    }
+    haze.near = street.active ? 18 : Math.max(18, camera.position.distanceTo(controls.target) - 4);
     haze.far = haze.near + 145;
-    sun.color.copy(sky.sun); sun.intensity = sky.sunI;
-    sun.position.copy(center).addScaledVector(sky.dir, 80);
-    hemi.color.copy(sky.sky); hemi.groundColor.copy(sky.ground); hemi.intensity = sky.hemiI;
-    U.night.value = sky.night; U.sunDir.value.copy(sky.dir); U.sunColor.value.copy(sky.sun);
-    U.skyTop.value.copy(sky.top); U.skyHorizon.value.copy(sky.horizon);
   }
 
   // saved village or the starter cove
@@ -190,15 +198,19 @@ async function boot() {
     if (density !== villagers.density) { villagers.density = density; seenVersion = walkedVersion = -1; sinceSync = 1; }
     // people re-route straight away (cheap), so nobody walks a deleted plank;
     // the boat planners are heavier and wait for edits to settle
+    let homes: ReturnType<typeof villagerHomes> | null = null;
+    let visits: ReturnType<typeof villagerVisits> | null = null;
     if (world.version !== walkedVersion) { walkedVersion = world.version;
       paths = walkGraph(world, (e, a, b) => walkProfile(world, e, a, b));
-      villagers.sync(paths, villagerHomes(world), villagerVisits(world));
+      homes = villagerHomes(world); visits = villagerVisits(world);
+      villagers.sync(paths, homes, visits);
     }
     if (world.version !== seenVersion && sinceSync > 0.3) { seenVersion = world.version; sinceSync = 0;
-      const homes = villagerHomes(world), visits = villagerVisits(world);
+      homes ??= villagerHomes(world); visits ??= villagerVisits(world);
       sloop.replan(world);
-      skiffs.replan(world, sloop.berth);
-      smuggling.replan(world, lookoutLanterns(world), homes, [...sloop.berth, ...skiffs.berths], paths);
+      const rowGrid = navGrid(world, false);
+      skiffs.replan(world, sloop.berth, rowGrid);
+      smuggling.replan(world, lookoutLanterns(world), homes, [...sloop.berth, ...skiffs.berths], paths, rowGrid);
       const schools = planSchools(world, seagrassCells(world));
       fish.plan(schools);
       harbour.plan(world, villagers.people, schools, id => app.chimney(id), homes, visits);
@@ -248,7 +260,7 @@ async function boot() {
   };
   tools.onWalk = target => {
     orbitPending = zoomPending = 0; resetAnim = null;
-    street.enterWalk(paths, target);
+    if (street.enterWalk(paths, target)) tools.select(null);
   };
   const customEvents = import.meta.env.PROD && !params.has("test") && import.meta.env.VITE_CUSTOM_EVENTS !== "false";
   const analytics = createAnalytics(customEvents ? track : undefined);
@@ -339,6 +351,10 @@ boot().catch(err => {
   console.error(err);
   const f = document.createElement("div");
   f.id = "fallback";
-  f.innerHTML = `<div><h2>The cove couldn't load</h2><p>${String(err?.message ?? err)}</p><p>Try a recent Chrome, Edge, Safari or Firefox.</p></div>`;
+  const box = document.createElement("div");
+  const h = document.createElement("h2"); h.textContent = "The cove couldn't load";
+  const p1 = document.createElement("p"); p1.textContent = String(err?.message ?? err);
+  const p2 = document.createElement("p"); p2.textContent = "Try a recent Chrome, Edge, Safari or Firefox.";
+  box.append(h, p1, p2); f.append(box);
   document.body.appendChild(f);
 });

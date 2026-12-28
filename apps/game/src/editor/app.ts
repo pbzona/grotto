@@ -50,7 +50,7 @@ function readShading() {
 
 export interface AppDeps {
   renderer: THREE.WebGPURenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls;
-  world: World; terrain: Terrain; mats: Materials; lightMap: LightMap; water: THREE.Mesh; pipeline: THREE.RenderPipeline;
+  world: World; terrain: Terrain; mats: Materials; lightMap: LightMap; water: THREE.Mesh;
 }
 
 /** Owns the generated meshes and rebuilds them when the world changes. */
@@ -66,6 +66,7 @@ export class App {
   dirty = { terrain: true, paint: true, structures: true };
   onChange: (() => void) | null = null;
   private saveTimer = 0;
+  private savePending = false;
   private recoverySave: string | null = null;
   readonly edits: Edits;
   private gesture = false;
@@ -129,14 +130,15 @@ export class App {
     catch (error) { this.cancel(); throw error; }
   }
   save() {
-    if (this.edits.active) return false;
+    if (this.edits.active) { this.savePending = true; return false; }
+    this.savePending = false;
     try {
       if (this.recoverySave !== null) { localStorage.setItem(SAVE_KEY + ".recovery", this.recoverySave); this.recoverySave = null; }
       localStorage.setItem(SAVE_KEY, JSON.stringify({ world: this.world.save(), hour: wrapHour(this.hour), cove: this.cove })); this.saveError = null; return true;
     }
     catch { const message = "Cove could not be saved. Export a copy to keep your work."; if (this.saveError !== message) this.onSaveError?.(message); this.saveError = message; return false; }
   }
-  scheduleSave() { clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => this.save(), 600); }
+  scheduleSave() { this.savePending = true; clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => this.save(), 600); }
 
   // ---------- undo ----------
   begin(gesture = false, includeHour = false) { this.commit(); this.edits.begin(includeHour); this.gesture = gesture; }
@@ -146,9 +148,16 @@ export class App {
     const changed = this.edits.commit();
     this.gesture = false; this.endInteraction();
     if (changed) { this.scheduleSave(); effect?.(this.effects); }
+    else if (this.savePending) this.scheduleSave();
     return changed;
   }
-  cancel() { this.pendingEffect = null; const changed = this.edits.cancel(); this.gesture = false; this.endInteraction(); if (changed) this.markAll(); }
+  cancel() {
+    this.pendingEffect = null;
+    const changed = this.edits.cancel();
+    this.gesture = false; this.endInteraction();
+    if (changed) this.markAll();
+    else if (this.savePending) this.scheduleSave();
+  }
   undo() { this.cancel(); if (!this.edits.undo()) return false; this.markAll(); return true; }
   redo() { this.cancel(); if (!this.edits.redo()) return false; this.markAll(); return true; }
 
@@ -161,8 +170,14 @@ export class App {
       if (this.world.pathRevision !== this.renderedPaths) this.dirty.terrain = true;
     }
     for (const key of ["terrain", "paint", "structures"] as const) if (d[key]) this.dirty[key] = true;
-    if (d.terrain || d.paint) this.dirty.structures = true;
-    this.world.version++; if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.();
+    if (d.terrain) this.dirty.structures = true;
+    else if (d.paint) {
+      // Only scatter depends on paint, and scatter waits until a drag finishes.
+      if (this.interacting) this.dirtyLater = true;
+      else this.dirty.structures = true;
+    }
+    if (d.terrain || d.structures) this.world.version++;
+    if (!this.gesture) { this.commit(); this.scheduleSave(); } this.onChange?.();
   }
 
   rebuildAll() { this.dirty = { terrain: true, paint: true, structures: true }; this.rebuild(); }
@@ -183,12 +198,11 @@ export class App {
   private walkCache: { key: string; part: Part; b: PropBuild } | null = null;
   private propCache = new Map<string, { key: string; part: Part; b: PropBuild }>();
   private scatterCache: { key: string; part: Part } | null = null;
+  private linesCache: { key: string; part: Part; lights: Light[] } | null = null;
   private boatCache = new Map<string, { key: string; boat: Boat }>();
   cacheStats = { houses: 0, walks: 0, props: 0, scatter: 0 };
-  lastBuildMs = 0;
 
   buildStructures() {
-    const t0 = performance.now();
     const w = this.world;
     const parts: Part[] = [];
     const out: Omit<HouseBuild, "mb"> & { faces: Face[] } = { lights: [], anchors: [], foam: [], faces: [] };
@@ -202,6 +216,7 @@ export class App {
     // houses: each cached on its own description, the terrain and the walkways that can open doors in it
     const seenHouses = new Set<string>();
     const houseSigs: string[] = [];
+    const houseKeys: string[] = [];
     const walkHouseSigs: string[] = [];
     for (const h of w.houses.values()) {
       seenHouses.add(h.id);
@@ -215,6 +230,7 @@ export class App {
         walkHouseSigs.push(JSON.stringify({ id, frame, seed, foundation, benchY, extension, volumes }));
       }
       const key = `${hSig}|${this.terrainVersion}|${JSON.stringify(near)}|${cuts}`;
+      houseKeys.push(key);
       let c = this.houseCache.get(h.id);
       if (!c || c.key !== key) {
         const hb: HouseBuild = { mb: new MeshBuilder(), lights: [], anchors: [], foam: [] };
@@ -229,6 +245,7 @@ export class App {
 
     // walkways: rebuild only when the graph, terrain, landmarks, or walkway-touching house shells change
     const walkSig = JSON.stringify([...w.nodes.values()]) + JSON.stringify([...w.edges.values()]);
+    const walkHash = hashStr(walkSig);
     const landmarkSigs: string[] = [];
     const propSigs: string[] = [];
     const seenProps = new Set<string>();
@@ -240,7 +257,7 @@ export class App {
       if (p.type === "bougainvillea") return `${base}|${JSON.stringify(climbWall(w, p))}`;
       if (isGreenery(p.type)) return base;
       const y = propBase(w, p);
-      return p.type === "nets" || p.type === "laundry" || p.type === "fruitGarland" ? `${base}|${y}|${walkSig}` : `${base}|${y}`;
+      return p.type === "nets" || p.type === "laundry" || p.type === "fruitGarland" ? `${base}|${y}|${walkHash}` : `${base}|${y}`;
     };
     for (const p of w.props.values()) {
       const { carved: _, ...rest } = p;
@@ -281,10 +298,16 @@ export class App {
       this.cacheStats.scatter++;
     } else if (this.scatterCache.key !== scKey) this.dirtyLater = true;
     parts.push(this.scatterCache.part);
-    const smb = new MeshBuilder();
-    stringLights(out.anchors, smb, out);
-    washingLines(w, out.faces, smb);
-    parts.push(smb.freeze());
+    const linesKey = houseKeys.join(";");
+    if (!this.linesCache || this.linesCache.key !== linesKey) {
+      const smb = new MeshBuilder();
+      const lights: Light[] = [];
+      stringLights(out.anchors, smb, { lights });
+      washingLines(w, out.faces, smb);
+      this.linesCache = { key: linesKey, part: smb.freeze(), lights };
+    }
+    parts.push(this.linesCache.part);
+    out.lights.push(...this.linesCache.lights);
     const m = mergeParts(parts);
     this.structures.geometry.dispose();
     this.structures.geometry = m.geometry;
@@ -309,18 +332,15 @@ export class App {
       for (let k = -1; k <= 1; k++) out.foam.push({ x: p.x - s * L * k * 0.7, z: p.z + c * L * k * 0.7, r: p.type === "sloop" ? 0.4 : 0.22 });
     }
     this.d.terrain.setFoam(out.foam);
-    this.lights = out.lights;
     this.d.lightMap.update(out.lights.map((l: Light) => ({ x: l.x, z: l.z, r: l.r, i: l.i })));
-    this.lastBuildMs = performance.now() - t0;
   }
-  lights: Light[] = [];
 
   /** Deferred work (the scatter layer) waiting for a drag to finish. */
   dirtyLater = false;
   endInteraction() { this.interacting = false; if (this.dirtyLater) { this.dirtyLater = false; this.dirty.structures = true; } }
   update(dt: number) {
     this.time += dt;
-    if (this.playing) this.hour = (this.hour + dt * this.speed * 24 / 300) % 24;
+    if (this.playing) this.hour = wrapHour(this.hour + dt * this.speed * 24 / 300);
     this.rebuild();
     this.effects.update(dt);
     for (const b of this.boats) updateBoat(b, this.time);
@@ -335,12 +355,6 @@ export class App {
     return prop;
   }
   settleWalks(...args: Parameters<WorldOps["settleWalks"]>) { return this.ops.settleWalks(...args); }
-  easeStairs(...args: Parameters<WorldOps["easeStairs"]>) { return this.ops.easeStairs(...args); }
-  fairStairs(...args: Parameters<WorldOps["fairStairs"]>) { return this.ops.fairStairs(...args); }
-  mergeInline(...args: Parameters<WorldOps["mergeInline"]>) { return this.ops.mergeInline(...args); }
-  removePost(...args: Parameters<WorldOps["removePost"]>) { return this.ops.removePost(...args); }
-  carveGrotto(...args: Parameters<WorldOps["carveGrotto"]>) { return this.ops.carveGrotto(...args); }
-  paintDisc(...args: Parameters<WorldOps["paintDisc"]>) { return this.ops.paintDisc(...args); }
 
   /** Which preset and seed the current land was generated from (for Randomize). */
   cove: { kind: CoveKind; seed: number } = { kind: "classic", seed: 0 };
@@ -366,6 +380,7 @@ export class App {
 }
 
 function hashBytes(a: Uint8Array) { let h = 2166136261; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
+function hashStr(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 /** Capture placement intent before settling can split a new dock or merge it into an old one.
  * Only App.commit plays the queued effect; previews and model generation stay silent. */

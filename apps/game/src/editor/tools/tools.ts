@@ -7,7 +7,7 @@ import { GROTTO_OPTS } from "../../model/grotto.ts";
 import { isBuildingProp, isLandmark, isShop } from "../../model/shop-rules.ts";
 import { autoHouseBearing } from "../../model/house-bearing.ts";
 import { passageLift } from "../../model/passages.ts";
-import { houseLayout, makeHouse, type Bay } from "../../model/house-model.ts";
+import { houseFoundation, houseLayout, makeHouse, type Bay } from "../../model/house-model.ts";
 import { WALK_W } from "../../model/walkway-rules.ts";
 import { PROP_INFO, fitPalm, propProblem } from "../../model/prop-rules.ts";
 import { fitLandmark, type Fit } from "../../model/placement.ts";
@@ -16,17 +16,17 @@ import { doorEnds, type HouseEdit } from "../../model/house-ops.ts";
 import { U } from "../../scene/materials.ts";
 import { HandleLayer } from "../handles.ts";
 import {
-  HOUSE_PRESETS, houseBounds, segments,
+  HOUSE_PRESETS, houseBounds, volumePreset,
   type Drag, type Reveal, type Selection, type TerrainOp, type ToolId, type WalkPlan,
 } from "./types.ts";
-import { planWalkPoint, quayAt, snapWalk } from "./walk-plan.ts";
+import { planWalkPoint } from "./walk-plan.ts";
 import { highlightRect, populateHandles } from "./selection-handles.ts";
 import { boardingHit, ownerToSel, pickHandle, pickResident, pickStructure, planeHit, standingHit, surfaceHit } from "./picking.ts";
 import { GhostView, buildHouseGhost, buildLandmarkGhost, buildPropGhost, buildWalkGhost, removalGeometry } from "./ghosts.ts";
 import { CameraPan } from "./camera-pan.ts";
 import { applyStroke, dragExtend, finishDrag, updateDrag, type DragHost } from "./drags.ts";
 
-export { HOUSE_PRESETS, segments, type Selection, type TerrainOp, type ToolId };
+export { HOUSE_PRESETS, type Selection, type TerrainOp, type ToolId };
 
 export interface HouseSample {
   palette: number;
@@ -65,10 +65,11 @@ export class Tools {
   ghostOpts: Prop["opts"] = {};
   private fitCache: { key: string; fit: Fit } | null = null;
   fitAt(type: PropType, x: number, z: number, selfId = "ghost", seed = this.propSeed, opts = this.ghostOpts, flip = this.landFlip): Fit {
-    const key = [type, this.bypassSnap, x, z, selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
+    const rx = Math.round(x * 10) / 10, rz = Math.round(z * 10) / 10;
+    const key = [type, this.bypassSnap, rx, rz, selfId, seed, JSON.stringify(opts), flip, this.shopHeading, this.world.version].join("|");
     if (this.fitCache?.key === key) return this.fitCache.fit;
-    const fit = type === "hull" ? this.app.ops.planTavern(x, z, seed, opts, flip, this.bypassSnap, selfId)
-      : fitLandmark(this.world, type, x, z, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
+    const fit = type === "hull" ? this.app.ops.planTavern(rx, rz, seed, opts, flip, this.bypassSnap, selfId)
+      : fitLandmark(this.world, type, rx, rz, seed, opts, flip, selfId, isShop(type) ? this.shopHeading ?? undefined : undefined);
     this.fitCache = { key, fit };
     return fit;
   }
@@ -93,7 +94,10 @@ export class Tools {
   /** With the remove tool: what a click would take right now, shown tinted before it goes. */
   private eraseAim: Selection | null = null;
   private eraseKey = "";
+  private ghostKey = "";
+  private ghostSnapped = false;
   private eraseStale = false;
+  disabled = false;
   private ghosts: GhostView;
   get ghost() { return this.ghosts.ghost; }
   get ghostBad() { return this.ghosts.ghostBad; }
@@ -102,13 +106,13 @@ export class Tools {
   /** for tests and the panel: the live handle group */
   get handles() { return this.layer.group; }
   private hoverBox = new THREE.Box3();
+  private hoverMin = new THREE.Vector3();
+  private hoverMax = new THREE.Vector3();
   private handleLabel = document.createElement("span");
   private labelAnchor = new THREE.Vector3();
   private pointerId = -1;
   private downAt = { x: 0, y: 0 };
   private pan: CameraPan;
-  get shift() { return this.pan.shift; }
-  set shift(v: boolean) { this.pan.shift = v; }
   private bypassSnap = false;
 
   onPlacement?: (category: PlacementCategory, type: string) => void;
@@ -124,22 +128,25 @@ export class Tools {
     dom.after(this.handleLabel);
     app.d.scene.add(this.layer.group);
     dom.addEventListener("pointerdown", e => {
+      if (this.disabled) return;
       // Clicking the world takes focus back from any panel control.
       const f = document.activeElement as HTMLElement | null;
       if (f && f !== document.body) f.blur();
       this.down(e);
     });
-    dom.addEventListener("pointermove", e => this.move(e));
-    dom.addEventListener("pointerup", e => this.up(e));
-    dom.addEventListener("pointercancel", () => this.cancelDrag());
+    dom.addEventListener("pointermove", e => { if (!this.disabled) this.move(e); });
+    dom.addEventListener("pointerup", e => { if (!this.disabled) this.up(e); });
+    dom.addEventListener("pointercancel", e => { if (this.drag && (this.pointerId < 0 || e.pointerId === this.pointerId)) this.cancelDrag(); });
+    dom.addEventListener("lostpointercapture", e => { if (this.drag && (this.pointerId < 0 || e.pointerId === this.pointerId)) this.cancelDrag(); });
+    window.addEventListener("blur", () => { if (this.drag) this.cancelDrag(); });
     dom.addEventListener("pointerleave", () => {
       if (this.drag) return;
       this.clearHandleHover(); this.setReveal(null);
       this.hover = null; this.eraseAim = null; this.eraseStale = false; this.updateGhost();
     });
-    dom.addEventListener("dblclick", () => { if (this.tool === "walk") this.endChain(); });
-    dom.addEventListener("wheel", e => this.wheel(e), { passive: false });
-    dom.addEventListener("contextmenu", e => { if (this.tool === "walk" && this.chain) { e.preventDefault(); this.endChain(); } });
+    dom.addEventListener("dblclick", () => { if (!this.disabled && this.tool === "walk") this.endChain(); });
+    dom.addEventListener("wheel", e => { if (!this.disabled) this.wheel(e); }, { passive: false });
+    dom.addEventListener("contextmenu", e => { if (!this.disabled && this.tool === "walk" && this.chain) { e.preventDefault(); this.endChain(); } });
   }
 
   get world(): World { return this.app.world; }
@@ -218,8 +225,11 @@ export class Tools {
   private planeHit(y: number) { return planeHit(this.ray.ray, y); }
 
   // ---------- pointer ----------
+  private capturePointer(id: number) {
+    try { this.dom.setPointerCapture(id); } catch { /* synthetic event */ }
+  }
   private down(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || this.drag) return;
     this.setRay(e);
     this.pointerId = e.pointerId;
     this.downAt = { x: e.clientX, y: e.clientY };
@@ -230,7 +240,7 @@ export class Tools {
     }
     if (this.tool === "select" || this.sel) {
       const hnd = this.pickHandle();
-      if (hnd) { this.startHandle(hnd, e); this.dom.setPointerCapture(e.pointerId); return; }
+      if (hnd) { this.startHandle(hnd, e); this.capturePointer(e.pointerId); return; }
     }
     switch (this.tool) {
       case "select": {
@@ -257,7 +267,7 @@ export class Tools {
           app.begin(true);
           if (s2.kind === "prop") { const pr = this.world.props.get(s2.id)!; this.drag = { t: "propMove", id: s2.id, start: g.clone(), ox: pr.x, oz: pr.z, changed: false }; }
           else { const n = this.world.nodes.get(s2.id)!; this.drag = { t: "nodeMove", id: s2.id, start: g.clone(), ox: n.x, oz: n.z, changed: false }; }
-          this.dom.setPointerCapture(e.pointerId);
+          this.capturePointer(e.pointerId);
           return;
         }
         this.select(s);
@@ -269,7 +279,7 @@ export class Tools {
         const a = new THREE.Vector3(snap(g.x), g.y, snap(g.z));
         this.drag = { t: "rect", a, b: a.clone(), moved: false };
         this.updateGhost();
-        this.dom.setPointerCapture(e.pointerId);
+        this.capturePointer(e.pointerId);
         break;
       }
       case "terrain": case "paint": {
@@ -278,24 +288,26 @@ export class Tools {
         const stroke: Extract<Drag, { t: "stroke" }> = { t: "stroke", last: 0, changed: false, flat: this.world.baseLevel(Math.floor(g.x), Math.floor(g.z)) };
         this.drag = stroke;
         applyStroke(this.dragHost(), stroke, g, true);
-        this.dom.setPointerCapture(e.pointerId);
+        this.capturePointer(e.pointerId);
         break;
       }
       case "walk": {
         const g = this.placeSpot(); if (!g) return;
         this.drag = { t: "walk", down: g.clone(), segment: false };
         this.hover = g; this.updateGhost();
-        this.dom.setPointerCapture(e.pointerId);
+        this.capturePointer(e.pointerId);
         break;
       }
       case "prop": this.placeProp(); break;
       case "erase": this.eraseAt(); break;
     }
+    if (!this.drag) this.pointerId = -1;
   }
 
   private move(e: PointerEvent) {
-    this.setRay(e);
     const d = this.drag;
+    if (d && this.pointerId >= 0 && e.pointerId !== this.pointerId) return;
+    this.setRay(e);
     if (d && d.t !== "walk" && d.t !== "rect") this.app.interacting = true;
     if (!d) {
       if (this.tool === "select") { this.hoverHandles(); return; }
@@ -328,10 +340,12 @@ export class Tools {
   private up(e: PointerEvent) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const d = this.drag;
+    if (d && this.pointerId >= 0 && e.pointerId !== this.pointerId) return;
     this.drag = null;
     this.layer.held = null;
     this.app.endInteraction();
     try { this.dom.releasePointerCapture(this.pointerId); } catch { /* not captured */ }
+    this.pointerId = -1;
     if (!d) return;
     const previousBypass = this.bypassSnap;
     this.setRay(e);
@@ -367,6 +381,7 @@ export class Tools {
     this.drag = null; this.housesChanged = false;
     this.layer.held = null;
     try { this.dom.releasePointerCapture(this.pointerId); } catch { /* not captured */ }
+    this.pointerId = -1;
     this.app.cancel(); this.pointerId = -1;
     if (this.sel?.kind === "house") { const h = this.world.houses.get(this.sel.id); if (h && this.sel.vi >= h.volumes.length) this.sel.vi = 0; }
     this.refreshHandles(); this.refreshHighlight(); this.updateGhost(); this.onChange?.();
@@ -432,8 +447,7 @@ export class Tools {
       const h = this.world.houses.get(target.id);
       if (!h) return false;
       const v = h.volumes[target.vi] ?? h.volumes[0];
-      const kind = v.kind ?? "room";
-      const preset = kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+      const preset = volumePreset(v);
       this.preset = preset;
       this.buildingChoice = preset;
       this.houseHeading = null;
@@ -507,14 +521,22 @@ export class Tools {
   deleteSelection() {
     const s = this.sel; if (!s) return;
     this.app.begin();
+    let change = null;
+    let nextSel: Selection | null = null;
     if (s.kind === "house") {
       const h = this.world.houses.get(s.id);
-      const change = this.app.ops.removeHouse(s.id, s.vi);
-      this.select(h && h.volumes.length > 1 && s.vi > 0 ? { kind: "house", id: s.id, vi: 0 } : null);
-      if (change) this.app.recordChange(change);
-    } else if (s.kind === "node") { const change = this.app.ops.removePost(s.id); this.select(null); if (change) this.app.recordChange(change); }
-    else if (s.kind === "edge") { const change = this.app.ops.removeEdge(s.id); this.select(null); if (change) this.app.recordChange(change); }
-    else if (s.kind === "prop") { const change = this.app.ops.removeProp(s.id); this.select(null); if (change) this.app.recordChange(change); }
+      change = this.app.ops.removeHouse(s.id, s.vi);
+      if (this.tool === "select" && h && h.volumes.length > 1 && s.vi > 0) nextSel = { kind: "house", id: s.id, vi: 0 };
+    } else if (s.kind === "node") change = this.app.ops.removePost(s.id);
+    else if (s.kind === "edge") change = this.app.ops.removeEdge(s.id);
+    else if (s.kind === "prop") change = this.app.ops.removeProp(s.id);
+    if (!change) {
+      this.app.cancel();
+      if (this.tool === "erase") this.sel = null;
+      return;
+    }
+    this.app.recordChange(change);
+    this.select(nextSel);
   }
   escape() {
     if (this.drag) { this.cancelDrag(); return; }
@@ -586,7 +608,8 @@ export class Tools {
     this.app.begin();
     const next = best.kind === "window" ? "wall" : best.kind === "wall" ? (best.floor === 0 ? "door" : "window") : "window";
     const change = this.app.ops.setOpening(id, best.vi, best.key, next);
-    if (change) this.app.recordChange(change);
+    if (!change) { this.app.cancel(); return false; }
+    this.app.recordChange(change);
     this.toast(next === "door" ? "Door" : next === "window" ? "Window" : "Plain wall");
     return true;
   }
@@ -625,28 +648,35 @@ export class Tools {
   }
   /** Hover tracking for the select tool: light the handle under the pointer, reveal wing/lift handles for the wall or roof under it. */
   private hoverHandles() {
+    const prevHot = this.layer.hot;
     const hnd = this.pickHandle();
     this.layer.setHot(hnd);
     this.dom.style.cursor = hnd ? "grab" : "";
-    this.handleLabel.hidden = !hnd || hnd.userData.handle.t === "seg";
-    if (hnd && !this.handleLabel.hidden) {
+    const hideLabel = !hnd || hnd.userData.handle.t === "seg";
+    this.handleLabel.hidden = hideLabel;
+    if (hnd && !hideLabel && hnd !== prevHot) {
       this.handleLabel.textContent = hnd.userData.label;
       this.positionHandleLabel(hnd);
     }
     const s = this.sel;
     if (s?.kind !== "house") return;
     if (hnd) { this.setReveal(this.reveal); return; }
-    // cheap box test first: the full structure raycast only runs over the selected part
+    // cheap box test first: avoid full houseLayout and full structure raycast outside the selected part
     const h = this.world.houses.get(s.id), v = h?.volumes[s.vi];
     if (!h || !v) return;
-    const lay = houseLayout(this.world, h), bounds = houseBounds(h, v);
-    const passage = lay.passages.get(s.vi);
-    const eave = lay.base + v.floors * FLOOR_H + (passage ? passageLift(passage, lay.base) : 0);
-    const box = this.hoverBox.set(new THREE.Vector3(bounds.x0 - 0.3, lay.base, bounds.z0 - 0.3), new THREE.Vector3(bounds.x1 + 0.3, eave + Math.max(v.x1 - v.x0, v.z1 - v.z0) * 1.5, bounds.z1 + 0.3));
+    const base = houseFoundation(this.world, h).base, bounds = houseBounds(h, v);
+    const maxTop = base + (v.floors + 2) * FLOOR_H + Math.max(v.x1 - v.x0, v.z1 - v.z0) * 1.5;
+    const box = this.hoverBox.set(
+      this.hoverMin.set(bounds.x0 - 0.3, base, bounds.z0 - 0.3),
+      this.hoverMax.set(bounds.x1 + 0.3, maxTop, bounds.z1 + 0.3),
+    );
     if (!this.ray.ray.intersectsBox(box)) { this.setReveal(null); return; }
     const p = this.pick();
     const o = p && ownerToSel(p.owner);
     if (!p || o?.kind !== "house" || o.id !== s.id || o.vi !== s.vi) { this.setReveal(null); return; }
+    const lay = houseLayout(this.world, h);
+    const passage = lay.passages.get(s.vi);
+    const eave = lay.base + v.floors * FLOOR_H + (passage ? passageLift(passage, lay.base) : 0);
     if (p.point.y > eave - 0.05) { this.setReveal({ roof: true }); return; }
     const { x, z } = houseLocal(h, p.point.x, p.point.z);
     const d = [v.z1 - z, v.x1 - x, z - v.z0, x - v.x0].map(Math.abs);
@@ -667,8 +697,11 @@ export class Tools {
     if (this.tool !== "erase") return;
     // once a removal has been rebuilt, aim again at whatever is now under the resting pointer
     if (this.eraseStale && !this.app.dirty.structures) { this.eraseStale = false; this.eraseAim = this.aimErase(); this.updateGhost(); }
-    // a boat bobs under its tint: keep the tint riding with it
-    else if (this.eraseAim?.kind === "prop" && this.app.boats.some(b => b.id === this.eraseAim!.id)) { this.eraseKey = ""; this.updateGhost(); }
+    // a boat bobs under its tint: follow its transform instead of rebuilding geometry every frame
+    else if (this.eraseAim?.kind === "prop") {
+      const boat = this.app.boats.find(b => b.id === this.eraseAim!.id);
+      if (boat) this.ghosts.follow(boat.mesh);
+    }
   }
   refreshHandles() {
     const L = this.layer;
@@ -684,6 +717,7 @@ export class Tools {
     U.highlight.value.set(r[0], r[1], r[2], r[3]);
   }
   private startHandle(o: THREE.Object3D, e: PointerEvent) {
+    clearTimeout(this.revealTimer); this.revealTimer = 0;
     const s = this.sel!;
     this.app.begin(true);
     this.housesChanged = false;
@@ -731,12 +765,6 @@ export class Tools {
   // ---------- walkways ----------
   private walkDragged(e: PointerEvent, start: THREE.Vector3, end: THREE.Vector3) {
     return this.pointerMoved(e) && start.distanceTo(end) > 0.5;
-  }
-  snapWalk(p: { x: number; z: number }, skip?: WalkNode | null, splitEdge?: string) {
-    return snapWalk(this.world, p, this.bypassSnap, this.chainTemp, skip, splitEdge);
-  }
-  quayAt(p: { x: number; z: number }, margin = 0.6) {
-    return quayAt(this.world, p, margin);
   }
   private planWalkPoint(p: { x: number; z: number }, prev: WalkNode | null, splitEdge?: string): WalkPlan {
     return planWalkPoint(this.world, p, prev, {
@@ -824,21 +852,31 @@ export class Tools {
     this.updateBrush();
     const w = this.world;
     if (this.tool === "erase") {
+      this.ghostKey = "";
       // rebuilt only when the aim or the buildings change, not on every pointer move
-      const key = this.eraseAim ? JSON.stringify(this.eraseAim) + this.app.structures.geometry.uuid : "";
+      const boat = this.eraseAim?.kind === "prop" ? this.app.boats.find(b => b.id === this.eraseAim!.id) : undefined;
+      const key = this.eraseAim ? JSON.stringify(this.eraseAim) + (boat ? boat.mesh.geometry.uuid : this.app.structures.geometry.uuid) : "";
       if (key && key === this.eraseKey) return;
       this.eraseKey = key;
+      if (boat) {
+        this.ghosts.set(boat.mesh.geometry.clone(), true);
+        this.ghosts.follow(boat.mesh);
+        return;
+      }
       return this.ghosts.set(this.eraseAim ? removalGeometry(this.app, this.eraseAim) : null, true);
     }
     this.eraseKey = "";
     const show = (res: { geo: THREE.BufferGeometry; foot: Parameters<GhostView["set"]>[2]; snapped: boolean }, bad: boolean) => {
-      this.snapped = res.snapped;
+      this.snapped = this.ghostSnapped = res.snapped;
       this.ghosts.set(res.geo, bad, res.foot);
     };
     if (this.tool === "house" && !this.placingSpecial) {
       const d = this.drag;
       const r = d?.t === "rect" ? this.rectFrom(d.a, d.b, d.moved) : this.hover ? this.rectFrom(this.hover, this.hover, false) : null;
-      if (!r) return this.ghosts.set(null);
+      if (!r) { this.ghostKey = ""; this.ghostSnapped = false; return this.ghosts.set(null); }
+      const gKey = `h|${r.x0},${r.z0},${r.x1},${r.z1}|${this.preset}|${this.houseHeading}|${this.bypassSnap}|${this.propSeed}|${this.houseSample ? JSON.stringify(this.houseSample) : ""}|${w.version}`;
+      if (gKey === this.ghostKey) { this.snapped = this.ghostSnapped; return; }
+      this.ghostKey = gKey;
       const proposal = this.previewHouse(r);
       if (this.houseHeading === null) this.onAutoBearing?.(this.previewBearing);
       const result = this.app.ops.previewHouse(proposal, !this.bypassSnap);
@@ -851,10 +889,18 @@ export class Tools {
         const f = this.fitAt(type, this.hover.x, this.hover.z);
         if (isShop(type) && this.shopHeading === null && f.ok) this.onAutoBearing?.(f.rot);
         if (!f.ok) this.toastSoft(f.why ?? "Won't fit here");
+        const gKey = `l|${type}|${f.x},${f.z},${f.rot},${f.ok}|${this.propSeed}|${JSON.stringify(f.opts ?? this.ghostOpts)}|${f.boarding?.join.x ?? ""},${f.boarding?.join.z ?? ""}|${w.version}`;
+        if (gKey === this.ghostKey) { this.snapped = this.ghostSnapped; return; }
+        this.ghostKey = gKey;
         const gp: Prop = { id: "ghost", type, x: f.x, z: f.z, rot: f.rot, seed: this.propSeed, opts: f.opts ?? this.ghostOpts };
         return show(buildLandmarkGhost(w, gp, f), !f.ok);
       }
-      const { prop: p, ok } = this.propCheck(type, Math.round(this.hover.x * 10) / 10, Math.round(this.hover.z * 10) / 10);
+      const rx = Math.round(this.hover.x * 10) / 10, rz = Math.round(this.hover.z * 10) / 10;
+      const sc = this.propScales.get(type) ?? 1;
+      const gKey = `p|${type}|${rx},${rz}|${this.propRot}|${this.propSeed}|${sc}|${w.version}`;
+      if (gKey === this.ghostKey) { this.snapped = this.ghostSnapped; return; }
+      this.ghostKey = gKey;
+      const { prop: p, ok } = this.propCheck(type, rx, rz);
       return show(buildPropGhost(this.app, p), !ok);
     }
     if (this.tool === "walk" && this.hover) {
@@ -865,7 +911,11 @@ export class Tools {
       const a = this.chain ?? (from && point(from, "preview:start"));
       const target = this.planWalkPoint(!a && drag ? drag.down : this.hover, a, from?.kind === "edge" ? from.id : undefined);
       const b = point(target, "preview:end");
-      const width = this.walkWidth, length = a ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
+      const width = this.walkWidth;
+      const gKey = `w|${a ? `${a.id},${a.x},${a.y},${a.z}` : ""}|${target.kind === "node" ? target.id : target.kind === "edge" ? `${target.id}:${target.t.toFixed(3)}` : `${target.x},${target.y},${target.z},${target.pad}`}|${this.walkStyle}|${width}|${this.walkRail}|${this.bypassSnap}|${w.version}`;
+      if (gKey === this.ghostKey) { this.snapped = this.ghostSnapped; return; }
+      this.ghostKey = gKey;
+      const length = a ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
       const span = !!(a && length >= 0.1);
       const start: WalkTarget | null = from ?? (this.chainTemp ? { kind: "new", ...this.chainTemp }
         : this.chain ? { kind: "node", id: this.chain.id } : null);
@@ -879,6 +929,7 @@ export class Tools {
         preview: preview?.ok ? preview : null,
       }), bad);
     }
+    this.ghostKey = "";
     this.ghosts.set(null);
   }
   private softT = -Infinity;

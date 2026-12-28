@@ -8,7 +8,7 @@ import { COVES, type CoveKind } from "../../model/coves.ts";
 import { CROWDS, CROWD_KEY } from "../../model/villagers.ts";
 import { HELP_HTML, TOOLS, hintText, partOfDay, svg } from "./catalog.ts";
 import { renderPanel } from "./panel.ts";
-import { dialHour } from "./dial.ts";
+import { dialHour, wrapHour } from "./dial.ts";
 
 export class UI {
   panel!: HTMLDivElement;
@@ -39,15 +39,21 @@ export class UI {
       tb.appendChild(b); this.toolBtns.set(t.id, b);
     }
     const top = el(`<div id="top" class="ui card"></div>`);
-    const tbtn = (icon: string, tip: string, fn: () => void) => { const b = document.createElement("button"); b.className = "tb"; b.title = tip; b.innerHTML = svg(icon); b.onclick = fn; top.appendChild(b); return b; };
+    const tbtn = (icon: string, tip: string, fn: () => void) => { const b = document.createElement("button"); b.className = "tb"; b.title = tip; b.setAttribute("aria-label", tip); b.innerHTML = svg(icon); b.onclick = fn; top.appendChild(b); return b; };
     tbtn("undo", "Undo (Ctrl+Z)", () => this.undo());
     tbtn("redo", "Redo (Ctrl+Shift+Z)", () => this.redo());
     tbtn("help", "Controls & shortcuts (?)", () => this.toggleHelp());
-    tbtn("menu", "Cove menu", () => this.menu.classList.toggle("on"));
+    const menuBtn = tbtn("menu", "Cove menu", () => this.menu.classList.toggle("on"));
     this.menu = el(`<div id="menu" class="ui card"></div>`);
+    window.addEventListener("pointerdown", e => {
+      if (this.menu.classList.contains("on") && !this.menu.contains(e.target as Node) && !menuBtn.contains(e.target as Node)) {
+        this.menu.classList.remove("on");
+      }
+    }, true);
     const mbtn = (label: string, fn: () => void) => { const b = document.createElement("button"); b.className = "btn"; b.textContent = label; b.onclick = () => { this.menu.classList.remove("on"); fn(); }; this.menu.appendChild(b); };
     const mhead = (t: string) => { const d = document.createElement("div"); d.className = "mh"; d.textContent = t; this.menu.appendChild(d); };
     const fresh = (kind: CoveKind, seed: number) => {
+      tools.cancelDrag(); tools.endChain();
       app.begin(); app.newCove(kind, seed); app.markAll(); tools.select(null);
       const name = COVES.find(c => c.kind === kind)!.name;
       this.toast(`${name} · seed ${seed}`);
@@ -60,6 +66,7 @@ export class UI {
     this.menu.appendChild(Object.assign(document.createElement("div"), { className: "sep" }));
     mbtn("Clear all buildings…", async () => {
       if (!await this.ask("Clear all buildings?", "Every house, walkway, boat and landmark goes. The land, paint and greenery stay. Undo brings it all back.", "Clear them")) return;
+      tools.cancelDrag(); tools.endChain();
       app.begin(); app.clearBuildings(); app.markAll(); tools.select(null); this.toast("Buildings cleared");
     });
     this.menu.lastElementChild!.classList.add("warn");
@@ -125,12 +132,12 @@ export class UI {
       const a = Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2)));
       app.hour = dialHour(a); this.refreshTime();
     };
-    this.dial.onpointerdown = e => { this.dial.setPointerCapture(e.pointerId); setFromPointer(e); };
+    this.dial.onpointerdown = e => { if (e.button !== 0) return; this.dial.setPointerCapture(e.pointerId); setFromPointer(e); };
     this.dial.onpointermove = e => { if (this.dial.hasPointerCapture(e.pointerId)) setFromPointer(e); };
-    this.dial.onwheel = e => { e.preventDefault(); app.hour = (app.hour + Math.sign(e.deltaY) * 0.25 + 24) % 24; this.refreshTime(); };
+    this.dial.onwheel = e => { e.preventDefault(); app.hour = wrapHour(app.hour + Math.sign(e.deltaY) * 0.25); this.refreshTime(); };
     this.dial.onkeydown = e => {
       const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 0.25 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -0.25 : 0;
-      if (d) { e.preventDefault(); e.stopPropagation(); app.hour = (app.hour + d + 24) % 24; this.refreshTime(); }
+      if (d) { e.preventDefault(); e.stopPropagation(); app.hour = wrapHour(app.hour + d); this.refreshTime(); }
     };
     this.help = el(HELP_HTML);
     this.help.onclick = e => { if (e.target === this.help) this.toggleHelp(); };
@@ -140,7 +147,7 @@ export class UI {
     app.onChange = () => this.refreshSoon();
     window.addEventListener("keydown", e => this.key(e));
     this.refresh(); this.refreshTime();
-    setInterval(() => this.refreshTime(), 500);
+    setInterval(() => { if (!document.hidden && this.app.playing) this.refreshTime(); }, 500);
     let seenHelp = false;
     try {
       seenHelp = !!localStorage.getItem("grotto.seenHelp");
@@ -176,6 +183,7 @@ export class UI {
   redo() { this.tools.cancelDrag(); this.tools.endChain(); if (this.app.redo()) { this.tools.select(null); this.toast("Redone"); } }
   private refreshTimer = 0;
   private refreshSoon() { clearTimeout(this.refreshTimer); this.refreshTimer = window.setTimeout(() => this.refreshPanelValues(), 120); }
+  private lastPlaying: boolean | null = null;
   refreshTime() {
     const h = this.app.hour;
     this.hand.setAttribute("transform", `rotate(${(h * 15 + 180).toFixed(2)})`);
@@ -184,13 +192,25 @@ export class UI {
     (this.hand.querySelector(".moon") as SVGGElement).style.display = day ? "none" : "";
     this.dial.setAttribute("aria-valuenow", h.toFixed(2)); this.dial.setAttribute("aria-valuetext", formatHour(h));
     this.timeLbl.textContent = formatHour(h); this.timePart.textContent = partOfDay(h);
-    this.playBtn.innerHTML = svg(this.app.playing ? "pause" : "play");
+    if (this.lastPlaying !== this.app.playing) {
+      this.lastPlaying = this.app.playing;
+      const tip = this.app.playing ? "Pause the day (N)" : "Play the day (N)";
+      this.playBtn.title = tip;
+      this.playBtn.setAttribute("aria-label", tip);
+      this.playBtn.setAttribute("aria-pressed", String(this.app.playing));
+      this.playBtn.innerHTML = svg(this.app.playing ? "pause" : "play");
+    }
   }
 
   private key(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement && e.target.type !== "range" && e.target.type !== "checkbox") return;
     if (this.asking) { if (e.key === "Escape") this.asking(false); return; }
     const k = e.key, t = this.tools, mod = e.ctrlKey || e.metaKey;
+    if (this.help.classList.contains("on")) {
+      if (!e.repeat && (k === "Escape" || (!mod && (k === "?" || k === "/" || k === "h" || k === "H")))) this.toggleHelp();
+      return;
+    }
+    if (k === "Escape" && this.menu.classList.contains("on")) { this.menu.classList.remove("on"); return; }
     if (mod && k.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
     if (mod && k.toLowerCase() === "y") { e.preventDefault(); this.redo(); return; }
     if (mod) return;
@@ -200,7 +220,7 @@ export class UI {
     switch (k) {
       case "v": case "V": t.setTool("select"); break;
       case "x": case "X": t.setTool("erase"); break;
-      case "Escape": if (this.help.classList.contains("on")) this.toggleHelp(); else t.escape(); break;
+      case "Escape": t.escape(); break;
       case "Delete": case "Backspace": e.preventDefault(); t.deleteSelection(); break;
       case "r": case "R": t.rotate(e.shiftKey ? -1 : 1); break;
       case "[": case "]": {
@@ -217,8 +237,8 @@ export class UI {
       case "-": case "_": this.cam.zoom(1); break;
       case "f": case "F": case "Home": this.cam.reset(); break;
       case "n": case "N": this.app.playing = !this.app.playing; this.refreshTime(); break;
-      case ",": this.app.hour = (this.app.hour + 23) % 24; this.refreshTime(); break;
-      case ".": this.app.hour = (this.app.hour + 1) % 24; this.refreshTime(); break;
+      case ",": this.app.hour = wrapHour(this.app.hour - 1); this.refreshTime(); break;
+      case ".": this.app.hour = wrapHour(this.app.hour + 1); this.refreshTime(); break;
       case "?": case "/": this.toggleHelp(); break;
       case "h": case "H": this.toggleHelp(); break;
       case "u": case "U": document.body.classList.toggle("noui"); break;
@@ -226,7 +246,7 @@ export class UI {
   }
 
   private exportFile() {
-    const blob = new Blob([JSON.stringify({ grotto: 1, world: this.app.world.save(), hour: this.app.hour, cove: this.app.cove })], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ grotto: 1, world: this.app.world.save(), hour: wrapHour(this.app.hour), cove: this.app.cove })], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "my-cove.grotto.json"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
@@ -266,10 +286,11 @@ export class UI {
     const p = this.panel, shelf = this.tools.tool === "house" || this.tools.tool === "prop";
     const sel = this.tools.sel;
     const key = this.tools.tool === "select" && (sel?.kind === "house" || sel?.kind === "prop") ? `${sel.kind}:${sel.id}` : "";
-    const same = !!key && key === p.dataset.selection;
-    const scroll = same ? p.scrollTop : 0;
+    const panelKey = key || (shelf ? `shelf:${this.tools.tool}:${this.tools.placingType}` : "");
+    const same = !!panelKey && panelKey === p.dataset.selection;
+    const scroll = same && key ? p.scrollTop : 0;
     const expanded = new Set(same ? Array.from(p.querySelectorAll<HTMLElement>("details[open] > summary"), el => el.dataset.focus) : []);
-    p.dataset.selection = key;
+    p.dataset.selection = panelKey;
     p.classList.toggle("inspector", !!key);
     const restore = (same || shelf || document.activeElement instanceof HTMLInputElement) && p.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
     p.classList.toggle("shelf", shelf);

@@ -26,6 +26,12 @@ export const HOUSE_PRESETS: Record<string, { label: string; w: number; d: number
   tower: { label: "Tower", w: 2, d: 2, floors: 3, roof: "hip", kind: "tower" },
 };
 
+/** Classify a placed house volume back to its closest catalog preset key. */
+export function volumePreset(v: Volume): keyof typeof HOUSE_PRESETS {
+  const kind = v.kind ?? "room";
+  return kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+}
+
 export type Drag =
   | { t: "side"; side: number; grab: number; plane: number; orig: House; doors: DoorEnd[] }
   | { t: "move"; start: THREE.Vector3; orig: House; doors: DoorEnd[] }

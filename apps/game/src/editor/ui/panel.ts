@@ -2,6 +2,7 @@ import { villagerProfile } from "../../model/villagers.ts";
 import { catalogArt } from "./catalog-art.ts";
 import type { App } from "../app.ts";
 import { HOUSE_PRESETS, type Tools } from "../tools/tools.ts";
+import { volumePreset } from "../tools/types.ts";
 import { PALETTES } from "../../model/house-model.ts";
 import { PROP_INFO, propSizes } from "../../model/prop-rules.ts";
 import { MARKET_VENDORS, MARKET_KEYS, marketVendor } from "../../geometry/shops/shops.ts";
@@ -59,6 +60,8 @@ function buildCatalog(host: PanelHost, label: string, groups: CatalogGroup[], cu
   host.panel.append(head, grid);
 }
 
+const CAMERA_SVG_BODY = '<path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>';
+
 export function renderPanel(host: PanelHost) {
   const { panel: p, tools: t, app } = host;
   t.onAutoBearing = undefined;
@@ -73,7 +76,7 @@ export function renderPanel(host: PanelHost) {
     p.innerHTML = `<div class="resident"><div><h2>${name}</h2>${job} · Age ${age}</div>
       <button class="chip" title="Street view" aria-label="Street view">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>
+          ${CAMERA_SVG_BODY}
         </svg>
       </button></div>`;
     p.querySelector("button")!.onclick = () => t.onFollow?.(resident);
@@ -124,12 +127,19 @@ export function renderPanel(host: PanelHost) {
     const editing = t.tool === "select" && !!t.sel;
     i.setAttribute("aria-label", container.parentElement!.querySelector(".pl")!.textContent!);
     i.dataset.focus = i.getAttribute("aria-label")!;
-    i.oninput = () => { if (editing && !app.edits.active) app.begin(true); fn(+i.value); };
-    // Returning the thumb to its initial value need not fire change.
-    const finish = () => { if (editing && app.edits.active) { app.commit(); host.refresh(); } };
-    i.onchange = i.onpointerup = finish;
-    i.onpointercancel = () => { if (editing) { app.cancel(); host.refresh(); } };
-    i.onkeydown = e => { if (editing && e.key === "Escape") { e.stopPropagation(); app.cancel(); host.refresh(); } };
+    // Returning the thumb to its initial value need not fire change; also catch releases outside the input.
+    const unbind = () => window.removeEventListener("pointerup", finish);
+    const finish = () => { unbind(); if (editing && app.edits.active && i.isConnected) { app.commit(); host.refresh(); } };
+    i.oninput = () => {
+      if (editing && !app.edits.active) {
+        app.begin(true);
+        window.addEventListener("pointerup", finish);
+      }
+      fn(+i.value);
+    };
+    i.onchange = i.onpointerup = i.onblur = finish;
+    i.onpointercancel = () => { unbind(); if (editing && app.edits.active) { app.cancel(); host.refresh(); } };
+    i.onkeydown = e => { if (editing && e.key === "Escape" && app.edits.active) { unbind(); e.stopPropagation(); app.cancel(); host.refresh(); } };
     container.appendChild(i);
     return i;
   };
@@ -167,7 +177,10 @@ export function renderPanel(host: PanelHost) {
     input.onchange = () => { original = t.placingSpecial ? t.shopHeading : t.houseHeading; };
     const cancel = () => { input.value = String(degrees(original ?? 0)); showAngle(+input.value); markAuto(original === null); t.previewHeading(original); };
     input.onpointercancel = cancel;
-    input.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); cancel(); } };
+    input.onkeydown = e => {
+      const current = t.placingSpecial ? t.shopHeading : t.houseHeading;
+      if (e.key === "Escape" && current !== original) { e.stopPropagation(); cancel(); }
+    };
   };
   const stepper = (container: HTMLElement, val: string, dec: () => void, inc: () => void) => {
     chip(container, "−", false, dec, "", "sq"); const v = document.createElement("span"); v.className = "val"; v.textContent = val; container.appendChild(v); chip(container, "+", false, inc, "", "sq");
@@ -223,8 +236,7 @@ export function renderPanel(host: PanelHost) {
     headerAction(dropper, "Copy style", "Copy style into placement tool (Alt-click)", () => t.sample(target));
   };
   const walkView = (target: { kind: "node" | "edge"; id: string }) => {
-    const cam = I('<path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/>');
-    headerAction(cam, "Street view", "Walk here at eye level", () => t.onWalk?.(target));
+    headerAction(I(CAMERA_SVG_BODY), "Street view", "Walk here at eye level", () => t.onWalk?.(target));
   };
 
   if (t.tool === "select" && s) {
@@ -233,7 +245,7 @@ export function renderPanel(host: PanelHost) {
       const v = h.volumes[s.vi] ?? h.volumes[0];
       const kind = v.kind ?? "room";
       const part = h.volumes.length > 1 ? `Part ${s.vi + 1} of ${h.volumes.length}` : "";
-      const art = kind !== "room" ? kind : v.roof === "flat" ? "terrace" : v.floors > 1 ? "townhouse" : "cottage";
+      const art = volumePreset(v);
       title(`${HOUSE_PRESETS[art].label}${part ? ` <small>${part}</small>` : ""}`,
         [["#fff1c9", "stretch"], ["#8fd3f0", "move"], ["#e6a676", "floors"]]);
       illustration(art);
@@ -358,7 +370,11 @@ export function renderPanel(host: PanelHost) {
       title("Paint");
       const PAINT: [string, string, string][] = [["path", "#c2a276", "Sandy path"], ["cobble", "#9d8f7a", "Cobbles"], ["greenery", "#7c9648", "Greenery"], ["sand", "#e3c795", "Sand"], ["erase", "transparent", "Clear"]];
       const r = row("Surface");
-      for (const [k, c, tip] of PAINT) chip(r, `<i class="dot" style="background:${c}${k === "erase" ? ";border:1.5px dashed var(--dim)" : ""}"></i>`, t.paintType === k, () => { t.paintType = k as any; host.refresh(); }, tip, "ic");
+      for (const [k, c, tip] of PAINT) {
+        const b = chip(r, `<i class="dot" style="background:${c}${k === "erase" ? ";border:1.5px dashed var(--dim)" : ""}"></i>`, t.paintType === k, () => { t.paintType = k as any; host.refresh(); }, tip, "ic");
+        b.setAttribute("aria-label", tip);
+        b.setAttribute("aria-pressed", String(t.paintType === k));
+      }
       slider(row("Brush"), 0.5, 6, 0.5, t.brush, x => t.setBrush(x));
       break;
     }
