@@ -140,9 +140,13 @@ export class Tools {
     });
     dom.addEventListener("pointermove", e => { if (!this.disabled) this.move(e); });
     dom.addEventListener("pointerup", e => { if (!this.disabled) this.up(e); });
+    window.addEventListener("pointerup", e => { if (!this.disabled && this.drag) this.up(e); });
     dom.addEventListener("pointercancel", e => { if (this.drag && (this.pointerId < 0 || e.pointerId === this.pointerId)) this.cancelDrag(); });
-    dom.addEventListener("lostpointercapture", e => { if (this.drag && (this.pointerId < 0 || e.pointerId === this.pointerId)) this.cancelDrag(); });
-    window.addEventListener("blur", () => { if (this.drag) this.cancelDrag(); });
+    window.addEventListener("blur", () => {
+      if (!this.drag) return;
+      if (this.drag.t === "stroke") this.finishActiveStroke();
+      else this.cancelDrag();
+    });
     dom.addEventListener("pointerleave", () => {
       if (this.drag) return;
       this.clearHandleHover(); this.setReveal(null);
@@ -381,6 +385,17 @@ export class Tools {
   private chainTemp: WalkNode | null = null;
   snapped = false;
   private housesChanged = false;
+  private finishActiveStroke() {
+    const d = this.drag;
+    if (!d || d.t !== "stroke") return;
+    this.drag = null;
+    this.layer.held = null;
+    this.app.endInteraction();
+    try { this.dom.releasePointerCapture(this.pointerId); } catch { /* not captured */ }
+    this.pointerId = -1;
+    finishDrag(this.dragHost(), d, this.bypassSnap);
+    this.app.commit();
+  }
   cancelDrag() {
     if (!this.drag) return;
     if (this.drag.t === "walk") { this.chain = null; this.chainTemp = null; this.walkLift = 0; }
